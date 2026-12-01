@@ -1,0 +1,35 @@
+@providerDemoReceive {
+    method POST
+    path /provider-demo/receive
+}
+handle @providerDemoReceive {
+    request_body {
+        max_size 128KiB
+    }
+    rewrite * /receive
+    reverse_proxy provider-demo:4123
+}
+
+@providerDemoActivation {
+    method GET POST
+    path /provider-demo/activate
+}
+handle @providerDemoActivation {
+    request_body {
+        max_size 4KiB
+    }
+    rewrite * /activate
+    reverse_proxy provider-demo:4123
+}
+
+@providerDemoVerify {
+    method POST
+    path /provider-demo/verify
+}
+handle @providerDemoVerify {
+    request_body {
+        max_size 4KiB
+    }
+    rewrite * /verify
+    reverse_proxy provider-demo:4123
+}

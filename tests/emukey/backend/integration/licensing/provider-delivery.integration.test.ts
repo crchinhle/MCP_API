@@ -19,6 +19,7 @@ import { ChainIndexerCheckpointRepository } from '../../../../../EmuKey/backend/
 import { ChainEventRepository } from '../../../../../EmuKey/backend/src/modules/blockchain/infrastructure/chain-event.repository.js';
 import { ActivationEnvelopeRecoveryService } from '../../../../../EmuKey/backend/src/modules/blockchain/application/activation-envelope-recovery.service.js';
 import { createProviderLicenseServer } from '../../../../../tooling/emukey/fixtures/provider-license-server.mjs';
+import { createProviderLicenseReceiver } from '../../../../../EmuKey/backend/provider-demo/receiver.mjs';
 import { randomUUID, randomBytes } from 'node:crypto';
 import { LicensingRepository } from '../../../../../EmuKey/backend/src/modules/licensing/infrastructure/licensing.repository.js';
 import { activationCommitment } from '../../../../../EmuKey/backend/src/platform/crypto/license-crypto.js';
@@ -35,7 +36,7 @@ import { ProviderIntegrationController, ProviderDeliveryOperationsController } f
 import { RedisContainer, type StartedRedisContainer } from '@testcontainers/redis';
 import { Redis } from 'ioredis';
 import { spawn } from 'node:child_process';
-import { handoffRuntime, fixtureProvider, fixtureCustomer } from './provider-handoff-runtime.fixture.js';
+import { handoffRuntime, fixtureProvider, fixtureCustomer, openBuyerOrderBrowser } from './provider-handoff-runtime.fixture.js';
 
 describe('durable provider handoff storage', () => {
   let container: StartedPostgreSqlContainer;
@@ -58,6 +59,37 @@ describe('durable provider handoff storage', () => {
     expect(await repo.claim()).toBeNull();
   });
 
+  it('isolates demo provider tokens, storage, and idempotent receipts', async () => {
+    const providerIds = [randomUUID(), randomUUID()];
+    const tokens = [randomUUID(), randomUUID()];
+    await pool.query('CREATE DATABASE provider_demo_receiver_fixture');
+    const url = new URL(container.getConnectionUri());
+    url.pathname = '/provider_demo_receiver_fixture';
+    const receiverPool = new Pool({connectionString: url.toString()});
+    const receiver = await createProviderLicenseReceiver({
+      pool: receiverPool, credentials: Object.fromEntries(providerIds.map((id, index) => [id, tokens[index]])),
+    });
+    const snapshot = {
+      deliveryId: randomUUID(), licenseId: randomUUID(), productId: randomUUID(),
+      schemaVersion: 1, revision: 1, licenseKey: randomUUID(), plan: {},
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    };
+    const send = (providerId: string, token: string) => fetch(`${receiver.origin}/receive`, {
+      method: 'POST', headers: {Authorization: `Bearer ${token}`, 'Idempotency-Key': snapshot.deliveryId},
+      body: JSON.stringify({...snapshot, providerId}),
+    });
+    try {
+      expect((await send(providerIds[1]!, tokens[0]!)).status).toBe(401);
+      const first = await send(providerIds[0]!, tokens[0]!);
+      expect(first.status).toBe(200);
+      expect(await (await send(providerIds[0]!, tokens[0]!)).json()).toEqual(await first.json());
+      expect((await send(providerIds[1]!, tokens[1]!)).status).toBe(200);
+      const stored = await receiverPool.query('SELECT provider_id, key_hash, snapshot FROM provider_licenses');
+      expect(stored.rows.map(row => row.provider_id).sort()).toEqual([...providerIds].sort());
+      expect(JSON.stringify(stored.rows)).not.toContain(snapshot.licenseKey);
+    } finally { await receiver.close(); await receiverPool.end(); }
+  });
+
   it('encrypts key material with its owner as authenticated context', () => {
     const codec = new LicenseSecretCodec('a'.repeat(64));
     const encrypted = codec.encrypt('secret-license', 'license:1');
@@ -78,7 +110,7 @@ describe('durable provider handoff storage', () => {
     const receiver = await createProviderLicenseServer({pool:providerPool,token,providerId});
     const origin = receiver.origin;
     try {
-      const {configs,integration,repo,handoff}=handoffRuntime(pool,origin);
+      const {configs,integration,repo,handoff,gateway}=handoffRuntime(pool,origin);
       const commands=new ChainCommandRepository(pool);
       const envelopes={prepare:async()=>{},read:async()=>null,consume:async()=>null,exists:async()=>false,remainingTtl:async()=>0};
       const chain={network:'sepolia',chainId:11155111,contractAddress:'0x5fbdb2315678afecb367f032d93f642f64180aa3'};
@@ -110,6 +142,11 @@ describe('durable provider handoff storage', () => {
       const order=await commerce.createOrder(customer,randomUUID(),undefined,{planId:'00000000-0000-4000-8000-000000000301'});
       const terms=await commerce.getServiceTerms(customer,order.id);
       await commerce.acceptServiceTerms(customer,order.id,{accepted:true,version:terms.version,hash:terms.hash});
+      const send = vi.spyOn(gateway, 'send').mockRejectedValueOnce(new Error('Receiver unavailable'));
+      try {
+        await expect(commerce.checkout(customer,order.id)).rejects.toMatchObject({response:{code:'PROVIDER_INTEGRATION_NOT_READY'}});
+        expect((await pool.query('SELECT id FROM payment_attempts WHERE order_id=$1', [order.id])).rowCount).toBe(0);
+      } finally { send.mockRestore(); }
       const checkout=await commerce.checkout(customer,order.id);
       await integration.state(providerId,1,false);
       await expect(commerce.createOrder(customer,randomUUID(),undefined,{planId:'00000000-0000-4000-8000-000000000301'})).rejects.toMatchObject({response:{code:'PROVIDER_INTEGRATION_NOT_READY'}});
@@ -317,4 +354,123 @@ describe('durable provider handoff storage', () => {
       expect((await repo.list(providerId))[0]).toMatchObject({status:'FAILED',lastErrorCode:'PROVIDER_LEASE_EXHAUSTED'});
     } finally {await receiver.close();await providerPool.end();}
   },180000);
+
+  it.each(['healthy', 'interrupted'] as const)('copies a paid key before the first supplier lookup with a %s receiver', async (scenario) => {
+    const interrupted = scenario === 'interrupted';
+    await seedBaseline(pool,'Handoff-test@123');
+    const providerId = fixtureProvider;
+    const customer = {role:'CUSTOMER' as const,sessionVersion:1,sub:fixtureCustomer};
+    const planId = '00000000-0000-4000-8000-000000000301';
+    const productId = String((await pool.query('SELECT product_id FROM plans WHERE id=$1',[planId])).rows[0].product_id);
+    const otherProductId = randomUUID();
+    const database = `provider_activation_${scenario}`;
+    await pool.query(`CREATE DATABASE ${database}`);
+    const url = new URL(container.getConnectionUri());
+    url.pathname = `/${database}`;
+    const receiverPool = new Pool({connectionString:url.toString()});
+    const token = randomUUID();
+    const options = {pool:receiverPool,credentials:{[providerId]:token},products:[
+      {id:productId,providerId,name:'Phần mềm A'},
+      {id:otherProductId,providerId,name:'Phần mềm B'},
+    ]};
+    let receiver = await createProviderLicenseReceiver(options);
+    let receiverOpen = true;
+    const origin = receiver.origin;
+    const {configs,integration,handoff} = handoffRuntime(pool,origin);
+    let buyerBrowser: Awaited<ReturnType<typeof openBuyerOrderBrowser>> | undefined;
+    const verify = async (licenseKey: string, product = productId) => {
+      const response = await fetch(`${origin}/verify`, {
+        method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({licenseKey,productId:product}),
+      });
+      expect(response.status).toBe(200);
+      return response.json();
+    };
+    try {
+      const original = await configs.find(providerId);
+      const configured = await integration.save(providerId,{endpointUrl:`${origin}/receive`,token,configVersion:original?.config_version ?? 0,authorized:true});
+      await integration.test(providerId);
+      await integration.state(providerId,configured.configVersion,true);
+      const commands = new ChainCommandRepository(pool);
+      const envelopes = {prepare:async()=>{},read:async()=>null,consume:async()=>{},exists:async()=>false,remainingTtl:async()=>0};
+      const chain = {network:'sepolia',chainId:11155111,contractAddress:'0x5fbdb2315678afecb367f032d93f642f64180aa3'};
+      const recovery = new ActivationEnvelopeRecoveryService(commands,envelopes,handoff);
+      const commerce = new CommerceService(new CommerceRepository(pool,86400,new NotificationRepository(pool),handoff),new FakePaymentGateway(token),envelopes,recovery,chain);
+      const order = await commerce.createOrder(customer,randomUUID(),undefined,{planId});
+      const terms = await commerce.getServiceTerms(customer,order.id);
+      await commerce.acceptServiceTerms(customer,order.id,{accepted:true,version:terms.version,hash:terms.hash});
+      const checkout = await commerce.checkout(customer,order.id);
+      const payment = await pool.query<{at: Date}>("SELECT created_at + interval '1 millisecond' AS at FROM payment_attempts WHERE id=$1", [checkout.attemptId]);
+      const issued = await commerce.ingestIpn({
+        amountVnd:order.priceVndSnapshot,eventId:randomUUID(),occurredAt:payment.rows[0]!.at.toISOString(),providerReference:checkout.checkoutReference,
+      }, token);
+      const projections = new LicenseProjectionRepository(pool);
+      const licenses = new LicenseQueryService(projections,envelopes,{} as never,30,new ActivationDeliveryRepository(pool,projections),handoff);
+      if (process.env.PROVIDER_HANDOFF_BROWSER_URL) {
+        const orderPath = interrupted ? `/buyer/orders/${order.id}/payment` : `/buyer/orders?orderId=${order.id}`;
+        buyerBrowser = await openBuyerOrderBrowser(process.env.PROVIDER_HANDOFF_BROWSER_URL,orderPath,customer,commerce,licenses);
+      }
+      await expect(handoff.readCustomerKey(customer.sub,issued.licenseId!)).rejects.toBeDefined();
+      if (interrupted) {
+        await receiver.close();
+        receiverOpen = false;
+      }
+      const transactionHash = `0x${(interrupted ? '81' : '71').repeat(32)}`;
+      const blockHash = `0x${(interrupted ? '82' : '72').repeat(32)}`;
+      const relayerAddress = `0x${(interrupted ? '83' : '73').repeat(20)}`;
+      const blockNumber = interrupted ? 201 : 200;
+      const submitter = new ChainCommandService(commands,{
+        getSubmissionContext:async()=>({pendingNonce:0,relayerAddress}),
+        prepare:async()=>({network:chain.network,nonce:0,relayerAddress,rawTransaction:'0x01',transactionHash}),
+        broadcast:async()=>{},receipt:async()=>null,
+      },envelopes,recovery,handoff);
+      await submitter.processNext('internal-demo-worker');
+      const command = (await pool.query('SELECT * FROM chain_commands WHERE id=$1',[issued.commandId])).rows[0];
+      expect(command.status).toBe('SUBMITTED');
+      await commands.markReceipt(command.id,{blockHash,blockNumber,status:'SUCCESS',transactionHash});
+      const events = new ChainEventRepository(pool,undefined,handoff);
+      const event = await events.ingest({blockHash,blockNumber,chainCommandId:command.id,chainId:chain.chainId,
+        confirmationCount:2,contractAddress:chain.contractAddress,eventType:'LICENSE_ISSUED',licenseId:issued.licenseId!,logIndex:0,
+        network:chain.network,payload:{activationCommitment:command.payload.activationCommitment,keyVersion:1,planCommitment:command.payload.planCommitment,providerAddress:command.payload.providerAddress},
+        providerUserId:providerId,transactionHash});
+      await events.confirm(event.id,2,blockHash);
+      await expect(handoff.readCustomerKey(customer.sub,issued.licenseId!)).rejects.toBeDefined();
+      await buyerBrowser?.expectWaiting();
+      expect(await handoff.runOne()).toBe(true);
+      const readDelivery = async () => (await pool.query(
+        'SELECT id,status,receipt_id,next_attempt_at,attempt_count FROM provider_license_deliveries WHERE license_id=$1',[issued.licenseId],
+      )).rows[0];
+      if (interrupted) {
+        expect(await readDelivery()).toMatchObject({status:'RETRY_WAIT',receipt_id:null,attempt_count:1});
+        await buyerBrowser?.expectWaiting();
+        expect((await commerce.findOrder(customer,order.id)).orderStatus).toBe('PAYMENT_ACCEPTED');
+        await expect(handoff.readCustomerKey(customer.sub,issued.licenseId!)).rejects.toBeDefined();
+        expect((await receiverPool.query('SELECT count(*)::int AS total FROM provider_receipts')).rows[0].total).toBe(0);
+        receiver = await createProviderLicenseReceiver({...options,port:Number(new URL(origin).port)});
+        receiverOpen = true;
+        await vi.waitFor(async () => {
+          await handoff.runOne();
+          expect(await readDelivery()).toMatchObject({status:'DELIVERED',attempt_count:2});
+        },{timeout:12_000,interval:200});
+      } else {
+        expect(await readDelivery()).toMatchObject({status:'DELIVERED',attempt_count:1});
+      }
+      expect(await licenses.find(customer,issued.licenseId!)).toMatchObject({
+        status:'ACTIVE', activationKeyTrustStatus:'TRUSTED', providerDeliveryStatus:'DELIVERED', activationKeyAvailable:true,
+      });
+      const key = buyerBrowser
+        ? await buyerBrowser.copyActivatedKey()
+        : (await licenses.retrieveActivation(customer,issued.licenseId!,randomUUID())).activationKey;
+      expect(activationCommitment(key as `0x${string}`)).toBe(command.payload.activationCommitment);
+      const delivery = await readDelivery();
+      const receipt = (await receiverPool.query('SELECT receipt FROM provider_receipts WHERE delivery_id=$1',[delivery.id])).rows[0].receipt;
+      expect(receipt).toMatchObject({receiptId:delivery.receipt_id,licenseId:issued.licenseId,result:'ACCEPTED'});
+      expect(await verify(key)).toMatchObject({valid:true});
+      expect(await verify(key,otherProductId)).toEqual({valid:false});
+      expect(await verify('key-never-delivered')).toEqual({valid:false});
+    } finally {
+      await buyerBrowser?.close();
+      if (receiverOpen) await receiver.close();
+      await receiverPool.end();
+    }
+  },60000);
 });

@@ -73,6 +73,8 @@ export function ProviderDeliveryPanel({
             render: (value: string) => providerDeliveryLabels[value] ?? value,
           },
           { title: 'Lần gửi', dataIndex: 'attemptCount' },
+          { title: 'Mã lỗi', dataIndex: 'lastErrorCode', render: (value: string | null) =>
+            value && value !== 'MANUAL_RETRY' ? <code>{value}</code> : '—' },
           {
             title: 'Nhà cung cấp đã nhận',
             dataIndex: 'acceptedAt',

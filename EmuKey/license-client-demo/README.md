@@ -9,6 +9,8 @@ Không đưa ứng dụng này vào sơ đồ hoặc thuyết minh sản phẩm 
 3. Trong app debug emulator, nhập URL `http://10.0.2.2:4123`, product UUID và key đã nhận. Nhấn **Kiểm tra key**. App gọi `POST /verify` của receiver, không có token máy chủ trong client.
 4. Thử key tự bịa, sai sản phẩm và key sau thu hồi. Mỗi lần kiểm tra cần mạng; key chỉ ở memory và được xóa khi app dừng.
 
+Trên VPS demo đã cấu hình receiver, đơn tự hiện **Đã kích hoạt** khi bên nhận lưu bản quyền và trả biên nhận. Trang **Kiểm tra bản quyền** tại `https://emukey.app/provider-demo/activate` dùng để đối chiếu mã đã có hiệu lực. Nếu dùng app Android, nhập URL gốc `https://emukey.app/provider-demo` và UUID sản phẩm. Cả hai giao diện tra cùng database của receiver.
+
 Build/test bằng JDK 17 và Android SDK 36:
 
 ```powershell

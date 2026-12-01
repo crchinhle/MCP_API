@@ -39,10 +39,22 @@ export class ProviderHandoffService {
     readonly enabled = true,
   ) {}
 
-  requireReady(tx: PoolClient, providerId: string) {
+  async requireReady(tx: PoolClient, providerId: string, probe = false): Promise<void> {
     if (!this.enabled)
       throw new ConflictException({ code: 'PROVIDER_HANDOFF_DISABLED' });
-    return this.deliveries.requireReady(tx, providerId);
+    const integration = await this.deliveries.requireReady(tx, providerId);
+    try {
+      if (probe) await this.config.probe(integration);
+      else this.config.connection(integration);
+    } catch (error) {
+      this.logger.warn({
+        event: 'provider.checkout.not_ready',
+        providerId,
+        configVersion: integration.config_version,
+        code: error instanceof ProviderTransportError ? error.code : 'PROVIDER_DELIVERY_INTERNAL_ERROR',
+      });
+      throw new Error('PROVIDER_INTEGRATION_NOT_READY');
+    }
   }
 
   async isProviderManaged(licenseId: string): Promise<boolean> {
@@ -252,11 +264,7 @@ export class ProviderHandoffService {
     const started = Date.now();
     try {
       const integration = await this.integrations.find(row.provider_user_id);
-      if (
-        !integration ||
-        integration.config_version !== row.config_version ||
-        integration.status !== 'ENABLED'
-      )
+      if (!integration || integration.config_version !== row.config_version || integration.status !== 'ENABLED')
         throw new ProviderTransportError('PROVIDER_CONFIG_CHANGED');
       const key = await this.deliveries.keyMaterial(
         row.license_id,
@@ -275,7 +283,7 @@ export class ProviderHandoffService {
       const message = { ...row.snapshot, licenseKey: secret };
       const receipt = await this.gateway.send(
         integration.endpoint_url,
-        this.config.credential(integration),
+        this.config.connection(integration),
         message,
         row.id,
       );

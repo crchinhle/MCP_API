@@ -563,7 +563,6 @@ export class CommerceRepository {
       );
       const row = orderResult.rows[0];
       if (!row) throw new Error('ORDER_NOT_FOUND');
-      if (row.fulfillment_mode==='PROVIDER_HANDOFF') await this.handoff!.requireReady(client,String(row.provider_user_id));
       if (row.provider_chain_address === null && !chain?.namespaceContractAddress) throw new Error('PROVIDER_NAMESPACE_CAPABILITY_NOT_CONFIGURED');
       if (row.order_status !== 'WAITING_PAYMENT') {
         throw new Error('ORDER_NOT_WAITING_PAYMENT');
@@ -577,6 +576,13 @@ export class CommerceRepository {
       if (decision.reason === 'PAYMENT_REVIEW') throw new Error('PAYMENT_REQUIRES_REVIEW');
       if (decision.reason === 'ORDER_NOT_PAYABLE') throw new Error('ORDER_PAYMENT_EXPIRED');
       if (!decision.allowed && !decision.canResume) throw new Error('PAYMENT_ATTEMPT_NOT_RETRYABLE');
+      if (row.fulfillment_mode==='PROVIDER_HANDOFF') {
+        await this.handoff!.requireReady(client,String(row.provider_user_id),true);
+        const deadline = await client.query<{expired: boolean}>(
+          'SELECT $1::timestamptz <= clock_timestamp() AS expired', [row.payment_due_at],
+        );
+        if (deadline.rows[0]?.expired) throw new Error('ORDER_PAYMENT_EXPIRED');
+      }
       const existing = await client.query<Record<string, unknown>>(
         `SELECT * FROM payment_attempts
          WHERE order_id = $1 AND status = 'PENDING' AND expires_at > statement_timestamp()

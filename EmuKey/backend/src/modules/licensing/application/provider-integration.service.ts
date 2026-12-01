@@ -5,7 +5,7 @@ import {
   type ProviderIntegrationRow,
 } from '../infrastructure/provider-integration.repository.js';
 import { LicenseSecretCodec } from '../infrastructure/license-secret-codec.js';
-import type { ProviderLicenseGatewayPort } from './ports/provider-license-gateway.port.js';
+import { ProviderTransportError, type ProviderLicenseGatewayPort } from './ports/provider-license-gateway.port.js';
 
 export class ProviderIntegrationService {
   constructor(
@@ -79,24 +79,30 @@ export class ProviderIntegrationService {
       `provider:${row.provider_user_id}`,
     );
   }
-  async test(providerId: string) {
-    const row = await this.repository.find(providerId);
-    if (!row)
-      throw new ConflictException({ code: 'PROVIDER_INTEGRATION_REQUIRED' });
-    const nonce = randomUUID();
-    let reply: unknown;
+  connection(row: ProviderIntegrationRow): string {
     try {
-      reply = await this.gateway.send(
-        row.endpoint_url,
-        this.credential(row),
-        { schemaVersion: 1, type: 'CONNECTION_TEST', providerId, nonce },
-        nonce,
-      );
+      this.gateway.validateEndpoint(row.endpoint_url);
     } catch {
-      throw new BadRequestException({
-        code: 'PROVIDER_CONNECTION_TEST_FAILED',
-      });
+      throw new ProviderTransportError('PROVIDER_URL_INVALID');
     }
+    try {
+      const credential = this.credential(row);
+      if (!/^[\x21-\x7e]+$/.test(credential)) throw new Error();
+      return credential;
+    } catch {
+      throw new ProviderTransportError('PROVIDER_CREDENTIAL_INVALID');
+    }
+  }
+
+  async probe(row: ProviderIntegrationRow): Promise<void> {
+    const providerId = row.provider_user_id;
+    const nonce = randomUUID();
+    const reply = await this.gateway.send(
+      row.endpoint_url,
+      this.connection(row),
+      { schemaVersion: 1, type: 'CONNECTION_TEST', providerId, nonce },
+      nonce,
+    );
     const result = reply as Record<string, unknown> | null;
     if (
       !result ||
@@ -105,7 +111,21 @@ export class ProviderIntegrationService {
       result.providerId !== providerId ||
       result.nonce !== nonce
     )
-      throw new BadRequestException({ code: 'PROVIDER_PROBE_INVALID' });
+      throw new ProviderTransportError('PROVIDER_PROBE_INVALID');
+  }
+
+  async test(providerId: string) {
+    const row = await this.repository.find(providerId);
+    if (!row)
+      throw new ConflictException({ code: 'PROVIDER_INTEGRATION_REQUIRED' });
+    try {
+      await this.probe(row);
+    } catch (error) {
+      throw new BadRequestException({
+        code: error instanceof ProviderTransportError && ['PROVIDER_URL_INVALID', 'PROVIDER_CREDENTIAL_INVALID', 'PROVIDER_PROBE_INVALID'].includes(error.code)
+          ? error.code : 'PROVIDER_CONNECTION_TEST_FAILED',
+      });
+    }
     if (!(await this.repository.verify(providerId, row.config_version)))
       throw new ConflictException({ code: 'PROVIDER_CONFIG_CHANGED' });
     return this.get(providerId);

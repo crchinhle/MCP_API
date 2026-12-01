@@ -9,7 +9,8 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { orderStatusLabel, orderStatusTone, type OrderSummary, useOrder, useOrderMutations, useOrders, useOrderTerms } from '../../application/orders/orderQueries';
 import { CopyableId, PageHeader, PageLoading, formatMoney, FactList, StatusChip, useDebouncedValue } from '../components/WorkspacePrimitives';
 import { OrderEntitlements } from '../components/OrderSummary';
-import { providerHandoffStatus, useLicenses } from '../../application/licenses/licenseQueries';
+import { providerHandoffStatus, useLicenses, useOrderLicense } from '../../application/licenses/licenseQueries';
+import { OrderProviderLicense } from '../components/OrderProviderLicense';
 
 type OrderTab = 'all' | 'sign' | 'payment' | 'complete';
 
@@ -58,6 +59,8 @@ export function BuyerOrdersScreen() {
   const ordersQuery = useOrders();
   const licensesQuery = useLicenses();
   const detailQuery = useOrder(selectedId ?? '');
+  const paidPurchase = Boolean(selectedId && detailQuery.data?.orderStatus === 'PAYMENT_ACCEPTED' && detailQuery.data.orderType !== 'RENEWAL');
+  const detailLicense = useOrderLicense(selectedId ?? '', paidPurchase, detailQuery.data?.licenseId);
   const terms = useOrderTerms(detailQuery.data?.orderStatus === 'WAITING_SERVICE_TERMS_ACCEPTANCE' ? selectedId ?? '' : '');
   const mutations = useOrderMutations();
   useEffect(() => { setAccepted(false); }, [selectedId, terms.data?.version, terms.data?.hash]);
@@ -142,6 +145,9 @@ export function BuyerOrdersScreen() {
       </Modal>
       <Drawer open={Boolean(selectedId)} onClose={() => { setSelectedId(undefined); setAccepted(false); if (searchParams.has('orderId')) setSearchParams((current) => { const next = new URLSearchParams(current); next.delete('orderId'); return next; }, { replace: true }); }} motion={{ motionName: '' }} title={`Chi tiết ${detailQuery.data?.orderNumber ?? ''}`}>
         {detailQuery.isLoading ? <LoadingOverlay label="Đang tải chi tiết đơn hàng" /> : detailQuery.isError ? <Alert type="error" message={describeApiError(detailQuery.error, 'Không thể tải chi tiết đơn hàng.')} action={<Button disabled={detailQuery.isFetching} onClick={() => void detailQuery.refetch()}>Thử lại</Button>} /> : detailQuery.data ? <FactList facts={[{ label: 'Sản phẩm', value: detailQuery.data.productNameSnapshot }, { label: 'Gói', value: detailQuery.data.planNameSnapshot }, { label: 'Tổng thanh toán', value: formatMoney(detailQuery.data.priceVndSnapshot) }]} /> : null}
+        {paidPurchase && detailLicense.data?.fulfillmentMode === 'PROVIDER_HANDOFF' ? (
+          <OrderProviderLicense key={detailLicense.data.id} license={detailLicense.data} />
+        ) : null}
         {detailQuery.data ? <section className="checkout-stack">
           <h3>Thông tin chi tiết gói</h3>
           <FactList facts={[

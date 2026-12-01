@@ -79,9 +79,13 @@ for(const width of [390,1440])test(`buyer receives a provider-accepted key witho
   await expect.poll(()=>acknowledged).toBe(true);
 });
 
-for(const width of [320,768,1024,1440])test(`payment shows blockchain, handoff and saved key in order at ${width}px`,async({page},testInfo)=>{
+for(const width of [320,768,1024,1440])test(`payment activates automatically and copies the key at ${width}px`,async({page},testInfo)=>{
   await page.setViewportSize({width,height:900});
-  let confirmed=false;let accepted=false;let acknowledged=false;
+  let confirmed=false;let accepted=false;let acknowledged=false;let retrievals=0;
+  const verificationRequests:string[]=[];
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator,'clipboard',{value:{writeText:async(value:string)=>{document.body.dataset.copiedKey=value;}}});
+  });
   const license=()=>({id:'license-progress',originOrderId:'order-progress',productName:'Provider App',plan:{name:'Professional',version:1},status:confirmed?'ACTIVE':'PENDING_ONCHAIN',keyVersion:1,
     activationKeyTrustStatus:confirmed?'TRUSTED':'PENDING_FINALITY',finality:confirmed?'CHAIN_CONFIRMED':'PENDING_FINALITY',maxActiveDevices:3,activeDeviceCount:0,
     publicLicenseId:'EMU-PROGRESS-TEST',expiresAt:'2030-01-01T00:00:00Z',fulfillmentMode:'PROVIDER_HANDOFF',providerDeliveryStatus:accepted?'DELIVERED':confirmed?'PENDING':null,activationKeyAvailable:accepted&&!acknowledged});
@@ -95,7 +99,8 @@ for(const width of [320,768,1024,1440])test(`payment shows blockchain, handoff a
     if(path==='/licenses')body=[license()];
     if(path==='/licenses/license-progress')body=license();
     if(path==='/notifications')body={items:[],nextCursor:null,unreadCount:0};
-    if(path.endsWith('/activation-key/retrieve')){expect(accepted).toBe(true);body={activationKey:key,keyVersion:1,deliveryId:route.request().postDataJSON().deliveryId,retryUntil:'2030-01-01T00:00:00Z'};}
+    if(path.endsWith('/verify'))verificationRequests.push(path);
+    if(path.endsWith('/activation-key/retrieve')){expect(accepted).toBe(true);retrievals++;body={activationKey:key,keyVersion:1,deliveryId:route.request().postDataJSON().deliveryId,retryUntil:'2030-01-01T00:00:00Z'};}
     if(path.endsWith('/activation-key/ack')){acknowledged=true;body={acknowledged:true};}
     await route.fulfill({json:body});
   });
@@ -103,15 +108,18 @@ for(const width of [320,768,1024,1440])test(`payment shows blockchain, handoff a
   await expect(page.getByRole('dialog',{name:'Đang xác nhận blockchain',exact:true})).toBeVisible();
   await expect(page.getByText('Nhà cung cấp đang tiếp nhận bản quyền.',{exact:true})).toHaveCount(0);
   await expect(page.getByText('Kích hoạt bản quyền',{exact:true})).toHaveCount(0);
-  confirmed=true;await page.reload();
-  await expect(page.getByRole('dialog',{name:'Đang bàn giao cho nhà cung cấp',exact:true})).toBeVisible();
-  await expect(page.getByRole('button',{name:'Nhận mã bản quyền',exact:true})).toHaveCount(0);
-  accepted=true;await page.reload();
-  await expect(page.getByRole('alert').getByText('Nhà cung cấp đã nhận bản quyền',{exact:true})).toBeVisible();
-  await page.getByRole('button',{name:'Nhận mã bản quyền',exact:true}).click();
-  await expect(page.getByLabel('Mã bản quyền',{exact:true})).toHaveValue(key);
-  await page.getByRole('button',{name:'Tôi đã lưu mã',exact:true}).click();
+  confirmed=true;
+  await expect(page.getByRole('alert').getByText('Đã thanh toán – đang bàn giao',{exact:true})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Sao chép mã',exact:true})).toHaveCount(0);
+  accepted=true;
+  await expect(page.getByRole('alert').getByText('Đã kích hoạt',{exact:true})).toBeVisible();
+  expect(retrievals).toBe(0);
+  expect(verificationRequests).toEqual([]);
+  await page.getByRole('button',{name:'Sao chép mã',exact:true}).click();
+  await expect(page.locator('body')).toHaveAttribute('data-copied-key',key);
   await expect.poll(()=>acknowledged).toBe(true);
+  expect(retrievals).toBe(1);
+  expect(verificationRequests).toEqual([]);
   await expect(page.getByRole('button',{name:'Nhận mã bản quyền',exact:true})).toHaveCount(0);
   await expect(page.getByText('Đã nhận mã',{exact:true})).toBeVisible();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);

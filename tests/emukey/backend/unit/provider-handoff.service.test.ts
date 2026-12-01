@@ -13,7 +13,7 @@ describe('provider handoff recovery and operational evidence', () => {
     const gateway = { send: vi.fn().mockRejectedValue(new ProviderTransportError('PROVIDER_HTTP_503', true)) };
     const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     try {
-      const service = new ProviderHandoffService(repository as never, configs as never, codec as never, gateway as never, { credential: () => 'private-server-token' } as never, {} as never);
+      const service = new ProviderHandoffService(repository as never, configs as never, codec as never, gateway as never, { connection: () => 'private-server-token' } as never, {} as never);
       await expect(service.runOne()).resolves.toBe(true);
       expect(repository.fail).toHaveBeenCalledWith(delivery, 'PROVIDER_HTTP_503', expect.any(Number));
       expect(warn).toHaveBeenCalledWith(expect.objectContaining({ event: 'provider.delivery.failed', deliveryId: 'delivery', licenseId: 'license', code: 'PROVIDER_HTTP_503', attempt: 1 }));

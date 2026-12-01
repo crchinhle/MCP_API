@@ -114,7 +114,7 @@ Sau đổi API: sinh `backend` OpenAPI, sao chép sang `frontend/openapi/` và `
 
 Backup `ACTIVATION_ENVELOPE_KEY` cùng chính sách bảo vệ database: biến này mã hóa cả key material và token tích hợp. `secrets:rotate:dev` chỉ đổi JWT/session secret, giữ nguyên khóa lưu trữ. Đổi khóa lưu trữ cần quy trình giải mã/mã hóa lại ciphertext có kiểm chứng; không thay giá trị trực tiếp trong `.env`.
 
-`PROVIDER_HANDOFF_ENABLED=true` là mặc định cho đơn mua mới. Provider phải lưu endpoint/token, xác nhận ủy quyền, probe và bật tích hợp trong tab Tích hợp trước khi bán. Đơn cũ giữ fulfillment mode; không bật legacy cho provider mới để né tích hợp.
+`PROVIDER_HANDOFF_ENABLED=true` là mặc định cho đơn mua mới. Provider lưu endpoint/token, xác nhận ủy quyền, kiểm tra kết nối và bật tiếp nhận trong tab Tích hợp trước khi bán. Trên VPS demo, `docker-compose.provider-demo.yml` chạy hệ thống nhà cung cấp độc lập, dùng database riêng và nhận bàn giao qua HTTPS. Sau khi nhận biên nhận, chi tiết đơn tự hiện **Đã kích hoạt** và cho sao chép mã. Trang **Kiểm tra bản quyền** tại `/provider-demo/activate` dùng để đối chiếu bản quyền đã lưu.
 
 Worker bàn giao dùng PostgreSQL outbox và BullMQ poller. Key ciphertext lưu bền vững với AES-GCM, dùng secret cấu hình `ACTIVATION_ENVELOPE_KEY`; giữ backup khóa này an toàn cùng chính sách dữ liệu. Không thay secret đó khi chưa di chuyển ciphertext cũ có kiểm chứng.
 

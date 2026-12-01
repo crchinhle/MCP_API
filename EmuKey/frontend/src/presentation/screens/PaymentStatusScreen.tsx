@@ -4,6 +4,7 @@ import { Alert, Button, Input, Modal, Spin } from 'antd';
 import { useEffect, useState } from 'react';
 import { providerHandoffStatus, providerLicenseReady } from '../../application/licenses/licenseQueries';
 import { ProviderHandoffNotice } from '../components/ProviderHandoffNotice';
+import { OrderProviderLicense } from '../components/OrderProviderLicense';
 import { submitSignedCheckout } from '../components/PurchaseFlowModal';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../application/auth/authContext';
@@ -69,6 +70,7 @@ export function PaymentStatusScreen() {
     ? { ...license.data, status: 'PENDING_ONCHAIN' as const, activationKeyTrustStatus: 'PENDING_FINALITY' as const }
     : license.data;
   const handoff = displayLicense ? providerHandoffStatus(displayLicense) : null;
+  const providerPurchase = Boolean(handoff) && !isRenewal;
   const chainConfirmed = Boolean(license.data && !awaitingRenewal && license.data.status !== 'PENDING_ONCHAIN' &&
     license.data.activationKeyTrustStatus === 'TRUSTED' && ['CONFIRMED','CHAIN_CONFIRMED'].includes(license.data.finality));
   const providerAccepted = chainConfirmed && license.data?.providerDeliveryStatus === 'DELIVERED';
@@ -88,7 +90,8 @@ export function PaymentStatusScreen() {
   const processingStage = order.isPending ? 'loading'
     : order.isError || paymentNeedsReview || reviewClosedNeedsSupport ? null
     : waitingPayment && providerReturned && !unsuccessfulReturn ? 'payment'
-    : order.data?.orderStatus === 'PAYMENT_ACCEPTED' && !licenseReady && !licenseNeedsReview && !license.isError && license.data?.providerDeliveryStatus!=='FAILED' ? 'license'
+    : order.data?.orderStatus === 'PAYMENT_ACCEPTED' && !licenseReady && !licenseNeedsReview && !license.isError && license.data?.providerDeliveryStatus!=='FAILED'
+      && !(providerPurchase && handoff?.stage === 'handoff') ? 'license'
     : null;
   useEffect(() => {
     setConfirmationDelayed(false);
@@ -176,9 +179,9 @@ export function PaymentStatusScreen() {
       tone: providerAccepted ? 'success' : !chainConfirmed ? 'neutral' : handoff.stage === 'failed' ? 'warning' : 'info',
     },
     {
-      label: isRenewal ? 'Tiếp tục dùng mã hiện tại' : 'Nhận mã bản quyền',
+      label: isRenewal ? 'Tiếp tục dùng mã hiện tại' : 'Mã bản quyền',
       status: licenseNeedsReview ? 'Chưa sẵn sàng' : isRenewal ? licenseReady ? 'Giữ nguyên mã' : 'Chờ hoàn tất'
-        : handoff.stage === 'received' ? 'Đã nhận mã' : activationKey ? 'Chờ bạn lưu mã' : licenseReady ? 'Có thể nhận mã' : 'Chưa sẵn sàng',
+        : handoff.stage === 'received' ? 'Đã nhận mã' : licenseReady ? 'Có thể sao chép' : 'Chưa sẵn sàng',
       tone: licenseNeedsReview ? 'warning' : (isRenewal && licenseReady) || handoff.stage === 'received' ? 'success' : licenseReady ? 'info' : 'neutral',
     },
   ] : [{
@@ -221,7 +224,7 @@ export function PaymentStatusScreen() {
         title="Thanh toán đơn hàng"
       />
       {processingModal}
-      {displayLicense?<ProviderHandoffNotice license={displayLicense}/>:null}
+      {displayLicense && !providerPurchase ? <ProviderHandoffNotice license={displayLicense} /> : null}
       <LoadingOverlay active={checking && !processingStage} label="Đang kiểm tra trạng thái thanh toán" />
       <div className="payment-grid">
         <section className="workspace-card payment-card">
@@ -231,15 +234,16 @@ export function PaymentStatusScreen() {
               : current.orderStatus === 'PAYMENT_ACCEPTED'
                 ? 'Thanh toán đã được xác nhận'
                 : current.orderStatus === 'WAITING_PAYMENT' ? 'Thanh toán qua SePay' : 'Trạng thái đơn hàng'}</h2>
-            <StatusChip tone={handoff?.tone ?? (screenState === 'REVIEW' ? 'warning' : current.orderStatus === 'PAYMENT_ACCEPTED' ? licenseReady ? 'success' : 'info' : paymentTone)}>
+            {!providerPurchase ? <StatusChip tone={handoff?.tone ?? (screenState === 'REVIEW' ? 'warning' : current.orderStatus === 'PAYMENT_ACCEPTED' ? licenseReady ? 'success' : 'info' : paymentTone)}>
               {handoff ? activationKey ? 'Mã bản quyền đang hiển thị' : handoff.label : screenState === 'PAYMENT_REVIEW' ? 'Thanh toán cần kiểm tra' : screenState === 'WAITING_PAYMENT' ? 'Đang chờ thanh toán' :
                 screenState === 'PAYMENT_CONFIRMING' ? 'Đang xác nhận thanh toán' :
                   screenState === 'PAYMENT_ACCEPTED' ? 'Thanh toán đã được xác nhận' :
                     screenState === 'LICENSE_ISSUING' ? 'Đang chuẩn bị bản quyền' :
                       screenState === 'LICENSE_READY' ? isRenewal ? 'Gia hạn đã hoàn tất' : 'Bản quyền đã sẵn sàng' :
                         screenState === 'KEY_RETRIEVED' ? 'Mã bản quyền đã được cấp' : screenState === 'REVIEW' ? 'Cần kiểm tra' : orderStatusLabel(current)}
-            </StatusChip>
+            </StatusChip> : null}
           </header>
+          {providerPurchase && displayLicense ? <OrderProviderLicense key={displayLicense.id} license={displayLicense} /> : null}
           {current.orderStatus !== 'PAYMENT_ACCEPTED' ? <OrderSummary order={{
             orderStatus: current.orderStatus, orderType: current.orderType,
             providerName: current.providerNameSnapshot,
@@ -375,7 +379,9 @@ export function PaymentStatusScreen() {
                   { label: handoff ? 'Phạm vi sử dụng' : 'Thiết bị tối đa', value: handoff ? `${license.data?.maxActiveDevices ?? current.maxActiveDevicesSnapshot} thiết bị · nhà cung cấp quản lý` : license.data?.maxActiveDevices ?? current.maxActiveDevicesSnapshot },
                 ]}
               />
-              {isRenewal ? <Button href={`/buyer/licenses?licenseId=${encodeURIComponent(license.data!.id)}`}>Xem bản quyền đã gia hạn</Button> : <div className="workspace-actions">
+              {isRenewal ? <Button href={`/buyer/licenses?licenseId=${encodeURIComponent(license.data!.id)}`}>Xem bản quyền đã gia hạn</Button> : providerPurchase ? (
+                !keyAvailable ? <p>Nếu bạn đã mất mã, <Link to={`/buyer/licenses?licenseId=${encodeURIComponent(license.data!.id)}&recover=1`}>khôi phục mã bản quyền</Link> qua email.</p> : null
+              ) : <div className="workspace-actions">
                 {activationKey ? null : keyAvailable ? (
                   <>
                     <p>Mã bản quyền chỉ được hiển thị một lần. Hãy lưu lại trước khi rời trang.</p>
@@ -405,8 +411,6 @@ export function PaymentStatusScreen() {
                       Nhận mã bản quyền
                     </Button><LoadingOverlay active={retrieveKey.isPending} label="Đang xử lý yêu cầu: Nhận mã bản quyền" /></>
                   </>
-                ) : handoff ? (
-                  <p>Nếu bạn đã mất mã, <Link to={`/buyer/licenses?licenseId=${encodeURIComponent(license.data!.id)}&recover=1`}>khôi phục mã bản quyền</Link> qua email.</p>
                 ) : (
                   <Alert
                     showIcon

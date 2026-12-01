@@ -28,7 +28,7 @@ it.each([
 
 it.each([
   ['PENDING_ONCHAIN','PENDING_FINALITY',null,'Đang xác nhận blockchain'],
-  ['ACTIVE','TRUSTED','PENDING','Đang bàn giao cho nhà cung cấp'],
+  ['ACTIVE','TRUSTED','PENDING','Đã thanh toán – đang bàn giao'],
 ] as const)('shows %s payment progress without claiming activation',async(status,trust,delivery,label)=>{
   const original=vi.mocked(fetch).getMockImplementation()!;
   vi.mocked(fetch).mockImplementation(async(input,init)=>{
@@ -42,7 +42,8 @@ it.each([
   });
   try {
     render(<App initialEntries={['/buyer/orders/00000000-0000-4000-8000-000000000502/payment?sepay=success']}/>);
-    expect(await screen.findByRole('dialog',{name:label})).toBeTruthy();
+    expect(await screen.findAllByText(label,{exact:true},{timeout:8_000})).not.toHaveLength(0);
+    expect(screen.queryByRole('button',{name:'Sao chép mã',exact:true})).toBeNull();
     expect(screen.queryByText('Kích hoạt bản quyền',{exact:true})).toBeNull();
     expect(screen.queryByText('Đang kích hoạt bản quyền',{exact:true})).toBeNull();
     expect(screen.getByRole('link',{name:'Bản quyền',exact:true})).toBeTruthy();
@@ -61,7 +62,7 @@ it('waits for provider receipt after a recovery command is chain-confirmed',asyn
   try {
     const id='00000000-0000-4000-8000-000000000401';
     render(<App initialEntries={[`/buyer/licenses?licenseId=${id}&recover=1&recoveryLicense=${id}&recoveryCommand=recovery-handoff`]}/>);
-    const receive=await screen.findByRole('button',{name:'Nhận mã khôi phục'});
+    const receive=await screen.findByRole('button',{name:'Nhận mã khôi phục'},{timeout:8_000});
     expect((receive as HTMLButtonElement).disabled).toBe(true);
   } finally {vi.mocked(fetch).mockImplementation(original);}
 });

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import type { ProviderLicenseMessage } from '../domain/provider-delivery-policy.js';
 import type { EncryptedLicenseSecret } from './license-secret-codec.js';
+import type { ProviderIntegrationRow } from './provider-integration.repository.js';
 
 export interface ProviderDeliveryRow {
   id: string;
@@ -39,12 +40,13 @@ export class ProviderDeliveryRepository {
   constructor(private readonly pool: Pool) {}
 
   async requireReady(client: PoolClient, providerId: string) {
-    const result = await client.query(
-      `SELECT id FROM provider_integrations WHERE provider_user_id=$1
+    const result = await client.query<ProviderIntegrationRow>(
+      `SELECT * FROM provider_integrations WHERE provider_user_id=$1
       AND status='ENABLED' AND verified_config_version=config_version FOR SHARE`,
       [providerId],
     );
     if (!result.rows[0]) throw new Error('PROVIDER_INTEGRATION_NOT_READY');
+    return result.rows[0];
   }
 
   async storeKey(
