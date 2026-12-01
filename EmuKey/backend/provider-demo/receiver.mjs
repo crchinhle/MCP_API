@@ -1,5 +1,7 @@
+import { Buffer } from 'node:buffer';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
+import { URLSearchParams } from 'node:url';
 import { renderActivationPage } from './activation-page.mjs';
 
 const MAX_BODY_BYTES = 128 * 1024;

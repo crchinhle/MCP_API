@@ -1,3 +1,4 @@
+import { URL } from 'node:url';
 import { Pool } from 'pg';
 import { createProviderLicenseReceiver } from './receiver.mjs';
 

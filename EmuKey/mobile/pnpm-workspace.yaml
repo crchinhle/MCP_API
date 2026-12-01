@@ -16,6 +16,7 @@ overrides:
   compression: 1.8.2
   shell-quote: 1.11.0
   decode-uri-component: 0.5.1
+  'cross-spawn@>=7.0.0 <7.1.0': '7.1.0'
 minimumReleaseAgeExclude:
   # Explicit Expo SDK patch updates and their required packages, scoped to versions.
   # New releases may be younger than pnpm's default release-age window.

@@ -53,7 +53,7 @@ export class ProviderHandoffService {
         configVersion: integration.config_version,
         code: error instanceof ProviderTransportError ? error.code : 'PROVIDER_DELIVERY_INTERNAL_ERROR',
       });
-      throw new Error('PROVIDER_INTEGRATION_NOT_READY');
+      throw new Error('PROVIDER_INTEGRATION_NOT_READY', { cause: error });
     }
   }
 

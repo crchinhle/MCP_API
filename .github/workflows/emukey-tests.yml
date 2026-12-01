@@ -36,7 +36,9 @@ jobs:
       - name: Audit runtime dependencies
         run: |
           for component in backend frontend mobile; do
+              echo "::group::Production dependency audit ($component)"
             pnpm --dir EmuKey/$component audit --prod --audit-level high
+              echo "::endgroup::"
           done
       - name: Verify workspace baseline
         run: node tooling/emukey/run.mjs baseline
