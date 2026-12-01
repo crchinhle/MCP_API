@@ -11,6 +11,55 @@ import { SupportConsoleScreen } from '../../../EmuKey/frontend/src/presentation/
 afterEach(cleanup);
 
 describe('W17-W18 Internal consoles', () => {
+  it('replaces drafts with editable quick replies and sends without a loading dialog', async () => {
+    const original = vi.mocked(fetch).getMockImplementation()!;
+    const id = '00000000-0000-4000-8000-000000000705';
+    const row = { id, status: 'SUPPORT_ACTIVE', claimVersion: 1, assignedSupportUserId: 'staff',
+      customerUserId: 'customer', contextType: 'GENERAL', contextId: null, title: 'Quick replies' };
+    let submitted = '';
+    let finishSend!: (response: Response) => void;
+    const sending = new Promise<Response>(resolve => { finishSend = resolve; });
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith('/conversations/queue')) return Response.json([row]);
+      if (url.endsWith('/heartbeat')) return Response.json(row);
+      if (url.endsWith('/messages') && init?.method === 'POST') {
+        submitted = JSON.parse(String(init.body)).content;
+        return sending;
+      }
+      if (url.endsWith('/messages')) return Response.json([]);
+      return original(input, init);
+    });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    try {
+      render(<QueryClientProvider client={queryClient}><MemoryRouter><AuthProvider skipBootstrap initialUser={{ id: 'staff', role: 'SUPPORT_STAFF', email: 'staff@example.test', displayName: 'Staff', status: 'ACTIVE' }}><SupportConsoleScreen /></AuthProvider></MemoryRouter></QueryClientProvider>);
+      const draft = await screen.findByLabelText<HTMLTextAreaElement>('Phản hồi hỗ trợ');
+      fireEvent.change(draft, { target: { value: 'Em đã nhận được thông tin.' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Trả lời nhanh' }));
+      fireEvent.click(await screen.findByRole('menuitem', { name: 'Xin chờ kiểm tra' }));
+      expect(draft.value).toBe('Anh/chị chờ em một chút để em kiểm tra thông tin nhé. Em sẽ phản hồi ngay tại đây ạ.');
+      fireEvent.click(screen.getByRole('button', { name: 'Trả lời nhanh' }));
+      fireEvent.click(await screen.findByRole('menuitem', { name: 'Xin mã đơn hàng' }));
+      expect(draft.value).toBe('Anh/chị cho em xin mã đơn hàng để em kiểm tra giúp mình nhé.');
+      expect(submitted).toBe('');
+      fireEvent.change(draft, { target: { value: `${draft.value} Em sẽ cập nhật tại đây.` } });
+      const content = draft.value;
+      const send = screen.getByRole<HTMLButtonElement>('button', { name: 'Gửi phản hồi' });
+      fireEvent.click(send);
+      await waitFor(() => expect(submitted).toBe(content));
+      expect(send.disabled).toBe(true);
+      await new Promise(resolve => setTimeout(resolve, 250));
+      expect(screen.queryByRole('dialog', { name: 'Đang gửi tin nhắn' })).toBeNull();
+      finishSend(Response.json({ id: 'sent', conversationId: id, content, senderType: 'SUPPORT' }));
+      await waitFor(() => expect(draft.value).toBe(''));
+    } finally {
+      finishSend(Response.json({}));
+      cleanup();
+      queryClient.clear();
+      vi.mocked(fetch).mockImplementation(original);
+    }
+  });
+
   it('refetches a lost support claim after 409 and retains the draft when it is claimed again', async () => {
     const original = vi.mocked(fetch).getMockImplementation()!;
     const id = '00000000-0000-4000-8000-000000000701';
@@ -165,7 +214,7 @@ describe('W17-W18 Internal consoles', () => {
       fireEvent.change(screen.getByLabelText('Xác nhận mật khẩu'), { target: { value: 'Provider-test@123' } });
       fireEvent.click(screen.getByRole('button', { name: 'Hoàn tất đăng ký' }));
       fireEvent.click(await screen.findByRole('button', { name: 'Đăng nhập', exact: true }));
-      expect(await screen.findByRole('heading', { name: 'Chào mừng trở lại' })).toBeTruthy();
+      expect(await screen.findByRole('heading', { name: 'Đăng nhập', exact: true })).toBeTruthy();
       expect(signedOut).toBe(true);
     } finally { vi.mocked(fetch).mockImplementation(original); }
   });

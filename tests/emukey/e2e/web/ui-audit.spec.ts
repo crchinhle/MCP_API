@@ -110,15 +110,18 @@ test.describe('overlay regressions', () => {
 
   for (const width of [320, 768]) {
     test(`mobile menu blocks the floating assistant at ${width}`, async ({ page }) => {
-      await page.setViewportSize({ width, height: 900 });
+      await page.setViewportSize({ width, height: 600 });
       await fixture(page, 'CUSTOMER');
       await page.goto('/buyer');
       const assistant = page.getByRole('button', { name: 'Mở trợ lý AI' });
       await assistant.click();
-      await expect(page.getByRole('dialog', { name: 'Trợ lý AI EmuKey' })).toBeVisible();
+      const assistantPanel = page.getByRole('dialog', { name: 'Trợ lý AI EmuKey' });
+      await expect(assistantPanel).toBeVisible();
+      const header = (await page.locator('.site-header').boundingBox())!;
+      expect((await assistantPanel.boundingBox())!.y).toBeGreaterThanOrEqual(header.y + header.height);
       await page.getByRole('button', { name: 'Mở menu', exact: true }).click();
       await expect(assistant).toBeHidden();
-      await expect(page.getByRole('dialog', { name: 'Trợ lý AI EmuKey' })).toBeHidden();
+      await expect(assistantPanel).toBeHidden();
       await page.keyboard.press('Escape');
       await expect(assistant).toBeVisible();
     });
@@ -159,7 +162,7 @@ test.describe('overlay regressions', () => {
     await knowledgeFixture(page);
     await page.goto('/provider/knowledge');
     await page.getByRole('button', { name: 'Tải tài liệu lên', exact: true }).click();
-    const placeholder = page.getByRole('dialog', { name: 'Tải tài liệu sản phẩm' }).locator('.ant-select-placeholder');
+    const placeholder = page.getByRole('dialog', { name: 'Tải tài liệu sản phẩm' }).getByText('Chọn sản phẩm', { exact: true });
     await expect(placeholder).toBeVisible();
     expect(await contrastRatio(placeholder)).toBeGreaterThanOrEqual(4.5);
   });
@@ -175,7 +178,7 @@ test('mobile public navigation moves focus into its modal and restores it on Esc
   await page.setViewportSize({ width: 390, height: 844 });
   await fixture(page);
   await page.goto('/catalog');
-  await expect(page.getByRole('heading', { name: 'Sản phẩm', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Danh mục phần mềm', exact: true })).toBeVisible();
   const trigger = page.getByRole('button', { name: 'Mở menu', exact: true });
   await trigger.focus();
   await page.keyboard.press('Enter');
@@ -192,11 +195,149 @@ test('mobile public navigation moves focus into its modal and restores it on Esc
   await expect(trigger).toBeFocused();
 });
 
+test('the mobile homepage has one search and keeps the featured price and action readable', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 900 });
+  await fixture(page);
+  await page.goto('/');
+  const search = page.getByRole('combobox', { name: 'Tìm kiếm cửa hàng' });
+  await expect(page.locator('input:not([type="hidden"])')).toHaveCount(1);
+  const showcase = page.getByRole('article').filter({ has: page.getByRole('link', { name: 'Xem chi tiết', exact: true }) });
+  const price = showcase.getByText(/149\.000/);
+  const details = showcase.getByRole('link', { name: 'Xem chi tiết', exact: true });
+  for (const locator of [price, details]) {
+    await expect(locator).toBeVisible();
+    expect(await locator.evaluate((element) => {
+      const range = document.createRange();
+      range.selectNodeContents([...element.childNodes].find((node) => node.nodeType === Node.TEXT_NODE && node.textContent?.trim())!);
+      return range.getClientRects().length;
+    })).toBe(1);
+  }
+  await search.fill('Phần mềm');
+  await search.press('Enter');
+  await expect(page).toHaveURL(/\/catalog\?q=/);
+  expect(new URL(page.url()).searchParams.get('q')).toBe('Phần mềm');
+});
+
+test('header suggests a public product for partial, unaccented and mistyped names', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await fixture(page);
+  await page.goto('/');
+  const search = page.getByRole('combobox', { name: 'Tìm kiếm cửa hàng' });
+  for (const query of ['p', 'phan mem kiem', 'phan mem kiem thuq']) {
+    await search.fill(query);
+    await expect(page.getByRole('option', { name: product.name })).toBeVisible();
+  }
+  await search.press('Escape');
+  await expect(page.getByRole('listbox')).toBeHidden();
+  await expect(search).toHaveValue('phan mem kiem thuq');
+  await search.press('ArrowDown');
+  await search.press('ArrowDown');
+  await search.press('Enter');
+  await expect(page).toHaveURL(/\/products\/id\/audit-product$/);
+});
+
+test('catalog uses semantic matches after submit and does not embed incomplete text', async ({ page }) => {
+  await fixture(page);
+  const requests: unknown[] = [];
+  await page.route('**/api/v1/public/assistant/catalog-search', async (route) => {
+    requests.push(route.request().postDataJSON());
+    await route.fulfill({ json: { productIds: [product.id, 'unpublished-product'] } });
+  });
+  await page.goto('/catalog');
+  const search = page.getByRole('combobox', { name: 'Tìm sản phẩm' });
+  await search.fill('ứng dụng kiểm định tự động');
+  await expect(page.getByText('Không tìm thấy sản phẩm phù hợp')).toBeVisible();
+  expect(requests).toHaveLength(0);
+  await search.press('Enter');
+  await expect(page.getByRole('region', { name: 'Danh sách sản phẩm' }).getByText(product.name, { exact: true })).toBeVisible();
+  expect(requests).toEqual([{ query: 'ứng dụng kiểm định tự động' }]);
+});
+
+test('catalog can retry an unavailable vector search', async ({ page }) => {
+  await fixture(page);
+  let attempts = 0;
+  await page.route('**/api/v1/public/assistant/catalog-search', (route) => {
+    attempts++;
+    return attempts === 1
+      ? route.fulfill({ status: 503, json: {} })
+      : route.fulfill({ json: { productIds: [product.id] } });
+  });
+  await page.goto('/catalog?q=ung+dung+kiem+dinh+tu+dong');
+  const error = page.getByRole('alert').filter({ hasText: 'Chưa thể tìm theo nhu cầu' });
+  await error.getByRole('button', { name: 'Thử lại' }).click();
+  await expect(page.getByRole('region', { name: 'Danh sách sản phẩm' }).getByText(product.name, { exact: true })).toBeVisible();
+  expect(attempts).toBe(2);
+});
+
+for (const reducedMotion of ['reduce', 'no-preference'] as const) {
+  test(`auth mode changes move focus to the new heading with motion ${reducedMotion}`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion });
+    await fixture(page);
+    await page.goto('/auth');
+    await page.getByRole('button', { name: 'Đăng ký', exact: true }).press('Enter');
+    if (reducedMotion === 'reduce') {
+      expect(await page.locator('.auth-story').evaluate((element) => element.getAnimations().length)).toBe(0);
+    }
+    await expect(page.getByRole('heading', { name: 'Đăng ký tài khoản', exact: true })).toBeFocused();
+    await page.getByRole('button', { name: 'Đăng nhập', exact: true }).press('Enter');
+    await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
+    await page.getByRole('button', { name: 'Quên mật khẩu?', exact: true }).press('Enter');
+    await expect(page.getByRole('heading', { name: 'Quên mật khẩu', exact: true })).toBeFocused();
+  });
+}
+
+test('desktop auth artwork expands across the screen and contracts on both switches', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await fixture(page);
+  await page.goto('/auth');
+  await page.addStyleTag({ content: '.auth-screen > :is(.auth-area, .auth-story) { animation-play-state: paused !important; }' });
+  const artwork = page.locator('.auth-story');
+  for (const [action, heading, direction] of [
+    ['Đăng ký', 'Đăng ký tài khoản', 'normal'],
+    ['Đăng nhập', 'Đăng nhập', 'reverse'],
+  ] as const) {
+    await page.getByRole('button', { name: action, exact: true }).first().click();
+    await expect(page.locator('.auth-screen')).toHaveAttribute('data-switching', 'true');
+    const motion = await artwork.evaluate((element) => {
+      const animation = element.getAnimations().find((item) => item instanceof CSSAnimation && item.animationName === 'auth-story-cross');
+      if (!animation) return null;
+      const direction = animation.effect?.getTiming().direction;
+      animation.currentTime = 0;
+      const before = element.getBoundingClientRect().width;
+      animation.currentTime = Number(animation.effect?.getTiming().duration) / 2;
+      return { direction, before, expanded: element.getBoundingClientRect().width };
+    });
+    expect(motion).not.toBeNull();
+    expect(motion!.direction).toBe(direction);
+    expect(motion!.before).toBeLessThan(1440);
+    expect(motion!.expanded).toBeCloseTo(1440, 0);
+    await page.locator('.auth-area, .auth-story').evaluateAll((elements) => {
+      for (const element of elements) {
+        for (const animation of element.getAnimations()) animation.finish();
+      }
+    });
+    await expect(page.getByRole('heading', { name: heading, exact: true })).toBeFocused();
+    expect((await artwork.boundingBox())!.width).toBeLessThan(1440);
+  }
+});
+
+test('the mobile orders page shows all filters and an empty state without a scrolling table', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 900 });
+  await fixture(page, 'CUSTOMER');
+  await page.goto('/buyer/orders');
+  const filters = page.getByRole('navigation', { name: 'Bộ lọc đơn hàng' });
+  await expect(filters.getByRole('button')).toHaveCount(4);
+  expect(await filters.evaluate((element) => element.scrollWidth)).toBe(await filters.evaluate((element) => element.clientWidth));
+  await expect(page.getByText('Bạn chưa có đơn hàng nào.')).toBeVisible();
+  await expect(page.getByRole('table')).toHaveCount(0);
+});
+
 test('customer shopping navigation stays selected on authenticated catalog aliases', async ({ page }) => {
   await fixture(page, 'CUSTOMER');
   await page.goto('/buyer/products');
-  await expect(page.getByRole('heading', { name: 'Sản phẩm', exact: true })).toBeVisible();
-  await expect(page.getByRole('navigation', { name: 'Điều hướng Customer', exact: true }).getByRole('link', { name: 'Mua sắm' })).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByRole('heading', { name: 'Danh mục phần mềm', exact: true })).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Điều hướng khách hàng', exact: true }).getByRole('link', { name: 'Mua sắm' })).toHaveAttribute('aria-current', 'page');
 });
 
 test('buyer overview has a visible main heading and a working skip destination', async ({ page }) => {
@@ -308,34 +449,25 @@ test('featured page controls have a usable touch target on mobile', async ({ pag
   }
 });
 
-test('support sidebar logout text has readable contrast on its button', async ({ page }) => {
+test('support account menu logout text has readable contrast', async ({ page }) => {
   await fixture(page, 'SUPPORT_STAFF');
   await page.goto('/support');
-  const logout = page.getByRole('button', { name: 'Đăng xuất', exact: true });
+  await page.getByRole('button', { name: /Mở menu tài khoản/ }).click();
+  const logout = page.getByRole('menuitem', { name: 'Đăng xuất', exact: true });
   await expect(logout).toBeVisible();
   await evidence(page, 'support-logout-contrast');
-  const ratio = await logout.evaluate((button) => {
-    const luminance = (color: string) => {
-      const values = color.match(/[\d.]+/g)!.slice(0, 3).map((value) => {
-        const channel = Number(value) / 255;
-        return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
-      });
-      return values[0]! * 0.2126 + values[1]! * 0.7152 + values[2]! * 0.0722;
-    };
-    const foreground = luminance(getComputedStyle(button.querySelector('span')!).color);
-    const background = luminance(getComputedStyle(button).backgroundColor);
-    return (Math.max(foreground, background) + 0.05) / (Math.min(foreground, background) + 0.05);
-  });
-  expect(ratio).toBeGreaterThanOrEqual(4.5);
+  expect(await contrastRatio(logout.getByText('Đăng xuất', { exact: true }))).toBeGreaterThanOrEqual(4.5);
 });
 
-test('support sidebar actions keep their labels inside each button', async ({ page }) => {
+test('support account menu keeps the profile label inside its bounds', async ({ page }) => {
   await fixture(page, 'SUPPORT_STAFF');
   await page.goto('/support');
-  const profile = page.getByRole('button', { name: /Hồ sơ/ });
+  await page.getByRole('button', { name: /Mở menu tài khoản/ }).click();
+  const profile = page.getByRole('menuitem', { name: 'Hồ sơ tài khoản' });
   await expect(profile).toBeVisible();
-  const bounds = await profile.evaluate((button) => ({ button: button.getBoundingClientRect().right, label: button.querySelector(':scope > span:last-child')!.getBoundingClientRect().right }));
-  expect(bounds.label).toBeLessThanOrEqual(bounds.button);
+  const bounds = (await profile.boundingBox())!;
+  const label = (await profile.getByText('Hồ sơ tài khoản', { exact: true }).boundingBox())!;
+  expect(label.x + label.width).toBeLessThanOrEqual(bounds.x + bounds.width);
 });
 
 test('mobile role menu includes its visible text in the accessible name', async ({ page }) => {

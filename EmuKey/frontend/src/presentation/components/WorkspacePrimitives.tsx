@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { useEffect, useId, useState, useSyncExternalStore } from 'react';
-import { Button, Modal, Spin, Tooltip } from 'antd';
+import { Modal, Spin, Tooltip } from 'antd';
 
 import type { MetricRecord, StatusTone } from '../../domain/workspace';
 
@@ -13,21 +13,68 @@ export function useDebouncedValue(value: string, delay = 300): string {
   return debounced;
 }
 
-export function CopyableId({ value, onOpen, copyLabel = 'Copy ID' }: { readonly value: string; readonly onOpen?: () => void; readonly copyLabel?: string }) {
-  const [copyStatus, setCopyStatus] = useState('');
+export function CopyableId({
+  value,
+  copyLabel = 'Nhấn để sao chép ID',
+}: {
+  readonly value: string;
+  readonly copyLabel?: string;
+}) {
+  const [copyState, setCopyState] = useState<'idle' | 'copied' | 'error'>('idle');
+
+  useEffect(() => {
+    if (copyState !== 'copied') return;
+    const timer = window.setTimeout(() => setCopyState('idle'), 2500);
+    return () => window.clearTimeout(timer);
+  }, [copyState]);
+
   const copy = async () => {
     try {
+      if (!navigator.clipboard?.writeText) {
+        setCopyState('error');
+        return;
+      }
       await navigator.clipboard.writeText(value);
-      setCopyStatus('Đã sao chép');
+      setCopyState('copied');
     } catch {
-      setCopyStatus('Không thể sao chép. Vui lòng sao chép mã thủ công.');
+      setCopyState('error');
     }
   };
-  return <span className="copyable-id">
-    <Tooltip title={value}>{onOpen ? <button className="buyer-orders-id" onClick={onOpen} type="button">{value}</button> : <span className="buyer-orders-id">{value}</span>}</Tooltip>
-    <Button aria-label={copyLabel} size="small" onClick={() => void copy()}>{copyLabel}</Button>
-    {copyStatus ? <span className="copyable-id-status" role="status" aria-live="polite">{copyStatus}</span> : null}
-  </span>;
+
+  return (
+    <span className="copyable-id">
+      <Tooltip title={`${value} · ${copyLabel}`}>
+        <button
+          aria-label={`${copyLabel}: ${value}`}
+          className="copyable-id-trigger buyer-orders-id"
+          onClick={(event) => {
+            event.stopPropagation();
+            void copy();
+          }}
+          type="button"
+        >
+          <span className="copyable-id-text">{value}</span>
+        </button>
+      </Tooltip>
+      {copyState === 'copied' ? (
+        <span className="copyable-id-status" role="status" aria-live="polite">
+          Đã sao chép
+        </span>
+      ) : null}
+      {copyState === 'error' ? (
+        <span className="copyable-id-status copyable-id-status--error" role="alert">
+          <span>Không thể sao chép. Vui lòng sao chép mã thủ công.</span>
+          <input
+            aria-label={`Giá trị đầy đủ: ${value}`}
+            className="copyable-id-manual"
+            onFocus={(event) => event.currentTarget.select()}
+            readOnly
+            value={value}
+          />
+        </span>
+      ) : null}
+    </span>
+  );
 }
 
 /** Keep Tab at dialog boundaries, including when its final action is disabled.

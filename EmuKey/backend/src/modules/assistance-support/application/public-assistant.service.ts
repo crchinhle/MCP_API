@@ -34,6 +34,16 @@ export class PublicAssistantService {
     private readonly advisor: AiAdvisorService,
   ) {}
 
+  async searchCatalog(query: string, ip: string): Promise<{ productIds: string[] }> {
+    const trimmed = query.trim();
+    if (trimmed.length < 3 || trimmed.length > 160 || !/\p{L}/u.test(trimmed) || trimmed.includes('\0')) {
+      throw new BadRequestException({ code: 'CATALOG_SEARCH_INVALID' });
+    }
+    await this.limit(`catalog-search:ip:${digest(ip)}`, 20);
+    await this.limit('catalog-search:global', 120);
+    return { productIds: await this.advisor.searchCatalog(trimmed) };
+  }
+
   async ask(
     input: GuestAsk,
     ip: string,

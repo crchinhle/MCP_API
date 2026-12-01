@@ -1,16 +1,18 @@
 import { PageLoading } from '../components/WorkspacePrimitives';
 import { Alert, Button, Empty } from 'antd';
 import {
+  ArrowRightOutlined,
   BlockOutlined,
   CheckCircleOutlined,
   KeyOutlined,
-  SafetyCertificateOutlined,
   ShoppingCartOutlined,
 } from '@ant-design/icons';
 import { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 
 import { formatVnd, useProducts } from '../../application/catalog/catalogQueries';
 import { ProductArtwork } from '../components/ProductArtwork';
+import { ProductCard } from '../components/ProductCard';
 import { SiteHeader } from '../components/SiteHeader';
 import type { Product } from '../../domain/product';
 
@@ -29,109 +31,158 @@ const publicHomeStyles = `
   }
 
   .public-home-content {
-    width: min(100% - 80px, 1320px);
+    width: min(100% - 48px, 1280px);
     margin: 0 auto;
+    padding-block: 24px 64px;
   }
 
   .public-home-hero {
-    margin-inline: 56px;
-    padding: 36px 48px;
+    padding: 28px 36px;
     display: grid;
-    grid-template-columns: minmax(0, 1.35fr) minmax(320px, 0.65fr);
+    grid-template-columns: minmax(0, 1.3fr) minmax(300px, 0.7fr);
     align-items: center;
-    gap: 48px;
-    border-radius: 0 0 12px 12px;
-    color: var(--sidebar-text);
-    background: var(--sidebar);
+    gap: 32px;
+    overflow: hidden;
+    border-radius: 20px;
+    color: var(--on-primary);
+    background: #122952;
   }
 
-  .public-home-eyebrow {
-    display: inline-flex;
+  .public-home-hero-copy {
+    padding-block: 4px;
+  }
+
+  .public-home-hero-showcase {
+    background: var(--surface);
+    color: var(--text);
+    border-radius: 16px;
+    padding: 16px;
+    display: grid;
+    gap: 12px;
+  }
+
+  .public-home-hero-showcase .product-artwork {
+    width: 100%;
+    height: auto;
+    aspect-ratio: 16 / 9;
+    border-radius: 10px;
+    object-fit: cover;
+  }
+
+  .public-home-hero-showcase-meta {
+    display: flex;
     align-items: center;
+    justify-content: space-between;
     gap: 8px;
-    margin-bottom: 14px;
-    color: #a8c3ff;
-    font-size: 14px;
-    font-weight: 600;
-    letter-spacing: 0.02em;
+    font-size: 12px;
+    color: var(--text-secondary);
+  }
+
+  .public-home-hero-showcase h2 {
+    margin: 0;
+    font-size: 18px;
+    line-height: 1.3;
+    color: var(--text);
+  }
+
+  .public-home-hero-showcase-footer {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0 12px;
+    padding-top: 8px;
+    border-top: 1px solid var(--border);
+  }
+
+  .public-home-hero-showcase-footer strong {
+    color: var(--primary);
+    font-size: 15px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  .public-home-hero-showcase-footer .product-card-link {
+    white-space: nowrap;
   }
 
   .public-home-hero h1 {
-    max-width: 760px;
-    margin: 0 0 16px;
-    font-size: clamp(1.9rem, 3vw, 2.375rem);
-    line-height: 1.16;
-    letter-spacing: -0.01em;
+    max-width: 16ch;
+    margin: 0 0 12px;
+    font-size: clamp(1.85rem, 3.6vw, 3rem);
+    line-height: 1.08;
+    letter-spacing: -0.03em;
   }
 
   .public-home-hero p {
-    max-width: 720px;
+    max-width: 46ch;
     margin: 0;
-    color: var(--sidebar-muted, #b0ada6);
-    font-size: 16px;
-    line-height: 1.55;
+    color: #e0eaff;
+    font-size: clamp(0.95rem, 1.25vw, 1.08rem);
+    line-height: 1.5;
   }
 
   .public-home-hero-actions {
     display: flex;
     flex-wrap: wrap;
-    gap: 14px;
-    margin-top: 26px;
+    gap: 12px;
+    margin-top: 18px;
+  }
+
+  .public-home-hero-actions .ant-btn:first-child {
+    color: var(--primary-dark);
+    background: var(--surface);
+  }
+
+  .public-home-hero-actions .ant-btn:first-child:hover {
+    color: var(--primary-dark);
+    background: var(--info-surface);
+  }
+
+  .public-home-hero-actions .ant-btn-background-ghost {
+    color: var(--on-primary);
+    border-color: #becff1;
+  }
+
+  .public-home-hero-actions .ant-btn-background-ghost:is(:hover, :focus-visible) {
+    color: var(--on-primary);
+    border-color: var(--on-primary);
+    background: rgb(255 255 255 / 12%);
   }
 
   .public-home-hero-flow {
-    padding: 22px;
-    border: 1px solid rgba(255, 255, 255, 0.14);
-    border-radius: 12px;
-    background: rgba(255, 255, 255, 0.055);
-  }
-
-  .public-home-hero-flow-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 16px;
-    margin-bottom: 18px;
-  }
-
-  .public-home-hero-flow h2 {
-    margin: 0;
-    font-size: 16px;
-  }
-
-  .public-home-hero-flow-header span {
-    padding: 4px 9px;
-    border: 1px solid rgba(168, 195, 255, 0.3);
-    border-radius: 999px;
-    color: #c7d8ff;
-    font-size: 12px;
-    white-space: nowrap;
+    margin-bottom: 24px;
+    padding: 20px 24px;
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    background: var(--surface);
   }
 
   .public-home-hero-flow ol {
     margin: 0;
     padding: 0;
     display: grid;
-    gap: 14px;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 20px;
     list-style: none;
   }
 
   .public-home-hero-flow li {
     display: grid;
-    grid-template-columns: 34px minmax(0, 1fr);
+    grid-template-columns: 42px minmax(0, 1fr);
     align-items: start;
     gap: 12px;
   }
 
   .public-home-flow-icon {
-    width: 34px;
-    height: 34px;
+    width: 42px;
+    height: 42px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     border-radius: 9px;
-    color: #dbe6ff;
-    background: rgba(31, 91, 216, 0.34);
+    color: var(--primary);
+    background: var(--info-surface);
     font-size: 16px;
   }
 
@@ -142,12 +193,13 @@ const publicHomeStyles = `
   }
 
   .public-home-hero-flow p {
+    margin: 0;
+    color: var(--text-secondary);
     font-size: 13px;
     line-height: 1.45;
   }
 
   .public-home-introduction {
-    margin: 36px 56px 0;
     padding: clamp(40px, 5vw, 64px);
     display: grid;
     grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
@@ -155,7 +207,7 @@ const publicHomeStyles = `
     gap: clamp(40px, 6vw, 88px);
     border: 1px solid var(--border);
     border-radius: 16px;
-    background: var(--surface);
+    background: var(--info-surface);
   }
 
   .public-home-introduction-heading {
@@ -238,25 +290,22 @@ const publicHomeStyles = `
   }
 
   .public-home-featured {
-    padding: 44px 56px 64px;
+    margin-block: clamp(28px, 4vw, 52px);
   }
 
   .public-home-featured-header {
     display: flex;
     align-items: center;
     justify-content: space-between;
+    flex-wrap: wrap;
     gap: 20px;
     margin-bottom: 24px;
   }
 
   .public-home-featured-header h2 {
     margin: 0;
-    font-size: 1.5rem;
-  }
-
-  .public-home-featured-header p {
-    margin: 6px 0 0;
-    color: var(--text-secondary);
+    font-size: clamp(1.75rem, 3vw, 2.75rem);
+    letter-spacing: -.035em;
   }
 
   .public-home-carousel {
@@ -282,58 +331,6 @@ const publicHomeStyles = `
     width: 100%;
     min-width: 100%;
     box-sizing: border-box;
-  }
-
-  .public-home-featured-card {
-    height: 100%;
-    border-color: var(--border);
-    border-radius: 12px;
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
-    box-shadow: 0 10px 28px rgba(20, 28, 45, 0.05);
-    transition: transform 160ms ease, box-shadow 160ms ease;
-  }
-
-  .public-home-featured-card:hover,
-  .public-home-featured-card:focus-within {
-    transform: translateY(-3px);
-    box-shadow: 0 14px 34px rgba(20, 28, 45, 0.1);
-  }
-
-  .public-home-featured-card .ant-card-body {
-    height: 100%;
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
-    padding: 24px;
-  }
-
-  .public-home-featured-card h3,
-  .public-home-featured-card p {
-    margin: 0;
-  }
-
-  .public-home-featured-card h3 {
-    font-size: 20px;
-    line-height: 28px;
-  }
-
-  .public-home-featured-card p {
-    min-height: 48px;
-    color: var(--text-secondary);
-    font-size: 16px;
-    line-height: 1.55;
-  }
-
-  .public-home-featured-card strong {
-    font-size: 17px;
-  }
-
-  .public-home-featured-card .ant-btn {
-    align-self: flex-start;
-    margin-top: auto;
-    min-height: 44px;
   }
 
   .public-home-nav {
@@ -417,37 +414,32 @@ const publicHomeStyles = `
 
   @media (max-width: 960px) {
     .public-home-hero {
-      margin-inline: 32px;
-      padding: 40px 32px;
-      grid-template-columns: 1fr;
+      padding: 32px;
+      grid-template-columns: minmax(0, 1fr) minmax(180px, .62fr);
     }
 
     .public-home-introduction {
-      margin-inline: 32px;
       grid-template-columns: 1fr;
       gap: 32px;
     }
-
-    .public-home-featured { padding: 40px 32px 56px; }
   }
 
   @media (max-width: 760px) {
-    .public-home-content { width: 100%; }
+    .public-home-content { width: calc(100% - 32px); padding-top: 16px; }
     .public-home-hero {
-      margin-inline: 16px;
-      padding: 32px 16px;
+      grid-template-columns: minmax(0, 1fr);
+      padding: 28px 22px;
+      border-radius: 18px;
     }
 
-    .public-home-hero h1 {
-      font-size: clamp(1.6rem, 6vw, 1.9rem);
-    }
-
-    .public-home-featured {
-      padding: 32px 16px 48px;
-    }
+    .public-home-hero-copy { padding: 0; }
+    .public-home-hero-actions { gap: 8px; }
+    .public-home-hero-actions .ant-btn { padding-inline: 12px; font-size: 15px; }
+    .public-home-hero-visual { display: none; }
+    .public-home-hero-flow { padding: 16px; }
+    .public-home-hero-flow ol { grid-template-columns: minmax(0, 1fr); gap: 12px; }
 
     .public-home-introduction {
-      margin: 24px 16px 0;
       padding: 32px 20px;
     }
 
@@ -481,7 +473,6 @@ const publicHomeStyles = `
     .public-home-track { transition: none; }
     .public-home-dots button,
     .public-home-dots button::before { transition: none; }
-    .public-home-featured-card { transition: none; }
   }
 `;
 
@@ -537,28 +528,14 @@ function FeaturedCarousel({ products }: { readonly products: readonly Product[] 
     >
       <div className="public-home-viewport">
         <div
-          aria-live="polite"
           className="public-home-track"
           style={{ transform: `translateX(-${page * 100}%)` }}
         >
           {pages.map((pageProducts, pageIndex) => (
             <div aria-hidden={pageIndex !== page} className="public-home-page" inert={pageIndex !== page} key={`page-${pageIndex}`}>
-              {pageProducts.map((product) => {
-                const startingPlan = product.plans[0];
-                return (
-                  <div className="public-home-featured-card ant-card ant-card-bordered" key={product.slug}>
-                    <div className="ant-card-body">
-                      <ProductArtwork imageUrl={product.imageUrl} productName={product.name} tone={product.tone} />
-                      <h3>{product.name}</h3>
-                      <p>{product.summary}</p>
-                      {startingPlan ? <strong>Từ {formatVnd(startingPlan.priceVnd)}</strong> : null}
-                      <Button href={`/products/${product.slug}`} type="primary">
-                        Xem chi tiết
-                      </Button>
-                    </div>
-                  </div>
-                );
-              })}
+              {pageProducts.map((product) => (
+                <ProductCard featured key={product.slug} product={product} to={`/products/${product.slug}`} />
+              ))}
             </div>
           ))}
         </div>
@@ -591,8 +568,10 @@ export function PublicHomeScreen() {
   const { data: products = [], isLoading, isError, refetch } = useProducts();
   // The public catalog is the authority; this is an A–Z preview, not popularity data.
   const featured = [...products].sort((a, b) => a.name.localeCompare(b.name, 'vi') || a.slug.localeCompare(b.slug)).slice(0, 6);
-
-  if (isLoading) return <div className="page-shell"><SiteHeader /><main id="main-content" tabIndex={-1}><PageLoading /></main></div>;
+  const spotlight = featured[0];
+  const spotlightMinPrice = spotlight?.plans.length
+    ? Math.min(...spotlight.plans.map((plan) => plan.priceVnd))
+    : null;
 
   return (
     <div className="page-shell public-home-screen">
@@ -601,49 +580,92 @@ export function PublicHomeScreen() {
       <main className="public-home-content" id="main-content" tabIndex={-1}>
         <section aria-labelledby="public-home-title" className="public-home-hero">
           <div className="public-home-hero-copy">
-            <span className="public-home-eyebrow">
-              <SafetyCertificateOutlined aria-hidden="true" />
-              Nền tảng bản quyền số minh bạch
-            </span>
-            <h1 id="public-home-title">Bản quyền phần mềm được xác lập on-chain</h1>
+            <h1 id="public-home-title">Phần mềm bản quyền cho công việc của bạn</h1>
+            <p>Chọn gói, quản lý bản quyền đã mua và xác minh trạng thái trên Blockchain.</p>
             <div className="public-home-hero-actions">
-              <Button href="/products" type="primary">
+              <Button href="/products" size="large" type="primary">
                 Xem sản phẩm
               </Button>
-              <Button href="/verify">Xác minh bản quyền</Button>
+              <Button ghost href="/verify" size="large" type="primary">Xác minh bản quyền</Button>
             </div>
           </div>
 
-          <aside aria-labelledby="public-home-flow-title" className="public-home-hero-flow">
-            <div className="public-home-hero-flow-header">
-              <h2 id="public-home-flow-title">Quy trình cấp phép</h2>
-              <span>3 bước rõ ràng</span>
+          {spotlight ? (
+            <article className="public-home-hero-showcase">
+              <ProductArtwork imageUrl={spotlight.imageUrl} productName={spotlight.name} tone={spotlight.tone} />
+              <div className="public-home-hero-showcase-meta">
+                <span>Sản phẩm nổi bật</span>
+                <span>{spotlight.plans.length} gói</span>
+              </div>
+              <h2>{spotlight.name}</h2>
+              <div className="public-home-hero-showcase-footer">
+                <strong>{spotlightMinPrice !== null ? `Từ ${formatVnd(spotlightMinPrice)}` : 'Chưa có gói'}</strong>
+                <Link className="product-card-link" to={`/products/id/${spotlight.id}`}>
+                  Xem chi tiết <ArrowRightOutlined aria-hidden="true" />
+                </Link>
+              </div>
+            </article>
+          ) : (
+            <div className="public-home-hero-showcase">
+              <div className="public-home-hero-showcase-meta">
+                <span>Danh mục phần mềm</span>
+              </div>
+              <h2>Khám phá các gói bản quyền</h2>
+              <div className="public-home-hero-showcase-footer">
+                <Link className="product-card-link" to="/catalog">
+                  Mở danh mục <ArrowRightOutlined aria-hidden="true" />
+                </Link>
+              </div>
             </div>
-            <ol>
-              <li>
-                <span className="public-home-flow-icon"><ShoppingCartOutlined aria-hidden="true" /></span>
-                <div>
-                  <strong>Chọn sản phẩm</strong>
-                  <p>So sánh gói và số lượng thiết bị phù hợp.</p>
-                </div>
-              </li>
-              <li>
-                <span className="public-home-flow-icon"><KeyOutlined aria-hidden="true" /></span>
-                <div>
-                  <strong>Hoàn tất đơn hàng</strong>
-                  <p>Thanh toán theo hướng dẫn và nhận license trong tài khoản.</p>
-                </div>
-              </li>
-              <li>
-                <span className="public-home-flow-icon"><BlockOutlined aria-hidden="true" /></span>
-                <div>
-                  <strong>Xác minh on-chain</strong>
-                  <p>Tra cứu trạng thái công khai mà không lộ dữ liệu người mua.</p>
-                </div>
-              </li>
-            </ol>
-          </aside>
+          )}
         </section>
+
+        {isLoading ? <div className="public-home-featured"><PageLoading /></div> : (
+          <section aria-labelledby="public-home-featured-title" className="public-home-featured">
+            <div className="public-home-featured-header">
+              <h2 id="public-home-featured-title">Sản phẩm đang phát hành</h2>
+              <Button href="/products" icon={<ArrowRightOutlined />} iconPlacement="end">Xem danh mục</Button>
+            </div>
+            {isError ? (
+              <Alert
+                action={<Button onClick={() => void refetch()}>Thử lại</Button>}
+                message="Không thể tải danh mục sản phẩm"
+                showIcon
+                type="error"
+              />
+            ) : featured.length === 0 ? (
+              <Empty description="Chưa có sản phẩm." />
+            ) : (
+              <FeaturedCarousel products={featured} />
+            )}
+          </section>
+        )}
+
+        <aside aria-label="Quy trình cấp phép" className="public-home-hero-flow">
+          <ol>
+            <li>
+              <span className="public-home-flow-icon"><ShoppingCartOutlined aria-hidden="true" /></span>
+              <div>
+                <strong>Chọn sản phẩm</strong>
+                <p>So sánh gói và số lượng thiết bị phù hợp.</p>
+              </div>
+            </li>
+            <li>
+              <span className="public-home-flow-icon"><KeyOutlined aria-hidden="true" /></span>
+              <div>
+                <strong>Hoàn tất đơn hàng</strong>
+                <p>Thanh toán theo hướng dẫn và nhận license trong tài khoản.</p>
+              </div>
+            </li>
+            <li>
+              <span className="public-home-flow-icon"><BlockOutlined aria-hidden="true" /></span>
+              <div>
+                <strong>Xác minh on-chain</strong>
+                <p>Tra cứu trạng thái công khai mà không lộ dữ liệu người mua.</p>
+              </div>
+            </li>
+          </ol>
+        </aside>
 
         <section aria-labelledby="public-home-introduction-title" className="public-home-introduction">
           <div className="public-home-introduction-heading">
@@ -681,31 +703,6 @@ export function PublicHomeScreen() {
               <Button href="/help">Tìm hiểu quy trình</Button>
             </div>
           </div>
-        </section>
-
-        <section aria-labelledby="public-home-featured-title" className="public-home-featured">
-          <div className="public-home-featured-header">
-            <div>
-              <h2 id="public-home-featured-title">Sản phẩm đang phát hành</h2>
-              <p>Danh mục A–Z: tối đa sáu sản phẩm đang được công bố trên EmuKey.</p>
-            </div>
-          </div>
-
-
-          {isError ? (
-            <Alert
-              action={<Button onClick={() => void refetch()}>Thử lại</Button>}
-              message="Không thể tải danh mục sản phẩm"
-              showIcon
-              type="error"
-            />
-          ) : null}
-          {!isLoading && !isError && featured.length === 0 ? (
-            <Empty description="Chưa có sản phẩm." />
-          ) : null}
-          {!isLoading && !isError && featured.length > 0 ? (
-            <FeaturedCarousel products={featured} />
-          ) : null}
         </section>
       </main>
     </div>

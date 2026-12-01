@@ -29,6 +29,17 @@ describe('Public AI HTTP boundary with real Redis sessions', () => {
   beforeEach(async () => { await redis.flushdb(); });
   const ask = (body: object) => request(app.getHttpServer() as Server).post('/public/assistant/ask').send(body);
 
+  it('accepts anonymous catalog search without issuing an assistant session', async () => {
+    const search = (body: object) => request(app.getHttpServer() as Server).post('/public/assistant/catalog-search').send(body);
+    const productId = randomUUID();
+    catalog.search.mockResolvedValueOnce([{ productId, retrievalMethod: 'VECTOR' }]);
+    const result = await search({ query: 'Ứng dụng quản lý lớp học' }).expect(200);
+    expect(result.body).toEqual({ productIds: [productId] });
+    expect(await redis.keys('ai:guest:session:*')).toEqual([]);
+    await search({ query: 'a'.repeat(161) }).expect(400);
+    await search({ query: 'Ứng dụng quản lý lớp học', sessionId: randomUUID() }).expect(400);
+  });
+
   it('allows anonymous public questions and sets bounded session TTL', async () => {
     const result = await ask({ question: 'Tôi cần phần mềm quản lý lớp học', clientMessageId: randomUUID() }).expect(200);
     expect(result.body).toMatchObject({ outcome: 'NO_SOURCES', grounded: false, sessionId: expect.any(String) });

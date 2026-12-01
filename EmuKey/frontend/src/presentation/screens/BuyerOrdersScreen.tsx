@@ -106,18 +106,23 @@ export function BuyerOrdersScreen() {
           <Button onClick={() => downloadOrdersCsv(data)}>Xuất CSV</Button>
         </section>
         <section aria-label="Danh sách đơn hàng" className="buyer-orders-table-wrap">
-          <table className="buyer-orders-table">
+          {data.length > 0 ? <table className="buyer-orders-table">
             <thead><tr><th>Mã đơn</th><th>Sản phẩm / gói</th><th>Thành tiền</th><th>Trạng thái</th><th>Hành động</th></tr></thead>
             <tbody>
               {data.slice((currentPage - 1) * 10, currentPage * 10).map((order) => {
                 const state = tableStatus(order.orderStatus);
                 return <tr key={order.id}>
-                  <td><CopyableId value={order.orderNumber} onOpen={() => setSelectedId(order.id)} /></td>
+                  <td><CopyableId copyLabel="Nhấn để sao chép mã đơn" value={order.orderNumber} /></td>
                   <td><span className="buyer-orders-cell-text">{order.productNameSnapshot} · {order.planNameSnapshot}</span></td>
                   <td className="buyer-orders-money">{formatMoney(order.priceVndSnapshot)}</td>
-                  <td><StatusChip tone={state.tone}>{state.label}</StatusChip>{(()=>{const license=licensesQuery.data?.find((item)=>item.originOrderId===order.id || item.id===order.targetLicenseId);const progress=license?providerHandoffStatus(license):null;return progress?<p>{progress.label}</p>:null;})()}</td>
+                  <td><div className="table-status-cell"><StatusChip tone={state.tone}>{state.label}</StatusChip>{(()=>{const license=licensesQuery.data?.find((item)=>item.originOrderId===order.id || item.id===order.targetLicenseId);const progress=license?providerHandoffStatus(license):null;return progress?<p>{progress.label}</p>:null;})()}</div></td>
                   <td><div className="buyer-orders-actions">
-                    {order.orderStatus === 'WAITING_PAYMENT' ? <Button href={`/buyer/orders/${encodeURIComponent(order.id)}/payment`} type="primary">Thanh toán</Button> : <Button onClick={() => setSelectedId(order.id)} type="primary">Xem chi tiết</Button>}
+                    {order.orderStatus === 'WAITING_PAYMENT' ? (
+                      <>
+                        <Button href={`/buyer/orders/${encodeURIComponent(order.id)}/payment`} type="primary">Thanh toán</Button>
+                        <Button onClick={() => setSelectedId(order.id)}>Chi tiết</Button>
+                      </>
+                    ) : <Button onClick={() => setSelectedId(order.id)} type="primary">Xem chi tiết</Button>}
                     {['WAITING_SERVICE_TERMS_ACCEPTANCE', 'WAITING_PAYMENT'].includes(order.orderStatus) ? (
                       <Button danger disabled={mutations.cancel.isPending}
                         onClick={() => { mutations.cancel.reset(); setCancelTarget(order); }}>Hủy đơn</Button>
@@ -126,8 +131,7 @@ export function BuyerOrdersScreen() {
                 </tr>;
               })}
             </tbody>
-          </table>
-          {data.length === 0 ? <Empty description={orders.length ? 'Không có đơn hàng phù hợp bộ lọc.' : 'Bạn chưa có đơn hàng nào.'} /> : null}
+          </table> : <Empty description={orders.length ? 'Không có đơn hàng phù hợp bộ lọc.' : 'Bạn chưa có đơn hàng nào.'} />}
         </section>
         <Pagination {...paginationTextControls} current={currentPage} pageSize={10} total={data.length} onChange={setPage} hideOnSinglePage showSizeChanger={false} />
       </main>

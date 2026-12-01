@@ -1,6 +1,7 @@
 import { LoadingOverlay } from '../components/WorkspacePrimitives';
+import { ArrowLeftOutlined, BlockOutlined, CreditCardOutlined, KeyOutlined } from '@ant-design/icons';
 import { Alert, Button } from 'antd';
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 
 import { useAuth } from '../../application/auth/authContext';
@@ -23,7 +24,7 @@ const authCopy: Record<AuthMode, { title: string }> = {
     title: 'Quên mật khẩu',
   },
   login: {
-    title: 'Chào mừng trở lại',
+    title: 'Đăng nhập',
   },
   'licensing-action': {
     title: 'Xác nhận thao tác License',
@@ -72,44 +73,71 @@ export function AuthScreen() {
     }
   }, [mode, navigate, user?.role, verificationToken]);
   const copy = authCopy[mode];
+  const [switchTarget, setSwitchTarget] = useState<AuthMode | null>(null);
+  const previousMode = useRef(mode);
+  const areaRef = useRef<HTMLElement>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  useLayoutEffect(() => {
+    if (previousMode.current === mode) return;
+    previousMode.current = mode;
+    const reveal = areaRef.current?.getAnimations?.().find(
+      (animation) => 'animationName' in animation && animation.animationName === 'auth-form-reveal',
+    );
+    if (!reveal) {
+      titleRef.current?.focus();
+      if (switchTarget === mode) setSwitchTarget(null);
+      return;
+    }
+
+    let active = true;
+    const finishSwitch = () => {
+      if (!active) return;
+      setSwitchTarget(null);
+      if (document.activeElement === document.body) titleRef.current?.focus();
+    };
+    void reveal.finished.then(finishSwitch, finishSwitch);
+    return () => { active = false; };
+  }, [mode, switchTarget]);
+
   const selectMode = (nextMode: AuthMode) => {
+    const switchingForms = (mode === 'login' && nextMode === 'register') ||
+      (mode === 'register' && nextMode === 'login');
+    setSwitchTarget(switchingForms ? nextMode : null);
     const next = nextMode === 'login' ? new URLSearchParams() : new URLSearchParams({ mode: nextMode });
     if (redirectTarget) next.set('redirect', redirectTarget);
     setSearchParams(next);
   };
 
   return (
-    <main className="auth-screen">
-      <section aria-labelledby="auth-story-title" className="auth-story">
-        <Brand inverted />
-        <h1 id="auth-story-title">Quản lý bản quyền phần mềm đa Provider bằng Blockchain</h1>
-        <ul className="benefit-list">
-          <li><span aria-hidden="true">✓</span>Quản lý bản quyền đã mua</li>
-          <li><span aria-hidden="true">✓</span>Theo dõi đơn hàng và thanh toán</li>
-          <li><span aria-hidden="true">✓</span>Xác minh công khai trên Blockchain</li>
-        </ul>
-      </section>
-      <section aria-label={copy.title} className="auth-area">
+    <main className="auth-screen" data-register={mode === 'register'} data-switching={switchTarget === mode}>
+      <section key={mode} aria-labelledby="auth-title" className="auth-area" ref={areaRef}>
+        <div className="auth-brand"><Brand /></div>
         <div className={`auth-card auth-card--${mode}`}>
-          {mode !== 'login' ? (
+          {mode !== 'login' && mode !== 'register' ? (
             <Button
               aria-label="Quay lại đăng nhập"
               className="auth-back"
+              icon={<ArrowLeftOutlined aria-hidden="true" />}
               onClick={() => selectMode('login')}
               type="text"
             >
               Quay lại
             </Button>
           ) : null}
-          <h2>{copy.title}</h2>
+          <h1 id="auth-title" ref={titleRef} tabIndex={-1}>{copy.title}</h1>
           {mode === 'provider-invite' ? <AcceptProviderInvitationForm token={verificationToken ?? ''} onLogin={async () => { await logout(); selectMode('login'); }} onActivated={() => setSearchParams({ mode: 'provider-invite' }, { replace: true })} /> : null}
           {mode === 'login' || mode === 'register' ? (
-            <div aria-label="Chế độ xác thực" className="auth-tabs">
-              {mode === 'login' ? <span>Đăng nhập</span> : (
-                <Button onClick={() => selectMode('login')} type="link">Đăng nhập</Button>
-              )}
-              {mode === 'register' ? <span>Đăng ký</span> : (
-                <Button onClick={() => selectMode('register')} type="link">Đăng ký</Button>
+            <div className="auth-switch">
+              {mode === 'login' ? (
+                <>
+                  <span>Bạn chưa có tài khoản?</span>
+                  <Button onClick={() => selectMode('register')} type="link">Đăng ký</Button>
+                </>
+              ) : (
+                <>
+                  <span>Bạn đã có tài khoản?</span>
+                  <Button onClick={() => selectMode('login')} type="link">Đăng nhập</Button>
+                </>
               )}
             </div>
           ) : null}
@@ -166,6 +194,16 @@ export function AuthScreen() {
               token={verificationToken ?? ''}
             />
           ) : null}
+        </div>
+      </section>
+      <section aria-labelledby="auth-story-title" className="auth-story">
+        <div className="auth-story-copy">
+          <h2 id="auth-story-title">Quản lý bản quyền phần mềm đa Provider bằng Blockchain</h2>
+          <ul className="auth-benefits">
+            <li><KeyOutlined aria-hidden="true" />Quản lý bản quyền đã mua</li>
+            <li><CreditCardOutlined aria-hidden="true" />Theo dõi đơn hàng và thanh toán</li>
+            <li><BlockOutlined aria-hidden="true" />Xác minh công khai trên Blockchain</li>
+          </ul>
         </div>
       </section>
     </main>

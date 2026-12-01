@@ -1,12 +1,14 @@
-import { AppstoreOutlined, LogoutOutlined, UserOutlined } from '@ant-design/icons';
+import { AppstoreOutlined, LogoutOutlined, MenuOutlined, UserOutlined } from '@ant-design/icons';
 import { Button, Dropdown, type MenuProps } from 'antd';
 import { Link, NavLink, useLocation, useMatch, useNavigate } from 'react-router-dom';
 import { useEffect, useRef, useState } from 'react';
 
 import { roleHomePath, roleSettingsPath } from '../../domain/workspace';
 import { useOptionalAuth } from '../../application/auth/authContext';
+import { useProducts } from '../../application/catalog/catalogQueries';
 import { computeInitials, UserAvatar } from './Avatar';
 import { Brand } from './Brand';
+import { CatalogSearchBox } from './CatalogSearchBox';
 import { NotificationCenter } from './NotificationCenter';
 
 const roleLabels: Record<string, string> = {
@@ -28,13 +30,21 @@ export function SiteHeader({ skipTargetId = 'main-content' }: { readonly skipTar
   const navigate = useNavigate();
   const auth = useOptionalAuth();
   const user = auth?.user ?? null;
+  const inBuyerWorkspace = location.pathname === '/buyer' || location.pathname.startsWith('/buyer/');
+  const onCatalog = ['/catalog', '/products', '/buyer/products'].includes(location.pathname.replace(/\/$/, ''));
   const [menuOpen, setMenuOpen] = useState(false);
+  const [searchText, setSearchText] = useState('');
+  const { data: searchProducts = [] } = useProducts(!onCatalog && Boolean(searchText.trim()));
+  const catalogPath = inBuyerWorkspace ? '/buyer/products' : '/catalog';
+  const productPath = inBuyerWorkspace ? '/buyer/products/id/' : '/products/id/';
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const mobileMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setMenuOpen(false);
   }, [location.pathname, location.search]);
+
+  useEffect(() => setSearchText(''), [location.pathname]);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -81,13 +91,13 @@ export function SiteHeader({ skipTargetId = 'main-content' }: { readonly skipTar
         { type: 'divider' },
         {
           key: 'overview',
-          icon: <AppstoreOutlined style={{ fontSize: 16 }} />,
+          icon: <AppstoreOutlined aria-hidden="true" style={{ fontSize: 16 }} />,
           label: 'Tổng quan tài khoản',
           onClick: () => void navigate(roleHomePath(user.role)),
         },
         {
           key: 'profile',
-          icon: <UserOutlined style={{ fontSize: 16 }} />,
+          icon: <UserOutlined aria-hidden="true" style={{ fontSize: 16 }} />,
           label: 'Hồ sơ cá nhân',
           onClick: () => void navigate(roleSettingsPath(user.role)),
         },
@@ -95,7 +105,7 @@ export function SiteHeader({ skipTargetId = 'main-content' }: { readonly skipTar
         {
           key: 'logout',
           danger: true,
-          icon: <LogoutOutlined style={{ fontSize: 16 }} />,
+          icon: <LogoutOutlined aria-hidden="true" style={{ fontSize: 16 }} />,
           label: 'Đăng xuất',
           onClick: () => void auth?.logout(),
         },
@@ -106,6 +116,23 @@ export function SiteHeader({ skipTargetId = 'main-content' }: { readonly skipTar
     <header className="site-header public-header">
       <a className="skip-link" href={`#${skipTargetId}`}>Bỏ qua đến nội dung chính</a>
       <Brand />
+
+      {!onCatalog ? (
+        <CatalogSearchBox
+          className="site-header-search"
+          key={location.pathname}
+          label="Tìm kiếm cửa hàng"
+          placeholder="Tìm phần mềm"
+          products={searchProducts}
+          value={searchText}
+          onChange={setSearchText}
+          onSubmit={() => {
+            const query = searchText.trim();
+            void navigate(query ? `${catalogPath}?${new URLSearchParams({ q: query })}` : catalogPath);
+          }}
+          onSelect={(id) => void navigate(productPath + encodeURIComponent(id))}
+        />
+      ) : null}
 
       <div className="site-header-right">
         <nav aria-label="Điều hướng chính" className="public-nav">
@@ -132,6 +159,7 @@ export function SiteHeader({ skipTargetId = 'main-content' }: { readonly skipTar
           {user ? (
             <div className="header-action-group">
               <Dropdown
+                autoFocus
                 menu={{ items: accountMenu }}
                 rootClassName="site-account-dropdown"
                 placement="bottomRight"
@@ -139,6 +167,7 @@ export function SiteHeader({ skipTargetId = 'main-content' }: { readonly skipTar
               >
                 <button
                   aria-label={`Mở menu tài khoản ${computeInitials(user.displayName)} ${user.displayName}`}
+                  aria-haspopup="menu"
                   className="account-pill"
                   type="button"
                 >
@@ -152,7 +181,7 @@ export function SiteHeader({ skipTargetId = 'main-content' }: { readonly skipTar
               <Button type="text" onClick={() => void navigate('/auth')}>
                 Đăng nhập
               </Button>
-              <Button onClick={() => void navigate('/auth?mode=register')}>
+              <Button type="primary" onClick={() => void navigate('/auth?mode=register')}>
                 Đăng ký
               </Button>
             </div>
@@ -169,7 +198,7 @@ export function SiteHeader({ skipTargetId = 'main-content' }: { readonly skipTar
         onClick={() => setMenuOpen((open) => !open)}
         type="button"
       >
-        <span aria-hidden="true">☰</span>
+        <MenuOutlined aria-hidden="true" />
       </button>
 
       {menuOpen ? (
@@ -177,7 +206,7 @@ export function SiteHeader({ skipTargetId = 'main-content' }: { readonly skipTar
           <button
             aria-label="Đóng menu"
             className="mobile-menu-backdrop"
-            onClick={() => setMenuOpen(false)}
+            onClick={() => { setMenuOpen(false); menuButtonRef.current?.focus(); }}
             type="button"
           />
           <div

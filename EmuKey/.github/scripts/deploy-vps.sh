@@ -26,13 +26,49 @@ compose() {
   docker compose --project-name emukey -f docker-compose.yml -f /etc/emukey/compose.vps.yml "$@" </dev/null
 }
 
-provider_demo_configured() {
-  [[ -f /etc/emukey/provider-demo.env && -f docker-compose.provider-demo.yml ]]
+provider_demo_endpoint='https://emukey.app/provider-demo/receive'
+provider_demo_providers='/etc/emukey/provider-demo-providers'
+provider_demo_runtime='/etc/emukey/provider-demo.runtime.env'
+provider_demo_env='/etc/emukey/provider-demo.env'
+if [[ -f $provider_demo_providers ]]; then
+  provider_demo_env='/etc/emukey/provider-demo.managed.env'
+fi
+
+provider_demo_compose() {
+  PROVIDER_DEMO_ENV_FILE="$provider_demo_env" \
+    docker compose --project-name emukey -f docker-compose.yml -f /etc/emukey/compose.vps.yml \
+      -f docker-compose.provider-demo.yml "$@" </dev/null
+}
+
+prepare_provider_demo() {
+  local settings
+  settings=$(mktemp /etc/emukey/.provider-demo.XXXXXX) || return
+  if ! compose run --rm -T --no-deps --pull never api node provider-demo/check-integrations.mjs \
+      "$provider_demo_endpoint" prepare "$(<"$provider_demo_providers")" >"$settings"; then
+    rm -f -- "$settings"
+    return 1
+  fi
+  mv -f -- "$settings" "$provider_demo_runtime"
 }
 
 activate_provider_demo() {
-  if provider_demo_configured; then
-    docker compose --project-name emukey -f docker-compose.yml -f /etc/emukey/compose.vps.yml +      -f docker-compose.provider-demo.yml up --detach --no-deps --no-build --pull never --wait --wait-timeout 90 provider-demo </dev/null
+  if [[ -f $provider_demo_providers ]]; then
+    [[ -f $provider_demo_env ]] || { echo 'Missing /etc/emukey/provider-demo.managed.env' >&2; return 1; }
+    prepare_provider_demo || return
+  elif [[ ! -f $provider_demo_env ]]; then
+    return 0
+  fi
+  if [[ -f /etc/emukey/provider-demo-db.env ]]; then
+    provider_demo_compose up --detach --no-deps --wait --wait-timeout 90 provider-demo-db || return
+  fi
+  provider_demo_compose up --detach --no-deps --no-build --pull never --wait --wait-timeout 90 provider-demo || return
+  curl --fail --silent --show-error --retry 3 --retry-delay 2 --max-time 15 \
+      'https://emukey.app/provider-demo/activate' | grep -F 'name="licenseKey"' >/dev/null || return
+  if [[ -f $provider_demo_providers ]]; then
+    compose run --rm -T --no-deps --pull never --env-from-file "$provider_demo_runtime" api \
+      node provider-demo/check-integrations.mjs "$provider_demo_endpoint" apply
+  elif [[ -f /etc/emukey/provider-demo-release-check ]]; then
+    compose exec -T worker node provider-demo/check-integrations.mjs "$provider_demo_endpoint"
   fi
 }
 
@@ -90,7 +126,7 @@ rollback_on_failure() {
     fi
   done
   if (( started_update )); then
-    if activate && activate_provider_demo && verify_running_images && check_public 'https://emukey.app/api/v1/health/ready' application/json; then
+    if activate && verify_running_images && check_public 'https://emukey.app/api/v1/health/ready' application/json; then
       echo 'Rollback restored the previous release.' >&2
     else
       echo 'Rollback did not pass readiness. Inspect the VPS before retrying.' >&2
@@ -125,18 +161,11 @@ compose run --rm -T --no-deps web caddy validate --config /etc/caddy/Caddyfile -
 
 started_update=1
 activate
-activate_provider_demo
 verify_running_images
 check_public 'https://emukey.app/api/v1/health/ready' application/json
 check_public 'https://emukey.app/' text/html
 worker=$(compose ps --quiet worker)
 [[ -n $worker && $(docker inspect --format '{{.State.Status}} {{.RestartCount}}' "$worker") == 'running 0' ]]
-if provider_demo_configured; then
-  curl --fail --silent --show-error --max-time 15 https://emukey.app/provider-demo/activate |
-    grep -F 'name="licenseKey"' >/dev/null
-  if [[ -f /etc/emukey/provider-demo-release-check ]]; then
-    compose exec -T worker node provider-demo/check-integrations.mjs https://emukey.app/provider-demo/receive
-  fi
-fi
+activate_provider_demo
 echo "Deployed and verified $revision. Previous Git revision: $stable_revision."
 printf 'EMUKEY_DEPLOYED %s\n' "$revision"

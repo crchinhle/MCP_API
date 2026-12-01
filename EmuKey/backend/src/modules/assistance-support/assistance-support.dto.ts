@@ -1,6 +1,18 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { IsIn, IsOptional, IsString, IsUUID, Length, MaxLength, IsInt, Min } from 'class-validator';
 
+export class PublicCatalogSearchDto {
+  @ApiProperty({ minLength: 3, maxLength: 160, example: 'Phần mềm quản lý phòng khám' })
+  @IsString()
+  @Length(3, 160)
+  query!: string;
+}
+
+export class PublicCatalogSearchResultDto {
+  @ApiProperty({ type: [String], description: 'Published product IDs in relevance order.' })
+  productIds!: string[];
+}
+
 export class SupportClaimDto {
   @ApiProperty({ minimum: 1 }) @IsInt() @Min(1) claimVersion!: number;
 }

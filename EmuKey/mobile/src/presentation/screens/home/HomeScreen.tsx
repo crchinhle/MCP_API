@@ -253,6 +253,25 @@ export function HomeScreen({
         />
       </View>
 
+      <View style={styles.heroBanner}>
+        <AppText style={styles.heroEyebrow} variant="secondarySemibold">
+          Cửa hàng phần mềm EmuKey
+        </AppText>
+        <AppText style={styles.heroTitle} variant="sectionTitle">
+          Phần mềm bản quyền cho công việc của bạn
+        </AppText>
+        <AppText style={styles.heroSubtitle} variant="secondary">
+          Chọn gói phù hợp, quản lý giấy phép tập trung và xác minh trạng thái on-chain.
+        </AppText>
+        <View style={styles.heroActions}>
+          <AppButton
+            label="Khám phá danh mục"
+            onPress={() => onOpenCatalog()}
+            variant="secondary"
+          />
+        </View>
+      </View>
+
       <View style={styles.section}>
         <AppText accessibilityRole="header" variant="sectionTitle">
           Sản phẩm đang phát hành
@@ -288,12 +307,12 @@ export function HomeScreen({
             tone="neutral"
           />
         ) : (
-          featuredProducts.map((product) => (
+          featuredProducts.map((product, index) => (
             <ProductCard
               key={product.id}
               onOpen={onOpenProduct}
               product={product}
-              variant="featured"
+              variant={index === 0 ? 'featured' : 'list'}
             />
           ))
         )}
@@ -491,6 +510,25 @@ const styles = StyleSheet.create({
     flex: 1,
     minWidth: 0,
     minHeight: sizes.minHitTarget,
+  },
+  heroBanner: {
+    backgroundColor: '#122952',
+    borderRadius: radius.card,
+    gap: spacing.xs,
+    padding: spacing.md,
+  },
+  heroEyebrow: {
+    color: '#d1e1ff',
+  },
+  heroTitle: {
+    color: colors.onPrimary,
+  },
+  heroSubtitle: {
+    color: '#e0eaff',
+  },
+  heroActions: {
+    alignItems: 'flex-start',
+    marginTop: spacing.xxs,
   },
   section: {
     gap: spacing.sm,

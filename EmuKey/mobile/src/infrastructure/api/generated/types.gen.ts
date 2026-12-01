@@ -292,6 +292,17 @@ export type PublicKnowledgeDetailDto = {
   relatedDocuments: Array<RelatedKnowledgeDocumentDto>;
 };
 
+export type PublicCatalogSearchDto = {
+  query: string;
+};
+
+export type PublicCatalogSearchResultDto = {
+  /**
+   * Published product IDs in relevance order.
+   */
+  productIds: Array<string>;
+};
+
 export type PublicAiAskDto = {
   clientMessageId: string;
   question: string;
@@ -1576,6 +1587,20 @@ export type PublicKnowledgeControllerDetailResponses = {
 
 export type PublicKnowledgeControllerDetailResponse =
   PublicKnowledgeControllerDetailResponses[keyof PublicKnowledgeControllerDetailResponses];
+
+export type PublicAssistantControllerSearchCatalogData = {
+  body: PublicCatalogSearchDto;
+  path?: never;
+  query?: never;
+  url: '/api/v1/public/assistant/catalog-search';
+};
+
+export type PublicAssistantControllerSearchCatalogResponses = {
+  200: PublicCatalogSearchResultDto;
+};
+
+export type PublicAssistantControllerSearchCatalogResponse =
+  PublicAssistantControllerSearchCatalogResponses[keyof PublicAssistantControllerSearchCatalogResponses];
 
 export type PublicAssistantControllerAskData = {
   body: PublicAiAskDto;

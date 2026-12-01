@@ -106,6 +106,13 @@ export class ChainCommandService {
       const transaction = this.requirePrepared(command);
       const receipt = await this.relayer.receipt(transaction.transactionHash);
       if (!receipt) {
+        // A node can drop a submitted transaction. Resend the stored bytes only
+        // when the relayer is ready for that nonce, without signing again.
+        const context = await this.relayer.getSubmissionContext(this.input(command));
+        if (context.pendingNonce === transaction.nonce &&
+            context.relayerAddress.toLowerCase() === transaction.relayerAddress.toLowerCase()) {
+          await this.relayer.broadcast(transaction);
+        }
         await this.repository.releaseSubmitted(command.commandId);
       } else if (receipt.status === 'REVERTED') {
         await this.repository.markReverted(command.commandId, receipt);

@@ -30,16 +30,26 @@ describe('Customer hub', () => {
     expect(screen.getByText('Đang chờ tiếp nhận').closest('article')?.querySelector('time')?.dateTime).toBe('2026-11-16T02:00:00.000Z');
   });
 
-  it('uses only the AI action while a conversation is AI_ACTIVE', async () => {
+  it('marks the selected conversation and keeps its actions in the chat panel', async () => {
     const original = vi.mocked(fetch).getMockImplementation()!;
     vi.mocked(fetch).mockImplementation(async (input, init) => String(input).endsWith('/conversations') && !init?.method
-      ? Response.json([{ id: 'ai-only', title: 'AI thread', status: 'AI_ACTIVE', contextType: 'GENERAL' }]) : original(input, init));
+      ? Response.json([
+        { id: 'ai-only', title: 'AI thread', status: 'AI_ACTIVE', contextType: 'GENERAL' },
+        { id: 'staff-thread', title: 'Yêu cầu đơn hàng', status: 'WAITING_SUPPORT', contextType: 'ORDER' },
+      ]) : original(input, init));
     try {
       render(<App initialEntries={['/buyer/support']} />);
       await screen.findByRole('heading', { name: 'AI thread' });
-      expect(screen.queryByRole('button', { name: 'Gửi tin nhắn' })).toBeNull();
-      expect(screen.getByRole('button', { name: 'Hỏi AI có nguồn' })).toBeTruthy();
-      expect(screen.getByRole('button', { name: 'Chuyển cho nhân viên' })).toBeTruthy();
+      const list = within(screen.getByRole('navigation', { name: 'Danh sách hội thoại' }));
+      const chat = within(screen.getByRole('region', { name: 'AI thread' }));
+      expect(list.getByRole('button', { name: /AI thread/ }).getAttribute('aria-current')).toBe('true');
+      expect(chat.queryByRole('button', { name: 'Gửi tin nhắn' })).toBeNull();
+      expect(chat.getByRole('button', { name: 'Hỏi AI có nguồn' })).toBeTruthy();
+      expect(chat.getByRole('button', { name: 'Chuyển cho nhân viên' })).toBeTruthy();
+      fireEvent.click(list.getByRole('button', { name: /Yêu cầu đơn hàng/ }));
+      const supportChat = within(await screen.findByRole('region', { name: 'Yêu cầu đơn hàng' }));
+      expect(list.getByRole('button', { name: /Yêu cầu đơn hàng/ }).getAttribute('aria-current')).toBe('true');
+      expect(supportChat.getByRole('button', { name: 'Gửi tin nhắn' })).toBeTruthy();
     } finally { vi.mocked(fetch).mockImplementation(original); }
   });
   it('retries loading licenses after a temporary failure', async () => {
@@ -204,7 +214,7 @@ describe('Customer hub', () => {
   it('opens the selected order detail', async () => {
     render(<App initialEntries={['/buyer/orders']} />);
     fireEvent.click(
-      await screen.findByRole('button', { name: /ORD-2026-0218/i }),
+      (await screen.findAllByRole('button', { name: /Chi tiết/i }))[0]!,
     );
     expect(await screen.findByText('SecureDesk Pro')).toBeTruthy();
   });

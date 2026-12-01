@@ -8,6 +8,7 @@ import type {
   CreateProductDto,
   ComparePlansResponseDto,
   PublicCatalogProductDto,
+  PublicCatalogSearchResultDto,
   UpdatePlanDto,
   UpdateProductDto,
 } from '../../infrastructure/api/generated';
@@ -36,11 +37,25 @@ function mapProduct(product: PublicCatalogProductDto): Product {
   };
 }
 
-export function useProducts() {
+export function useProducts(enabled = true) {
   return useQuery({
+    enabled,
     queryKey: ['products', 'public'],
     queryFn: async () =>
       (await requestJson<PublicCatalogProductDto[]>('/products')).map(mapProduct),
+  });
+}
+
+export function useSemanticCatalogSearch(query: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ['products', 'public', 'semantic', query],
+    enabled: enabled && query.length >= 3 && query.length <= 160 && /\p{L}/u.test(query),
+    retry: false,
+    staleTime: 60_000,
+    queryFn: () => requestJson<PublicCatalogSearchResultDto>('/public/assistant/catalog-search', {
+      method: 'POST',
+      body: JSON.stringify({ query }),
+    }),
   });
 }
 

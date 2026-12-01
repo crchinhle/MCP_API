@@ -34,18 +34,22 @@ describe('workspace foundation', () => {
     } finally { cleanup(); vi.useRealTimers(); }
   });
 
-  it('copies the complete ID and reports browser clipboard failures accurately', async () => {
+  it('copies the complete ID inline on click and reports browser clipboard failures with manual fallback', async () => {
     const previous = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
     let copied = '';
     try {
       Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (value: string) => { copied = value; } } });
       render(<CopyableId value="COMPLETE-ORDER-ID-0123456789" />);
-      fireEvent.click(screen.getByRole('button', { name: 'Copy ID' }));
+      const trigger = screen.getByRole('button', { name: 'Nhấn để sao chép ID: COMPLETE-ORDER-ID-0123456789' });
+      trigger.focus();
+      expect(document.activeElement).toBe(trigger);
+      fireEvent.click(trigger);
       expect(await screen.findByText('Đã sao chép')).toBeTruthy();
       expect(copied).toBe('COMPLETE-ORDER-ID-0123456789');
       Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async () => { throw new Error('denied'); } } });
-      fireEvent.click(screen.getByRole('button', { name: 'Copy ID' }));
+      fireEvent.click(trigger);
       expect(await screen.findByText('Không thể sao chép. Vui lòng sao chép mã thủ công.')).toBeTruthy();
+      expect(screen.getByDisplayValue('COMPLETE-ORDER-ID-0123456789')).toBeTruthy();
     } finally {
       if (previous) Object.defineProperty(navigator, 'clipboard', previous);
       else Reflect.deleteProperty(navigator, 'clipboard');
@@ -64,7 +68,7 @@ describe('workspace foundation', () => {
     expect(screen.getByText('Actual Account')).toBeTruthy();
     expect(document.querySelector('.role-label')).toBeNull();
     expect(screen.queryByText(/^(SYSTEM|SUPPORT|NGƯỜI MUA|NHÀ CUNG CẤP|Quản trị hệ thống|Nhà cung cấp)$/)).toBeNull();
-    if (config.role === 'PROVIDER_ADMIN' || config.role === 'SYSTEM_ADMIN') fireEvent.click(screen.getByRole('button', { name: /Mở menu tài khoản/ }));
+    if (config.role !== 'CUSTOMER') fireEvent.click(screen.getByRole('button', { name: /Mở menu tài khoản/ }));
     expect(await screen.findByText('actual@example.test')).toBeTruthy();
   });
 

@@ -32,6 +32,7 @@ export interface Requirements {
   durationMonths?: number;
 }
 export interface CatalogSearchInput extends Requirements {
+  semanticOnly?: boolean;
   interpreted?: boolean;
   productReference?: string;
   question: string;
@@ -174,6 +175,14 @@ export class AiAdvisorService {
       }): Promise<GroundingSource[]>;
     },
   ) {}
+
+  async searchCatalog(query: string): Promise<string[]> {
+    const question = redactSecrets(query).replace(/\b[^\s@]+@[^\s@]+\.[^\s@]+\b/g, '[REDACTED]');
+    const sources = await this.catalog.search({ question, semanticOnly: true });
+    return [...new Set(sources.flatMap((source) =>
+      source.retrievalMethod === 'VECTOR' && source.productId ? [source.productId] : [],
+    ))];
+  }
 
   /** Retry identity stays stable, but cached evidence never bypasses current visibility or price. */
   async isCurrent(

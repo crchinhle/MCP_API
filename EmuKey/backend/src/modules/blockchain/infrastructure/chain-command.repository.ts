@@ -323,23 +323,35 @@ export class ChainCommandRepository {
       }
       if (row.nonce !== null) return Number(row.nonce);
       const reserved = await client.query<{ nonce: string }>(
-        `WITH next_nonce AS (
-           SELECT GREATEST(
-             $4::bigint,
-             COALESCE(MAX(nonce) + 1, 0)
-           ) AS value
+        // The partial unique index still owns every reserved nonce except a
+        // definitively released unsigned reservation. Higher imported values
+        // cannot move the RPC nonce past the first available slot.
+        `WITH occupied AS (
+           SELECT nonce
            FROM chain_commands
            WHERE network = $2 AND chain_id = $3
              AND lower(relayer_address) = lower($5)
+             AND nonce BETWEEN $4::bigint AND $6::bigint
+             AND NOT (status IN ('ABANDONED', 'SUPERSEDED')
+               AND resolution_evidence_type = 'NONCE_RESERVATION_RELEASED')
+         ), candidates AS (
+           SELECT $4::bigint AS nonce
+           UNION ALL
+           SELECT nonce + 1 FROM occupied WHERE nonce < $6::bigint
+         ), next_nonce AS (
+           SELECT MIN(candidate.nonce) AS value
+           FROM candidates candidate
+           WHERE NOT EXISTS (SELECT 1 FROM occupied WHERE nonce = candidate.nonce)
          )
          UPDATE chain_commands
          SET relayer_address = $5, nonce = next_nonce.value, updated_at = now()
          FROM next_nonce
-         WHERE id = $1
+         WHERE id = $1 AND next_nonce.value IS NOT NULL
          RETURNING nonce`,
-        [id, row.network, row.chain_id, suggestedNonce, relayerAddress],
+        [id, row.network, row.chain_id, suggestedNonce, relayerAddress, Number.MAX_SAFE_INTEGER],
       );
-      return Number(reserved.rows[0]!.nonce);
+      if (!reserved.rows[0]) throw new Error('RELAYER_NONCE_EXHAUSTED');
+      return Number(reserved.rows[0].nonce);
     });
   }
 
@@ -491,7 +503,8 @@ export class ChainCommandRepository {
   async releaseSubmitted(id: string): Promise<void> {
     await this.pool.query(
       `UPDATE chain_commands SET locked_by = NULL, locked_at = NULL,
-         receipt_checked_at = now(), updated_at = now() WHERE id = $1`,
+         receipt_checked_at = now(), updated_at = now()
+       WHERE id = $1 AND status = 'SUBMITTED' AND receipt_status IS DISTINCT FROM 'SUCCESS'`,
       [id],
     );
   }
@@ -506,6 +519,8 @@ export class ChainCommandRepository {
         `WITH candidate AS (
            SELECT id FROM chain_commands WHERE status = $2
              AND (NOT $3::boolean OR receipt_status IS DISTINCT FROM 'SUCCESS')
+             AND (NOT $3::boolean OR receipt_checked_at IS NULL
+               OR receipt_checked_at <= now() - interval '15 seconds')
              AND (locked_at IS NULL OR locked_at < now() - interval '2 minutes')
            ORDER BY updated_at FOR UPDATE SKIP LOCKED LIMIT 1
          )

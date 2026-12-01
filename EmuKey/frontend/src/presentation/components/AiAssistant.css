@@ -4,7 +4,7 @@
   bottom: 88px;
   z-index: 1050;
   width: min(400px, calc(100vw - 32px));
-  height: min(560px, calc(100dvh - 112px));
+  height: min(560px, calc(100dvh - 88px - var(--emu-ai-header-clearance, 24px)));
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -188,13 +188,27 @@
   min-height: 44px;
   align-items: center;
 }
+@media (max-width: 1050px) {
+  body:has(.site-header) .emu-ai-panel {
+    --emu-ai-header-clearance: 72px;
+  }
+  body:has(.site-header-search) .emu-ai-panel {
+    --emu-ai-header-clearance: 112px;
+  }
+}
+@media (max-width: 760px) {
+  body:has(.role-sidebar) .emu-ai-panel {
+    --emu-ai-header-clearance: 76px;
+  }
+}
 @media (max-width: 600px) {
   .emu-ai-panel {
-    top: calc(var(--emu-ai-top, 0px) + 8px);
+    --emu-ai-inset: max(8px, calc(var(--emu-ai-header-clearance, 0px) - var(--emu-ai-top, 0px)));
+    top: calc(var(--emu-ai-top, 0px) + var(--emu-ai-inset));
     right: 8px;
     bottom: auto;
     width: calc(100vw - 16px);
-    height: calc(var(--emu-ai-viewport, 100dvh) - 16px);
+    height: calc(var(--emu-ai-viewport, 100dvh) - var(--emu-ai-inset) - 8px);
     max-height: calc(100dvh - 16px);
     padding-bottom: env(safe-area-inset-bottom, 0px);
   }

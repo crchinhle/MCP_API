@@ -170,7 +170,9 @@ export const antTheme: ThemeConfig = {
     },
   },
   token: {
-    borderRadius: 6,
+    borderRadius: 8,
+    borderRadiusLG: 12,
+    borderRadiusSM: 6,
     colorBgBase: colorPalette.surface,
     colorBgContainer: colorPalette.surface,
     colorBgLayout: colorPalette.canvas,

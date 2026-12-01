@@ -169,7 +169,7 @@ test('canonical license golden flow: purchase → Sepolia → activation → ent
     await page.goto('/');
     await expect(page.getByRole('heading', { name: 'Bản quyền phần mềm được xác lập on-chain' })).toBeVisible();
     await page.goto('/products');
-    await page.getByLabel('Tìm sản phẩm').fill('Emukey Desktop');
+    await page.getByRole('combobox', { name: 'Tìm sản phẩm' }).fill('Emukey Desktop');
     await page.getByRole('link', { name: 'Xem gói & chi tiết' }).first().click();
     await expect(page.getByRole('heading', { name: /Emukey Desktop|Sản phẩm/ })).toBeVisible();
     await page.getByRole('button', { name: 'Mua ngay' }).click();

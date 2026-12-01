@@ -65,61 +65,97 @@ export function ProductDetailScreen({ authenticated = false }: { readonly authen
           <span>{product.name}</span>
         </nav>
 
-        <section className="product-hero">
-          <ProductArtwork imageUrl={product.imageUrl} large productName={product.name} tone={product.tone} />
-          <div className="product-summary">
-            <h1>{product.name}</h1>
-            <p>{product.summary}</p>
-          </div>
-        </section>
+        <div className="detail-zone-grid">
+          <section className="detail-media-column">
+            <div className="detail-artwork-frame">
+              <ProductArtwork imageUrl={product.imageUrl} large productName={product.name} tone={product.tone} />
+            </div>
+            <div className="detail-overview-card">
+              <h2>Giới thiệu phần mềm</h2>
+              <p>{product.summary}</p>
+            </div>
+          </section>
 
-        <section className="detail-lower">
-          <article className="pricing-card">
-            <h2>Chọn gói bản quyền</h2>
-            <p>Kiểm tra giá, thời hạn và số thiết bị trước khi mua. Bạn sẽ được đọc điều khoản của đơn hàng trước khi thanh toán.</p>
-            <label>
-              <span>Gói</span>
-              <Select
-                aria-label="Gói"
-                options={product.plans.map((plan) => ({
-                  value: plan.id,
-                  label: `${plan.label} · ${formatVnd(plan.priceVnd)}`,
-                }))}
-                value={selectedPlan.id}
-                onChange={setSelectedPlanId}
-              />
-            </label>
-            <div className="plan-summary">
-              <strong>{selectedPlan.label}</strong>
-              <p>{formatVnd(selectedPlan.priceVnd)}</p>
-              <p>Tối đa {selectedPlan.devices} thiết bị</p>
-              <p>Thời hạn: {selectedPlan.durationMonths ? `${selectedPlan.durationMonths} tháng` : 'Chưa có thông tin'}</p>
-              {selectedPlan.entitlements ? <p>Quyền lợi: {Object.entries(selectedPlan.entitlements).filter(([, value]) => Boolean(value)).map(([key, value]) => `${key === 'desktop' ? 'Ứng dụng máy tính' : key}${value === true ? '' : `: ${String(value)}`}`).join(', ') || 'Không có quyền lợi bổ sung'}</p> : null}
-            </div>
-            <div className="plan-actions">
-              <Button
-                onClick={() => void navigate(
-                  `/compare?ids=${encodeURIComponent(product.plans.slice(0, 4).map((plan) => plan.id).join(','))}`,
-                )}
-              >
-                So sánh gói
-              </Button>
-              <Button
-                type="primary"
-                onClick={() => {
-                  if (!authenticated && !auth?.user) {
-                    const checkout = `/buyer/checkout?product=${encodeURIComponent(product.slug)}&planId=${encodeURIComponent(selectedPlan.id)}`;
-                    void navigate(`/auth?mode=login&redirect=${encodeURIComponent(checkout)}`);
-                    return;
-                  }
-                  setPurchaseOpen(true);
-                }}
-              >
-                Mua ngay
-              </Button>
-            </div>
-          </article>
-        </section>
+          <aside className="detail-purchase-column">
+            <article className="pricing-card">
+              <div className="pricing-card-header">
+                <span className="pricing-card-kicker">{product.plans.length} gói bản quyền</span>
+                <h1>{product.name}</h1>
+                <div className="pricing-card-price">{formatVnd(selectedPlan.priceVnd)}</div>
+              </div>
+
+              <label className="pricing-select-label">
+                <span>Chọn gói</span>
+                <Select
+                  aria-label="Gói"
+                  size="large"
+                  options={product.plans.map((plan) => ({
+                    value: plan.id,
+                    label: `${plan.label} · ${formatVnd(plan.priceVnd)}`,
+                  }))}
+                  value={selectedPlan.id}
+                  onChange={setSelectedPlanId}
+                />
+              </label>
+
+              <dl className="plan-facts-grid">
+                <div>
+                  <dt>Gói đang chọn</dt>
+                  <dd>{selectedPlan.label}</dd>
+                </div>
+                <div>
+                  <dt>Thiết bị tối đa</dt>
+                  <dd>{selectedPlan.devices} thiết bị</dd>
+                </div>
+                <div>
+                  <dt>Thời hạn</dt>
+                  <dd>{selectedPlan.durationMonths ? `${selectedPlan.durationMonths} tháng` : 'Chưa có thông tin'}</dd>
+                </div>
+              </dl>
+
+              {selectedPlan.entitlements ? (
+                <div className="plan-entitlements">
+                  <span className="plan-entitlements-label">Quyền lợi đi kèm</span>
+                  <p>
+                    {Object.entries(selectedPlan.entitlements)
+                      .filter(([, value]) => Boolean(value))
+                      .map(([key, value]) => `${key === 'desktop' ? 'Ứng dụng máy tính' : key}${value === true ? '' : `: ${String(value)}`}`)
+                      .join(', ') || 'Không có quyền lợi bổ sung'}
+                  </p>
+                </div>
+              ) : null}
+
+              <p className="pricing-card-note">
+                Kiểm tra giá, thời hạn và số thiết bị trước khi mua. Bạn sẽ được đọc điều khoản của đơn hàng trước khi thanh toán.
+              </p>
+
+              <div className="plan-actions">
+                <Button
+                  size="large"
+                  onClick={() => void navigate(
+                    `/compare?ids=${encodeURIComponent(product.plans.slice(0, 4).map((plan) => plan.id).join(','))}`,
+                  )}
+                >
+                  So sánh gói
+                </Button>
+                <Button
+                  size="large"
+                  type="primary"
+                  onClick={() => {
+                    if (!authenticated && !auth?.user) {
+                      const checkout = `/buyer/checkout?product=${encodeURIComponent(product.slug)}&planId=${encodeURIComponent(selectedPlan.id)}`;
+                      void navigate(`/auth?mode=login&redirect=${encodeURIComponent(checkout)}`);
+                      return;
+                    }
+                    setPurchaseOpen(true);
+                  }}
+                >
+                  Mua ngay
+                </Button>
+              </div>
+            </article>
+          </aside>
+        </div>
       </main>
       {auth?.user || !authenticated ? (
         <PurchaseFlowModal

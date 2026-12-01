@@ -915,6 +915,38 @@
         ]
       }
     },
+    "/api/v1/public/assistant/catalog-search": {
+      "post": {
+        "operationId": "PublicAssistantController_searchCatalog",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublicCatalogSearchDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicCatalogSearchResultDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Find published catalog products by semantic similarity",
+        "tags": [
+          "public-assistant"
+        ]
+      }
+    },
     "/api/v1/public/assistant/ask": {
       "post": {
         "operationId": "PublicAssistantController_ask",
@@ -5154,6 +5186,35 @@
           "chunks",
           "content",
           "relatedDocuments"
+        ]
+      },
+      "PublicCatalogSearchDto": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 160,
+            "example": "Phần mềm quản lý phòng khám"
+          }
+        },
+        "required": [
+          "query"
+        ]
+      },
+      "PublicCatalogSearchResultDto": {
+        "type": "object",
+        "properties": {
+          "productIds": {
+            "description": "Published product IDs in relevance order.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "productIds"
         ]
       },
       "PublicAiAskDto": {

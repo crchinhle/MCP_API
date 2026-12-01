@@ -335,36 +335,30 @@ Luồng cũ trong `MCP_API` ở commit `0dd8d14` dùng receiver `tooling/emukey/
 
 Trên VPS, service `provider-demo` chạy bộ nhận từ `docker-compose.provider-demo.yml`. Các bước cấu hình chỉ dành cho người triển khai.
 
-1. Tạo PostgreSQL database riêng tên `emukey_provider_demo` với tài khoản có quyền tạo bảng. Tạo `/etc/emukey/provider-demo.env` với quyền `0600`. Tạo token riêng cho từng nhà cung cấp demo bằng `openssl rand -hex 32`. Ví dụ dưới dùng sản phẩm **Classroom Hub Starter**, gói **Gói Khởi đầu** trên `emukey.app`.
+1. Dùng `/etc/emukey/provider-demo-providers` để chỉ định các nhà cung cấp demo, mỗi dòng một UUID thực tế từ `users.id`. UUID của **Dữ liệu Minh Tâm**, đơn vị sở hữu các sản phẩm Classroom Hub trên VPS demo, là `e83b1c0a-d09d-6f0a-7d2c-afc7ad989f40`. Đưa tất cả nhà cung cấp do VPS mô phỏng vào danh sách. Pipeline lấy danh mục của từng nhà cung cấp từ database EmuKey.
+
+2. Tạo database độc lập `emukey_provider_demo` và lưu URL của nó trong `/etc/emukey/provider-demo.managed.env` với quyền `0600`. Ví dụ cho PostgreSQL từ xa:
 
    ```dotenv
    PROVIDER_DEMO_DATABASE_URL='postgresql://DEMO_USER:DEMO_PASSWORD@DEMO_DB_HOST/emukey_provider_demo?sslmode=verify-full'
-   PROVIDER_DEMO_CREDENTIALS='{"e83b1c0a-d09d-6f0a-7d2c-afc7ad989f40":"THAY_BANG_TOKEN_NGAU_NHIEN"}'
-   PROVIDER_DEMO_PRODUCTS='[{"id":"b9e2d49c-bb53-813f-abb2-b20d0973251e","providerId":"e83b1c0a-d09d-6f0a-7d2c-afc7ad989f40","name":"Classroom Hub Starter"}]'
    ```
 
-2. Sau khi bản phát hành chứa receiver đã có trên VPS, thêm nội dung `frontend/provider-demo.caddy` vào site `emukey.app` trong `/etc/emukey/Caddyfile`, trước khối `handle` mặc định. Từ `/srv/emukey` chạy:
+   Nếu dùng PostgreSQL riêng trên cùng VPS, tạo `/etc/emukey/provider-demo-db.env` với `POSTGRES_DB=emukey_provider_demo`, `POSTGRES_USER=provider_demo` và `POSTGRES_PASSWORD` ngẫu nhiên. Đặt URL thành `postgresql://provider_demo:MAT_KHAU@provider-demo-db:5432/emukey_provider_demo`. Pipeline sẽ khởi động database với volume bền vững và cổng nội bộ.
+
+3. Thêm nội dung `frontend/provider-demo.caddy` vào site `emukey.app` trong `/etc/emukey/Caddyfile`, trước khối `handle` mặc định. Từ `/srv/emukey`, kiểm tra và nạp cấu hình:
 
    ```bash
    cd /srv/emukey
    dc() { docker compose --project-name emukey -f docker-compose.yml -f /etc/emukey/compose.vps.yml "$@"; }
-   docker compose --project-name emukey -f docker-compose.yml -f /etc/emukey/compose.vps.yml -f docker-compose.provider-demo.yml up -d --no-deps --wait provider-demo
    dc exec -T web caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
    dc exec -T web caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile
    ```
 
    Caddy nối đường dẫn `/provider-demo/receive`, `/provider-demo/activate` và `/provider-demo/verify` đến container. Cổng 4123 và database nằm phía trong.
 
-3. Trong tài khoản nhà cung cấp demo, mở **Thanh toán & đối soát → Tích hợp**. Lưu URL `https://emukey.app/provider-demo/receive` và token đúng với nhà cung cấp. Chọn **Kiểm tra kết nối → Bật tiếp nhận**. Kiểm tra từ worker rồi bật bước kiểm tra kết nối cho các lần deploy sau.
+   Chạy workflow deploy chứa bước tự thiết lập provider demo. Pipeline tạo token riêng cho từng nhà cung cấp, khởi động receiver, kiểm tra đường dẫn HTTPS, rồi lưu, xác minh và bật tích hợp ở EmuKey. Nhà cung cấp đủ điều kiện nếu thuộc danh sách và đang dùng URL demo cũ `http://127.0.0.1:4123/receive`, đã trỏ tới receiver của VPS, hoặc chưa có tích hợp. Những lần deploy sau tái sử dụng token đã lưu và cập nhật danh mục. Để thêm sản phẩm mới vào receiver, chạy lại deploy sau khi tạo sản phẩm. Người mua và nhà cung cấp demo có thể dùng luồng mua ngay sau khi pipeline báo kết nối đã được xác minh.
 
-   ```bash
-   dc exec -T worker node provider-demo/check-integrations.mjs https://emukey.app/provider-demo/receive &&
-     touch /etc/emukey/provider-demo-release-check
-   ```
-
-   Khi đã có file cấu hình receiver, pipeline sẽ cập nhật service và kiểm tra trang **Kiểm tra bản quyền**. File đánh dấu bật thêm kiểm tra URL và token đã lưu từ worker. Ở lần thiết lập đầu, hoàn thành định tuyến và bật tích hợp trước khi tạo file đánh dấu.
-
-4. **Demo thành công.** Mua **Classroom Hub Starter → Gói Khởi đầu** bằng Sandbox. Giữ trang kết quả thanh toán hoặc mở **Đơn hàng của tôi → Xem chi tiết**. Đợi đơn tự hiện **Đã kích hoạt**, sau đó bấm **Sao chép mã**. Worker chuyển bản quyền sau khi blockchain xác nhận. Đơn tự cập nhật khi nhà cung cấp đã lưu bản quyền và trả biên nhận.
+4. **Demo thành công.** Thử **Tiếp tục** với **Classroom Hub Business** và **Classroom Hub Starter**. Hoàn tất một đơn bằng Sandbox. Giữ trang kết quả thanh toán hoặc mở **Đơn hàng của tôi → Xem chi tiết**. Đợi đơn tự hiện **Đã kích hoạt**, sau đó bấm **Sao chép mã**. Worker chuyển bản quyền sau khi blockchain xác nhận. Đơn tự cập nhật khi nhà cung cấp đã lưu bản quyền và trả biên nhận.
 5. **Đối chiếu sau khi đã lấy mã.** Xem **Đã bàn giao** và thời điểm nhận trong bảng **Bàn giao bản quyền** ở tab **Tích hợp**. Sau đó có thể mở `https://emukey.app/provider-demo/activate`, trang **Kiểm tra bản quyền**, và tra mã đúng sản phẩm. Trang này đọc dữ liệu đã lưu. Dùng mã tự bịa hoặc chọn sai sản phẩm để đối chiếu trường hợp bị từ chối. App Android cũng có thể dùng URL gốc `https://emukey.app/provider-demo` cùng UUID sản phẩm.
 6. **Demo gián đoạn trên môi trường thử nghiệm.** Mở checkout khi receiver đang chạy, tạm dừng service `provider-demo`, rồi hoàn tất Sandbox và đợi blockchain xác nhận. Đơn hiện **Đã thanh toán – đang bàn giao** và chưa có nút sao chép. Khởi động receiver trước khi hết lượt thử lại. Worker gửi lại theo lịch, cùng đơn tự chuyển thành **Đã kích hoạt** và cho sao chép mã.
 
@@ -385,6 +379,10 @@ JOIN provider_receipts r ON r.provider_id = l.provider_id
   AND r.receipt->>'revision' = l.revision::text
 WHERE l.license_id = 'THAY_BANG_UUID_BAN_QUYEN';
 ```
+
+### 7.5. Link xác minh email không mở được
+
+Nếu bấm xác minh email gặp `DNS_PROBE_FINISHED_NXDOMAIN` ở `r.send.emukey.app`, mở **Settings → Senders, Domains, IPs → Domains** trong Brevo. Sao chép **Redirection Record** mà Brevo cấp cho hostname đó vào Cloudflare dưới dạng CNAME **DNS only**. Chạy `dig +short CNAME r.send.emukey.app` để kiểm tra, rồi yêu cầu email xác minh mới. Mẫu xác minh có địa chỉ EmuKey dạng văn bản để người dùng sao chép vào thanh địa chỉ nếu nút trong thư gặp lỗi. [Cấu hình tên miền Brevo](https://help.brevo.com/hc/en-us/articles/35337929909778-Set-up-your-domain-in-Brevo)
 
 ## 8. Sao lưu và cập nhật
 

@@ -1,4 +1,5 @@
 import { LoadingOverlay } from './WorkspacePrimitives';
+import { LockOutlined, MailOutlined } from '@ant-design/icons';
 import { Alert, Button, Form, Input, Select } from 'antd';
 import { useState } from 'react';
 
@@ -30,6 +31,7 @@ export function LoginForm({
   const [loading, setLoading] = useState(false);
   return (
     <Form
+      className="auth-login-form"
       layout="vertical"
       validateTrigger="onBlur"
       onFinish={(values: { email: string; password: string }) => {
@@ -51,9 +53,9 @@ export function LoginForm({
           .finally(() => setLoading(false));
       }}
     >
-      {error ? <Alert message={error} role="alert" type="error" /> : null}
+      {error ? <Alert className="auth-login-error" role="alert" title={error} type="error" /> : null}
       <Form.Item label="Email" name="email" rules={emailRules}>
-        <Input autoComplete="email" inputMode="email" />
+        <Input autoComplete="email" inputMode="email" prefix={<MailOutlined aria-hidden="true" />} />
       </Form.Item>
       <Form.Item
         label="Mật khẩu"
@@ -64,9 +66,9 @@ export function LoginForm({
           passwordComplexityRule,
         ]}
       >
-        <Input.Password autoComplete="current-password" />
+        <Input.Password autoComplete="current-password" prefix={<LockOutlined aria-hidden="true" />} />
       </Form.Item>
-      <div className="remember-row">
+      <div className="auth-forgot">
         <Button onClick={onForgotPassword} type="link">Quên mật khẩu?</Button>
       </div>
       <><Button block htmlType="submit" disabled={loading} type="primary">{submitLabel}</Button><LoadingOverlay active={loading} label="Đang xử lý yêu cầu" /></>

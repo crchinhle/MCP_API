@@ -107,6 +107,26 @@ corepack pnpm --dir mobile typecheck
 
 Sau đổi API: sinh `backend` OpenAPI, sao chép sang `frontend/openapi/` và `mobile/openapi/`, chạy `openapi:generate` của mỗi client; không sửa generated types bằng tay. Bộ unit/integration/browser cùng fixtures nằm trong workspace review tại `tests/emukey/`; CI workspace chạy chúng với PostgreSQL/Redis disposable, không trỏ vào database vận hành.
 
+## CI/CD cho VPS `emukey.app`
+
+Workflow **CI** chạy các kiểm tra hiện có trên pull request và khi cập nhật `main` hoặc `ChinhLe`. Khi bật triển khai, push vào `main` hoặc chạy **Actions → CI → Run workflow** trên `main` sẽ đưa đúng commit đã qua CI lên VPS. API, worker và web được build từ commit đó ngay trên VPS. Redis và database Neon hiện có tiếp tục được sử dụng.
+
+### Thiết lập một lần
+
+1. Chuẩn bị stack đang chạy trong `/srv/emukey` với `docker-compose.yml`, `backend/.env` và `/etc/emukey/compose.vps.yml`. Từ tài khoản SSH dùng để triển khai, kiểm tra `git fetch origin`, `docker compose version` và quyền đọc các file cấu hình VPS. Nếu repo private, cấp cho checkout trên VPS quyền đọc repo bằng deploy key GitHub riêng.
+2. Tạo một cặp SSH key riêng cho runner trên máy quản trị. Đặt **public key** vào `~/.ssh/authorized_keys` của tài khoản sẽ chạy triển khai trên VPS. Dùng VPS console đáng tin cậy để đọc public host key bằng `cat /etc/ssh/ssh_host_ed25519_key.pub`. Dòng `known_hosts` phải có dạng `HOST ssh-ed25519 KEY` hoặc `[HOST]:PORT ssh-ed25519 KEY` nếu cổng khác `22`. Dùng địa chỉ SSH trực tiếp của VPS, ví dụ IPv4 quản trị. Runner GitHub phải kết nối được cổng SSH.
+3. Trên GitHub, vào **Settings → Secrets and variables → Actions → Variables** và tạo **repository variables** `VPS_HOST`, `VPS_SSH_USER`, cùng `VPS_SSH_PORT` nếu dùng cổng khác `22`. Với GitHub Environment `production`, cũng có thể đặt thông tin SSH ở cấp environment, trừ `VPS_DEPLOY_ENABLED` dùng ở cấp repo để điều khiển job.
+4. Tạo secrets `VPS_SSH_KEY` chứa **private key của runner** và `VPS_SSH_KNOWN_HOSTS` chứa dòng đã đối chiếu ở bước 2. Ưu tiên **Settings → Environments → production** và giới hạn triển khai từ `main` nếu gói GitHub hỗ trợ. Nếu dùng secrets cấp repo, chỉ cấp quyền sửa workflow cho người vận hành đáng tin cậy. Giữ thông tin Neon, SePay và các dịch vụ trong `/etc/emukey/backend.env` trên VPS.
+5. Tạo repository variable **`VPS_DEPLOY_ENABLED`** với giá trị **`true`**. Chạy workflow **CI** trên `main` và theo dõi job **Deploy production VPS** từ màn hình Actions. Muốn tạm dừng CD, đặt biến thành `false`.
+
+Tham khảo [GitHub deployment environments](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments) và [Docker Compose up](https://docs.docker.com/reference/cli/docker/compose/up/).
+
+### Kiểm tra bản phát hành và quay lại
+
+Job giữ khóa triển khai trên VPS để mỗi lần chỉ có một bản cập nhật. Trước khi thay container, job build image, xác minh hash điều khoản đã duyệt, chạy `db:verify` ở chế độ đọc và kiểm tra Caddy. Job tạo lại riêng các container API, worker và web, rồi đối chiếu image ID đang chạy, kiểm tra API công khai, trang web và trạng thái worker. Nếu có lỗi sau khi bắt đầu cập nhật, job thử khôi phục commit trước và các image chạy trước đó, rồi báo lỗi trên Actions để bạn kiểm tra log. Log cũng cho biết nếu việc khôi phục chưa đạt readiness hoặc còn chạy sai image.
+
+Pipeline dùng lại cấu hình và volume của stack hiện tại. Nếu phát hành cần thay đổi schema, chuẩn bị và kiểm chứng riêng theo mục [Database có dữ liệu và thay đổi cấu trúc](#database-có-dữ-liệu-và-thay-đổi-cấu-trúc). Sau phát hành đầu tiên, dùng SePay Sandbox để kiểm chứng một giao dịch và callback qua Cloudflare.
+
 ## Phát hành và bàn giao cho nhà cung cấp
 
 

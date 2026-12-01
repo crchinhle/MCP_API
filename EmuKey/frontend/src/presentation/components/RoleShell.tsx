@@ -1,4 +1,4 @@
-import { SettingOutlined, LockOutlined } from '@ant-design/icons';
+import { DownOutlined, SettingOutlined, LockOutlined } from '@ant-design/icons';
 import { Button, Dropdown } from 'antd';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useEffect, useRef, useState } from 'react';
@@ -38,7 +38,6 @@ export const supportShell: RoleShellConfig = {
     { label: 'Đang xử lý', to: '/support?view=active' },
     { label: 'Đã giải quyết', to: '/support?view=resolved' },
     { label: 'Lịch sử thanh toán', to: '/support/payments' },
-    { label: 'Hồ sơ', to: '/support/profile' },
   ],
 };
 
@@ -62,6 +61,7 @@ export function RoleShell({ config }: { readonly config: RoleShellConfig }) {
   const mobileMenuRef = useRef<HTMLDivElement>(null);
   const current = `${location.pathname}${location.search}`;
   const isSystem = config.role === 'SYSTEM_ADMIN';
+  const isSupport = config.role === 'SUPPORT_STAFF';
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const systemItemActive = (to: string) => {
     const [pathname, search] = to.split('?');
@@ -144,11 +144,9 @@ export function RoleShell({ config }: { readonly config: RoleShellConfig }) {
           <span>Menu</span>
         </button>
         <div className="role-desktop-nav">{navigation}</div>
-        {auth?.user && isSystem ? <div className="role-account-footer">
-          <div className="role-account-row">
-            <NotificationCenter />
-          </div>
-          <Dropdown placement="topLeft" trigger={['click']} autoFocus open={accountMenuOpen} onOpenChange={setAccountMenuOpen} menu={{ 'aria-label': 'Tài khoản quản trị', items: [
+        {auth?.user && (isSystem || isSupport) ? <div className={`role-account-footer${isSupport ? ' support-account-footer' : ''}`}>
+          {!isSupport ? <div className="role-account-row"><NotificationCenter /></div> : null}
+          <Dropdown placement="topLeft" trigger={['click']} autoFocus open={accountMenuOpen} onOpenChange={setAccountMenuOpen} menu={{ 'aria-label': isSupport ? 'Tài khoản hỗ trợ' : 'Tài khoản quản trị', items: [
             { key: 'email', label: auth.user.email, disabled: true },
             { type: 'divider' },
             { key: 'profile', label: 'Hồ sơ tài khoản', icon: <SettingOutlined /> },
@@ -162,9 +160,11 @@ export function RoleShell({ config }: { readonly config: RoleShellConfig }) {
           } }}>
             <button type="button" className="system-account-trigger" aria-label={`Mở menu tài khoản ${computeInitials(auth.user.displayName)} ${auth.user.displayName}`} aria-haspopup="menu" aria-expanded={accountMenuOpen} onKeyDown={(event) => { if (event.key === ' ') { event.preventDefault(); setAccountMenuOpen((open) => !open); } }}>
               <span className="system-account-avatar" aria-hidden="true">{computeInitials(auth.user.displayName)}</span>{' '}
-              <span className="role-account-identity"><strong>{auth.user.displayName}</strong></span>
+              <span className="role-account-identity"><strong title={auth.user.displayName}>{auth.user.displayName}</strong></span>
+              {isSupport ? <DownOutlined aria-hidden="true" /> : null}
             </button>
           </Dropdown>
+          {isSupport ? <NotificationCenter /> : null}
         </div> : auth?.user && config.role === 'PROVIDER_ADMIN' ? <div className="role-account-footer">
           <div className="role-account-row">
             <NotificationCenter />

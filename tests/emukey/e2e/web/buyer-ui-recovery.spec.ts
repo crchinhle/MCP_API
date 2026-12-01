@@ -35,12 +35,12 @@ test('notification overflow stays available in the current workspace', async ({ 
 
 test('catalog search follows browser history changes', async ({ page }) => {
   await page.goto('/products?q=first');
-  await expect(page.getByRole('textbox', { name: 'Tìm sản phẩm' })).toHaveValue('first');
+  await expect(page.getByRole('combobox', { name: 'Tìm sản phẩm' })).toHaveValue('first');
   await page.evaluate(() => {
     window.history.pushState({}, '', '/products?q=second');
     window.dispatchEvent(new PopStateEvent('popstate'));
   });
-  await expect(page.getByRole('textbox', { name: 'Tìm sản phẩm' })).toHaveValue('second');
+  await expect(page.getByRole('combobox', { name: 'Tìm sản phẩm' })).toHaveValue('second');
 });
 
 test('email recovery resolves the target license before accepting the token', async ({ page }) => {

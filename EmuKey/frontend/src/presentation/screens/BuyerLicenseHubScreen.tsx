@@ -1,6 +1,6 @@
 import { paginationTextControls } from '../theme';
 import { LoadingOverlay } from '../components/WorkspacePrimitives';
-import { CopyableId, PageLoading, StatusChip, useDebouncedValue } from '../components/WorkspacePrimitives';
+import { CopyableId, PageHeader, PageLoading, StatusChip, useDebouncedValue } from '../components/WorkspacePrimitives';
 import { Alert, Button, Empty, Input, Modal, Table } from 'antd';
 import { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -136,7 +136,20 @@ export function BuyerLicenseHubScreen() {
   if (resolution.data && resolution.data.action !== 'KEY_RECOVERY') return <LicensingEmailActionPanel action={resolution.data} token={actionToken} />;
   if (licenses.isPending) return <PageLoading />;
   if (licenses.isError) return <Alert type="error" title="Không thể tải danh sách bản quyền." action={<Button onClick={() => void licenses.refetch()}>Thử lại</Button>} />;
-  if (!rows.length) return <Empty description="Chưa có bản quyền"><Button href="/buyer/products">Khám phá sản phẩm</Button></Empty>;
+  if (!rows.length) {
+    return (
+      <div className="buyer-licenses-screen">
+        <main className="buyer-licenses-main" id="main-content" tabIndex={-1}>
+          <PageHeader title="Bản quyền của tôi" />
+          <div className="workspace-card">
+            <Empty description="Chưa có bản quyền">
+              <Button type="primary" href="/buyer/products">Khám phá sản phẩm</Button>
+            </Empty>
+          </div>
+        </main>
+      </div>
+    );
+  }
 
   const activeDevices = (devices.data ?? []).filter((device) => device.status === 'ACTIVE').length;
   const remainingDevices = Math.max((selected?.maxActiveDevices ?? 0) - activeDevices, 0);
@@ -149,7 +162,8 @@ export function BuyerLicenseHubScreen() {
 
   return (
     <div className="buyer-licenses-screen">
-      <main className="buyer-licenses-main">
+      <main className="buyer-licenses-main" id="main-content" tabIndex={-1}>
+        <PageHeader title="Bản quyền của tôi" />
         <div className="buyer-licenses-tabs">
           {LICENSE_TABS.map(([value, label]) => (
             <button
@@ -168,16 +182,16 @@ export function BuyerLicenseHubScreen() {
           <Table<LicenseProjectionDto> rowKey="id" dataSource={visibleRows} scroll={{ x: 1100 }}
             pagination={{ ...paginationTextControls, current: Math.min(page, Math.max(1, Math.ceil(visibleRows.length / 10))), pageSize: 10, onChange: setPage, showSizeChanger: false, hideOnSinglePage: true }}
             locale={{ emptyText: 'Không có bản quyền phù hợp bộ lọc.' }} columns={[
-              { title: 'Sản phẩm / Gói', key: 'product', width: 260, render: (_, row) => <><strong>{row.productName}</strong><div>{row.plan.name}</div><CopyableId value={row.publicLicenseId} /></> },
-              { title: 'Mã bản quyền', dataIndex: 'activationKeyLast4', width: 180, render: (value: string | null | undefined) => value ? <code>•••• {value}</code> : 'Không có thông tin' },
-              { title: 'Trạng thái', dataIndex: 'status', width: 200, render: (value: string,row) => {
+              { title: 'Sản phẩm / Gói', key: 'product', width: 250, render: (_, row) => <div className="buyer-license-product-cell"><strong>{row.productName}</strong><div>{row.plan.name}</div><CopyableId copyLabel="Nhấn để sao chép mã bản quyền" value={row.publicLicenseId} /></div> },
+              { title: 'Mã bản quyền', dataIndex: 'activationKeyLast4', width: 160, render: (value: string | null | undefined) => value ? <code>•••• {value}</code> : 'Không có thông tin' },
+              { title: 'Trạng thái', dataIndex: 'status', width: 245, render: (value: string,row) => {
                 const progress=providerHandoffStatus(row);
-                return progress ? <StatusChip tone={progress.tone}>{progress.label}</StatusChip>
-                  : <span className={`buyer-license-status buyer-license-status--${value.toLowerCase()}`}>{value === 'PENDING_ONCHAIN' ? 'Đang cấp' : statusLabel(value)}</span>;
+                return <div className="table-status-cell">{progress ? <StatusChip tone={progress.tone}>{progress.label}</StatusChip>
+                  : <span className={`buyer-license-status buyer-license-status--${value.toLowerCase()}`}>{value === 'PENDING_ONCHAIN' ? 'Đang cấp' : statusLabel(value)}</span>}</div>;
               } },
-              { title: 'Phạm vi', key: 'devices', width: 150, render: (_, row) => row.fulfillmentMode==='PROVIDER_HANDOFF' ? `${row.maxActiveDevices} thiết bị · bên bán quản lý` : `${row.activeDeviceCount}/${row.maxActiveDevices}` },
-              { title: 'Hết hạn', dataIndex: 'expiresAt', width: 120, render: (value: string) => dateLabel(value) },
-              { title: 'Hành động', key: 'actions', width: 300, render: (_, row) => <div className="buyer-license-table-actions">
+              { title: 'Phạm vi', key: 'devices', width: 165, render: (_, row) => row.fulfillmentMode==='PROVIDER_HANDOFF' ? `${row.maxActiveDevices} thiết bị · bên bán quản lý` : `${row.activeDeviceCount}/${row.maxActiveDevices}` },
+              { title: 'Hết hạn', dataIndex: 'expiresAt', width: 115, render: (value: string) => dateLabel(value) },
+              { title: 'Hành động', key: 'actions', width: 220, render: (_, row) => <div className="buyer-license-table-actions">
                 <Button onClick={() => openDetails(row.id, 'key')}>Chi tiết</Button>
                 {row.fulfillmentMode!=='PROVIDER_HANDOFF'?<Button onClick={() => openDetails(row.id, 'devices')}>Thiết bị</Button>:null}
                 {['ACTIVE', 'EXPIRED', 'SUSPENDED'].includes(row.status) ? <Button type="primary" href={`/buyer/licenses/${encodeURIComponent(row.id)}/renew`}>Gia hạn</Button> : null}
@@ -218,7 +232,7 @@ export function BuyerLicenseHubScreen() {
                {retrieve.isError ? <Alert type="error" message={activationKeyErrorLabel(retrieve.error)} action={<Button disabled={licenses.isFetching} onClick={() => void licenses.refetch()}>Thử lại</Button>} /> : null}
             <nav aria-label="Chi tiết bản quyền" className="buyer-license-detail-tabs"><button className={tab === 'overview' ? 'active' : ''} onClick={() => setTab('overview')} type="button">Tổng quan</button><button className={tab === 'key' ? 'active' : ''} onClick={() => setTab('key')} type="button">Mã bản quyền</button>{!providerManaged?<button className={tab === 'devices' ? 'active' : ''} onClick={() => setTab('devices')} type="button">Thiết bị</button>:null}</nav>
             {tab === 'overview' ? <>
-              <p>Đơn hàng gốc: <CopyableId value={selected.originOrderId} /></p>
+              <p>Đơn hàng gốc: <CopyableId copyLabel="Nhấn để sao chép mã đơn" value={selected.originOrderId} /></p>
               {['ACTIVE', 'EXPIRED', 'SUSPENDED'].includes(selected.status) ? <div className="workspace-actions"><Button href={`/buyer/licenses/${encodeURIComponent(selected.id)}/renew`} type="primary">Gia hạn bản quyền</Button></div> : null}
               {providerManaged?<p>Gói cho phép tối đa {selected.maxActiveDevices} thiết bị. Nhà cung cấp quản lý việc sử dụng trong sản phẩm của họ.</p>:<><div className="buyer-license-summary"><article><span>Phạm vi</span><strong>{selected.maxActiveDevices} thiết bị</strong></article><article><span>Đã kích hoạt</span><strong>{devices.data ? activeDevices : '—'}</strong></article><article><span>Còn lại</span><strong>{devices.data ? remainingDevices : '—'}</strong></article></div>
               <section className="buyer-license-devices"><h3>Thiết bị gần đây</h3>{(devices.data ?? []).slice(0, 2).map((device) => <div className="buyer-license-device-row" key={device.id}><span>{device.deviceRef} · {statusLabel(device.status)}</span><Button onClick={() => setTab('devices')}>Xem thiết bị</Button></div>)}</section></>}

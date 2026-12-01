@@ -47,6 +47,10 @@ describe('BrevoEmailDelivery', () => {
     expect(request.htmlContent).toContain(
       'http://localhost:5173/auth?mode=verify&amp;token=verify-token&amp;email=customer%40example.com',
     );
+    expect(request.htmlContent).toContain(
+      '<code>http://localhost:5173/auth?mode=verify&amp;token=verify-token&amp;email=customer%40example.com</code>',
+    );
+    expect(request.textContent).toContain('sao chép toàn bộ địa chỉ');
     expect(request.textContent).toContain(
       'http://localhost:5173/auth?mode=verify&token=verify-token&email=customer%40example.com',
     );

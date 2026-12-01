@@ -103,11 +103,12 @@ export class BrevoEmailDelivery implements EmailDeliveryPort {
         url.searchParams.set('email', input.data.email.trim());
       }
       const verificationUrl = url.toString();
+      const directLinkInstructions = 'Nếu nút xác minh không mở được, hãy sao chép toàn bộ địa chỉ dưới đây và dán vào thanh địa chỉ trình duyệt.';
       const testRunId = typeof input.data.testRunId === 'string' ? input.data.testRunId : undefined;
       return {
-        htmlContent: `<p>Chào bạn,</p><p>Nhấn vào liên kết sau để xác minh tài khoản Emukey:</p><p><a href="${escapeHtml(verificationUrl)}">Xác minh email</a></p><p>Liên kết có hiệu lực trong 24 giờ.</p>`,
+        htmlContent: `<p>Chào bạn,</p><p>Nhấn vào liên kết sau để xác minh tài khoản Emukey:</p><p><a href="${escapeHtml(verificationUrl)}">Xác minh email</a></p><p>${directLinkInstructions}</p><p style="overflow-wrap:anywhere"><code>${escapeHtml(verificationUrl)}</code></p><p>Liên kết có hiệu lực trong 24 giờ.</p>`,
         subject: testRunId ? `[EmuKey E2E] ${testRunId} - Xác minh email Emukey` : 'Xác minh email Emukey',
-        textContent: `Chào bạn,\n\nMở liên kết sau để xác minh tài khoản Emukey:\n${verificationUrl}\n\nLiên kết có hiệu lực trong 24 giờ.`,
+        textContent: `Chào bạn,\n\n${directLinkInstructions}\n${verificationUrl}\n\nLiên kết có hiệu lực trong 24 giờ.`,
         token,
       };
     }

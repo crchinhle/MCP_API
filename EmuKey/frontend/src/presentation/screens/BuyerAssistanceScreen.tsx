@@ -1,4 +1,4 @@
-import { LoadingOverlay } from '../components/WorkspacePrimitives';
+import { CustomerServiceOutlined, MessageOutlined, PlusOutlined } from '@ant-design/icons';
 import { Alert, Button, Empty, Input, Modal } from 'antd';
 import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
@@ -9,7 +9,7 @@ import { useRequestSupport } from '../../application/assistance/supportQueries';
 import { ConversationPanel } from '../components/ConversationPanel';
 import {
   PageLoading,
-  FactList,
+  LoadingOverlay,
   PageHeader,
   StatusChip,
 } from '../components/WorkspacePrimitives';
@@ -153,7 +153,7 @@ export function BuyerAssistanceScreen() {
   if (selectedId && !conversation) return <Alert type="warning" title="Không tìm thấy hội thoại được yêu cầu." description="Hội thoại có thể chưa tải xong hoặc bạn không có quyền truy cập." action={<><Button onClick={() => void conversations.refetch()}>Thử lại</Button><Button onClick={() => setSearchParams({})}>Xem các hội thoại của tôi</Button></>} />;
   if (!conversation) {
     return (
-      <>
+      <div className="buyer-support">
         <PageHeader title="Hội thoại hỗ trợ" />
         {createForm}
         <Empty description="Bạn chưa có hội thoại hỗ trợ." image={Empty.PRESENTED_IMAGE_SIMPLE}>
@@ -161,41 +161,63 @@ export function BuyerAssistanceScreen() {
             Tạo yêu cầu mới
           </Button><LoadingOverlay active={create.isPending} label="Đang xử lý yêu cầu: Bắt đầu hội thoại" /></>
         </Empty>
-      </>
+      </div>
     );
   }
   return (
-    <>
+    <div className="buyer-support">
       <PageHeader
         title="Hội thoại hỗ trợ"
-        action={<span className="workspace-actions"><Button onClick={() => setCreating(true)} type="primary">Tạo yêu cầu mới</Button>{conversation.status === 'AI_ACTIVE' ? <><Button disabled={requestSupport.isPending || askAi.isPending} onClick={() => requestSupport.mutate({ conversationId: conversation.id, reason: 'Khách hàng yêu cầu nhân viên hỗ trợ.' })}>Chuyển cho nhân viên</Button><LoadingOverlay active={requestSupport.isPending} label="Đang chuyển cho nhân viên" /></> : null}</span>}
+        action={<Button icon={<PlusOutlined aria-hidden="true" />} onClick={() => setCreating(true)} type="primary">Tạo yêu cầu mới</Button>}
       />
       {createForm}
-      {requestSupport.isError ? <Alert type="error" title="Chưa chuyển được yêu cầu. Vui lòng thử lại." /> : null}
-      {requestSupport.isSuccess && requestSupport.variables.conversationId === conversation.id ? <Alert type="success" title="Đã gửi yêu cầu đến nhân viên hỗ trợ." /> : null}
-      <StatusChip tone={conversation.status === 'CLOSED' ? 'success' : 'info'}>{conversationStatusLabels[conversation.status]}</StatusChip>
-      <div className="support-thread-tabs" aria-label="Hội thoại hỗ trợ">
-        {(conversations.data ?? [conversation]).map((item) => (
-          <Button
-            key={item.id}
-            onClick={() => { setSelectedId(item.id); askAi.reset(); }}
-            type={item.id === conversation.id ? 'primary' : 'default'}
-          >
-            {item.title ?? 'Hội thoại hỗ trợ'}
-          </Button>
-        ))}
-      </div>
-      <div className="support-layout" key={conversation.id}>
-        <section className="workspace-card conversation-card">
-          <header>
-            <h2>{conversation.title ?? 'Hội thoại hỗ trợ'}</h2>
+      <div className="buyer-support__layout">
+        <nav className="buyer-support__threads" aria-label="Danh sách hội thoại">
+          <h2>Hội thoại của bạn</h2>
+          <ul>
+            {(conversations.data ?? [conversation]).map((item) => (
+              <li key={item.id}>
+                <button
+                  type="button"
+                  aria-current={item.id === conversation.id ? 'true' : undefined}
+                  onClick={() => { setSelectedId(item.id); askAi.reset(); }}
+                >
+                  <MessageOutlined aria-hidden="true" />
+                  <span>
+                    <strong>{item.title ?? 'Hội thoại hỗ trợ'}</strong>
+                    <small>{conversationStatusLabels[item.status]}</small>
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </nav>
+        <section className="buyer-support__chat" aria-labelledby="buyer-support-title" key={conversation.id}>
+          <header className="buyer-support__chat-header">
+            <span className="buyer-support__icon"><CustomerServiceOutlined aria-hidden="true" /></span>
+            <div className="buyer-support__title">
+              <h2 id="buyer-support-title">{conversation.title ?? 'Hội thoại hỗ trợ'}</h2>
+              <div className="conversation-context">
+                <span>{conversationContextLabels[conversation.contextType]}</span>
+                <StatusChip tone={conversation.status === 'CLOSED' ? 'success' : conversation.status === 'WAITING_SUPPORT' ? 'warning' : 'info'}>
+                  {conversationStatusLabels[conversation.status]}
+                </StatusChip>
+              </div>
+            </div>
+            {conversation.status === 'AI_ACTIVE' ? (
+              <Button loading={requestSupport.isPending} disabled={askAi.isPending} onClick={() => requestSupport.mutate({ conversationId: conversation.id, reason: 'Khách hàng yêu cầu nhân viên hỗ trợ.' })}>
+                Chuyển cho nhân viên
+              </Button>
+            ) : null}
           </header>
-          {messages.isError ? <Alert type="error" title="Không thể tải tin nhắn" action={<Button onClick={() => void messages.refetch()}>Thử lại</Button>} /> : null}
-          {messages.isLoading ? <LoadingOverlay label="Đang tải tin nhắn" /> : null}
-          {messages.isFetching && messages.data ? <small role="status">Đang đồng bộ tin nhắn…</small> : null}
+          {requestSupport.isError && requestSupport.variables?.conversationId === conversation.id ? <Alert type="error" title="Chưa chuyển được yêu cầu. Vui lòng thử lại." /> : null}
+          {requestSupport.isSuccess && requestSupport.variables.conversationId === conversation.id ? <Alert type="success" title="Đã gửi yêu cầu đến nhân viên hỗ trợ." /> : null}
           <ConversationPanel
             author="Buyer"
             draftKey={`support-draft:${auth?.user?.id}:${conversation.id}`}
+            loading={messages.isLoading}
+            loadError={messages.isError}
+            onRetryLoad={() => void messages.refetch()}
             initialMessages={(messages.data ?? []).map((message) => ({
               body: message.content,
               citationDetails:message.citationDetails??[],
@@ -211,16 +233,7 @@ export function BuyerAssistanceScreen() {
             submitLabel="Gửi tin nhắn"
           />
         </section>
-        <aside className="workspace-card detail-card">
-          <h2>Thông tin liên quan</h2>
-          <FactList
-            facts={[
-               { label: 'Nội dung cần hỗ trợ', value: conversationContextLabels[conversation.contextType] },
-               { label: 'Trạng thái', value: conversationStatusLabels[conversation.status] },
-            ]}
-          />
-        </aside>
       </div>
-    </>
+    </div>
   );
 }

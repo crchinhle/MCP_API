@@ -20,6 +20,7 @@ import { ChainEventRepository } from '../../../../../EmuKey/backend/src/modules/
 import { ActivationEnvelopeRecoveryService } from '../../../../../EmuKey/backend/src/modules/blockchain/application/activation-envelope-recovery.service.js';
 import { createProviderLicenseServer } from '../../../../../tooling/emukey/fixtures/provider-license-server.mjs';
 import { createProviderLicenseReceiver } from '../../../../../EmuKey/backend/provider-demo/receiver.mjs';
+import { prepareDemoSettings, configureDemoIntegrations } from '../../../../../EmuKey/backend/provider-demo/check-integrations.mjs';
 import { randomUUID, randomBytes } from 'node:crypto';
 import { LicensingRepository } from '../../../../../EmuKey/backend/src/modules/licensing/infrastructure/licensing.repository.js';
 import { activationCommitment } from '../../../../../EmuKey/backend/src/platform/crypto/license-crypto.js';
@@ -62,32 +63,76 @@ describe('durable provider handoff storage', () => {
   it('isolates demo provider tokens, storage, and idempotent receipts', async () => {
     const providerIds = [randomUUID(), randomUUID()];
     const tokens = [randomUUID(), randomUUID()];
+    const productIds = [randomUUID(), randomUUID()];
     await pool.query('CREATE DATABASE provider_demo_receiver_fixture');
     const url = new URL(container.getConnectionUri());
     url.pathname = '/provider_demo_receiver_fixture';
     const receiverPool = new Pool({connectionString: url.toString()});
     const receiver = await createProviderLicenseReceiver({
       pool: receiverPool, credentials: Object.fromEntries(providerIds.map((id, index) => [id, tokens[index]])),
+      products: productIds.map((id, index) => ({id, providerId: providerIds[index], name: `Demo ${index}`})),
     });
     const snapshot = {
-      deliveryId: randomUUID(), licenseId: randomUUID(), productId: randomUUID(),
+      deliveryId: randomUUID(), licenseId: randomUUID(),
       schemaVersion: 1, revision: 1, licenseKey: randomUUID(), plan: {},
       expiresAt: new Date(Date.now() + 60_000).toISOString(),
     };
-    const send = (providerId: string, token: string) => fetch(`${receiver.origin}/receive`, {
+    const send = (providerId: string, token: string, productId: string) => fetch(`${receiver.origin}/receive`, {
       method: 'POST', headers: {Authorization: `Bearer ${token}`, 'Idempotency-Key': snapshot.deliveryId},
-      body: JSON.stringify({...snapshot, providerId}),
+      body: JSON.stringify({...snapshot, providerId, productId}),
     });
     try {
-      expect((await send(providerIds[1]!, tokens[0]!)).status).toBe(401);
-      const first = await send(providerIds[0]!, tokens[0]!);
+      expect((await send(providerIds[1]!, tokens[0]!, productIds[1]!)).status).toBe(401);
+      expect((await send(providerIds[0]!, tokens[0]!, productIds[1]!)).status).toBe(422);
+      const first = await send(providerIds[0]!, tokens[0]!, productIds[0]!);
       expect(first.status).toBe(200);
-      expect(await (await send(providerIds[0]!, tokens[0]!)).json()).toEqual(await first.json());
-      expect((await send(providerIds[1]!, tokens[1]!)).status).toBe(200);
+      expect(await (await send(providerIds[0]!, tokens[0]!, productIds[0]!)).json()).toEqual(await first.json());
+      expect((await send(providerIds[1]!, tokens[1]!, productIds[1]!)).status).toBe(200);
       const stored = await receiverPool.query('SELECT provider_id, key_hash, snapshot FROM provider_licenses');
       expect(stored.rows.map(row => row.provider_id).sort()).toEqual([...providerIds].sort());
       expect(JSON.stringify(stored.rows)).not.toContain(snapshot.licenseKey);
     } finally { await receiver.close(); await receiverPool.end(); }
+  });
+
+  it('provisions every product for a selected demo provider and preserves custom integrations', async () => {
+    const providerIds = [randomUUID(), randomUUID(), randomUUID()];
+    const endpoint = 'https://demo.example.test/provider-demo/receive';
+    const legacy = 'http://127.0.0.1:4123/receive';
+    const custom = 'https://provider.example.test/receive';
+    const config = new ProviderIntegrationRepository(pool);
+    const codec = new LicenseSecretCodec('a'.repeat(64));
+    const send = vi.fn(async (_url, _token, body) => ({...body, type:'CONNECTION_TEST_ACK'}));
+    const integration = new ProviderIntegrationService(config, codec, {validateEndpoint: () => {}, send});
+    const productIds = [randomUUID(), randomUUID(), randomUUID(), randomUUID()];
+    for (const [index, providerId] of providerIds.entries()) {
+      await pool.query(`INSERT INTO users(id,email,password_hash,display_name,role,status,organization_name,provider_chain_namespace)
+        VALUES($1::uuid,$2,'test','Demo provider','PROVIDER_ADMIN','ACTIVE','Demo provider',$1::uuid::text)`, [providerId, `${providerId}@example.test`]);
+      const products = index === 0 ? productIds.slice(0, 2) : [productIds[index + 1]];
+      for (const productId of products) {
+        await pool.query(`INSERT INTO products(id,provider_user_id,code,name,status,published_at)
+          VALUES($1::uuid,$2,$1::uuid::text,'Demo product','PUBLISHED',now())`, [productId, providerId]);
+      }
+    }
+    await integration.save(providerIds[0]!, {endpointUrl:legacy, token:'old-local-token', configVersion:0, authorized:true});
+    await integration.save(providerIds[1]!, {endpointUrl:custom, token:'custom-token', configVersion:0, authorized:true});
+    const customBefore = await config.find(providerIds[1]!);
+
+    const settings = await prepareDemoSettings(pool, config, integration, endpoint, providerIds);
+    expect(settings.products.map((product: {id: string}) => product.id).sort()).toEqual([productIds[0], productIds[1], productIds[3]].sort());
+    expect(Object.keys(settings.credentials)).toEqual([providerIds[0], providerIds[2]]);
+    send.mockRejectedValueOnce(new Error('Receiver unavailable'));
+    await expect(configureDemoIntegrations(config, integration, endpoint, settings.credentials)).rejects.toThrow();
+    expect((await config.find(providerIds[0]!))?.endpoint_url).toBe(legacy);
+
+    await configureDemoIntegrations(config, integration, endpoint, settings.credentials);
+    expect(await integration.get(providerIds[0]!)).toMatchObject({endpointUrl:endpoint, status:'ENABLED', configVersion:2});
+    expect(await integration.get(providerIds[2]!)).toMatchObject({endpointUrl:endpoint, status:'ENABLED', configVersion:1});
+    const migrated = await config.find(providerIds[0]!);
+    const nextSettings = await prepareDemoSettings(pool, config, integration, endpoint, providerIds);
+    expect(nextSettings).toEqual(settings);
+    await configureDemoIntegrations(config, integration, endpoint, nextSettings.credentials);
+    expect(await config.find(providerIds[0]!)).toEqual(migrated);
+    expect(await config.find(providerIds[1]!)).toEqual(customBefore);
   });
 
   it('encrypts key material with its owner as authenticated context', () => {

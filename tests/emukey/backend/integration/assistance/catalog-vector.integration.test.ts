@@ -90,6 +90,19 @@ describe('Catalog vector PostgreSQL boundary', () => {
     } finally { await pool.query('UPDATE products SET name=$2 WHERE id=$1', [school, 'Classroom']); }
   });
 
+  it('returns only current published vector matches for the storefront lookup', async () => {
+    await writer.reindex();
+    const catalog = { search: (input: Parameters<CatalogAiRepository['search']>[0]) => readerSearch(input) };
+    const gateway = { answerGrounded: vi.fn() };
+    const advisor = new AiAdvisorService(gateway, catalog, { search: async () => [] });
+    await expect(advisor.searchCatalog('manage pupils and lessons')).resolves.toEqual([school]);
+    expect(gateway.answerGrounded).not.toHaveBeenCalled();
+    const outage = { ...embedding, embed: async () => { throw new Error('fixture unavailable'); } };
+    await expect(readerSearch({ question: 'Classroom', semanticOnly: true }, outage))
+      .rejects.toMatchObject({ status: 503 });
+    await expect(readerSearch({ question: 'Classroom', semanticOnly: true }, null)).resolves.toEqual([]);
+  });
+
   it('never reads stale vectors and immediately excludes newly archived products', async () => {
     await pool.query('UPDATE products SET description=$2 WHERE id=$1', [school, 'Updated public school description']);
     expect(await readerSearch({ question: 'school', productIds: [school] })).toMatchObject([{ retrievalMethod: 'LEXICAL' }]);

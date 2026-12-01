@@ -1,3 +1,4 @@
+import { Buffer } from 'node:buffer';
 import { URL } from 'node:url';
 import { Pool } from 'pg';
 import { createProviderLicenseReceiver } from './receiver.mjs';
@@ -5,8 +6,13 @@ import { createProviderLicenseReceiver } from './receiver.mjs';
 async function start() {
   const connectionString = process.env.PROVIDER_DEMO_DATABASE_URL;
   const database = new URL(connectionString ?? '');
-  const credentials = JSON.parse(process.env.PROVIDER_DEMO_CREDENTIALS ?? '{}');
-  const products = JSON.parse(process.env.PROVIDER_DEMO_PRODUCTS ?? '[]');
+  const managed = process.env.PROVIDER_DEMO_CATALOG_BASE64;
+  const {credentials, products} = managed
+    ? JSON.parse(Buffer.from(managed, 'base64').toString('utf8'))
+    : {
+      credentials: JSON.parse(process.env.PROVIDER_DEMO_CREDENTIALS ?? '{}'),
+      products: JSON.parse(process.env.PROVIDER_DEMO_PRODUCTS ?? '[]'),
+    };
   const entries = credentials && typeof credentials === 'object' && !Array.isArray(credentials)
     ? Object.entries(credentials) : [];
   if (!['postgres:', 'postgresql:'].includes(database.protocol) ||
@@ -18,7 +24,7 @@ async function start() {
       !Array.isArray(products) || !products.length || products.some(product =>
         !product || typeof product.id !== 'string' || !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(product.id) ||
         !Object.hasOwn(credentials, product.providerId) ||
-        typeof product.name !== 'string' || !product.name.trim() || product.name.length > 160) ||
+        typeof product.name !== 'string' || !product.name.trim() || product.name.length > 255) ||
       new Set(products.map(product => product.id)).size !== products.length) {
     throw new Error('Invalid receiver configuration');
   }

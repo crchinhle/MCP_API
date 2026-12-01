@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createMemoryRouter, MemoryRouter, RouterProvider, Route, Routes, useLocation } from 'react-router-dom';
@@ -180,7 +180,7 @@ describe('Emukey public web screens', () => {
     fireEvent.change(screen.getByLabelText('Mật khẩu'), { target: { value: 'emu@1234' } });
     fireEvent.click(screen.getByRole('button', { name: 'Đăng nhập' }));
     expect(await screen.findByText('Mật khẩu phải có ít nhất 1 chữ hoa, 1 chữ thường, 1 số và 1 ký tự đặc biệt.')).toBeTruthy();
-    expect(screen.getByRole('heading', { name: 'Chào mừng trở lại' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Đăng nhập', exact: true })).toBeTruthy();
   });
 
   it('registers a Customer account without sending a backup key', async () => {
@@ -218,9 +218,10 @@ describe('Emukey public web screens', () => {
     expect(await screen.findByText('SecureDesk Pro')).toBeTruthy();
     expect(await screen.findByText('CloudStudio AI')).toBeTruthy();
     expect(await screen.findByText('DataGuard SDK')).toBeTruthy();
-    fireEvent.change(screen.getByLabelText('Tìm sản phẩm'), { target: { value: 'cloud' } });
-    expect(screen.getByText('CloudStudio AI')).toBeTruthy();
-    await waitFor(() => expect(screen.queryByText('DataGuard SDK')).toBeNull());
+    fireEvent.change(screen.getByRole('combobox', { name: 'Tìm sản phẩm' }), { target: { value: 'cloud' } });
+    const results = within(screen.getByRole('region', { name: 'Danh sách sản phẩm' }));
+    expect(results.getByText('CloudStudio AI')).toBeTruthy();
+    await waitFor(() => expect(results.queryByText('DataGuard SDK')).toBeNull());
   });
 
   it('shows the generic forgot-password response for internal accounts', async () => {

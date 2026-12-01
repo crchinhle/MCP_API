@@ -75,15 +75,16 @@ export const fontFamilies = {
   medium: 'IBMPlexSans_500Medium',
   semibold: 'IBMPlexSans_600SemiBold',
   bold: 'IBMPlexSans_700Bold',
-  brand: 'GreatVibes_400Regular',
+  brand: 'IBMPlexSans_700Bold',
   mono: 'monospace',
 } as const;
 
 export const typography = {
   brandWordmark: {
     fontFamily: fontFamilies.brand,
-    fontSize: 30,
-    lineHeight: 38,
+    fontSize: 22,
+    lineHeight: 28,
+    letterSpacing: -0.5,
   },
   pageTitle: {
     fontFamily: fontFamilies.semibold,

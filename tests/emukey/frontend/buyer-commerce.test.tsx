@@ -20,10 +20,13 @@ describe('Customer commerce', () => {
     await waitFor(() => expect(screen.queryByText('ORD-2026-0218')).toBeNull());
   });
 
-  it('offers a copy control for the full displayed order number', async () => {
+  it('offers an inline copy control for the full displayed order number without opening the drawer', async () => {
     render(<App initialEntries={['/buyer/orders']} />);
     await screen.findByText('ORD-2026-0218');
-    expect(screen.getAllByRole('button', { name: 'Copy ID' })).toHaveLength(1);
+    const copyTrigger = screen.getByRole('button', { name: /Nhấn để sao chép mã đơn: ORD-2026-0218/ });
+    expect(copyTrigger).toBeTruthy();
+    fireEvent.click(copyTrigger);
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 
   it.each(['/buyer/checkout', '/buyer/checkout?product='])('shows an empty checkout without a product selection at %s', async (path) => {
@@ -123,7 +126,7 @@ describe('Customer commerce', () => {
     });
     try {
       render(<App initialEntries={['/buyer/orders']} />);
-      fireEvent.click(await screen.findByRole('button', { name: 'ORD-2026-0218' }));
+      fireEvent.click(await screen.findByRole('button', { name: /Chi tiết/ }));
       expect(await screen.findByText('Máy chủ đang gặp sự cố. Vui lòng thử lại sau.')).toBeTruthy();
       fireEvent.click(screen.getByRole('button', { name: 'Thử lại' }));
       expect(await screen.findByText('Thông tin chi tiết gói')).toBeTruthy();
@@ -144,11 +147,11 @@ describe('Customer commerce', () => {
     });
     try {
       render(<App initialEntries={['/buyer']} />);
-      expect(await screen.findByText('Không thể tải dữ liệu trang chủ.')).toBeTruthy();
-      expect(screen.queryByRole('region', { name: 'Tóm tắt tài khoản' })).toBeNull();
+      expect(await screen.findByText('Không thể tải đơn hàng gần đây.')).toBeTruthy();
+      expect(screen.getByRole('region', { name: 'Tóm tắt tài khoản' })).toBeTruthy();
       fail = false;
       fireEvent.click(screen.getByRole('button', { name: 'Thử lại' }));
-      expect(await screen.findByRole('region', { name: 'Tóm tắt tài khoản' })).toBeTruthy();
+      expect(await screen.findByText('ORD-2026-0218')).toBeTruthy();
     } finally {
       cleanup();
       vi.mocked(fetch).mockImplementation(original);

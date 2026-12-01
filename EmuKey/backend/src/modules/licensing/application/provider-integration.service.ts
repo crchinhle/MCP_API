@@ -95,11 +95,14 @@ export class ProviderIntegrationService {
   }
 
   async probe(row: ProviderIntegrationRow): Promise<void> {
-    const providerId = row.provider_user_id;
+    await this.probeEndpoint(row.provider_user_id, row.endpoint_url, this.connection(row));
+  }
+
+  async probeEndpoint(providerId: string, endpointUrl: string, credential: string): Promise<void> {
     const nonce = randomUUID();
     const reply = await this.gateway.send(
-      row.endpoint_url,
-      this.connection(row),
+      endpointUrl,
+      credential,
       { schemaVersion: 1, type: 'CONNECTION_TEST', providerId, nonce },
       nonce,
     );
@@ -114,10 +117,12 @@ export class ProviderIntegrationService {
       throw new ProviderTransportError('PROVIDER_PROBE_INVALID');
   }
 
-  async test(providerId: string) {
+  async test(providerId: string, expectedVersion?: number) {
     const row = await this.repository.find(providerId);
     if (!row)
       throw new ConflictException({ code: 'PROVIDER_INTEGRATION_REQUIRED' });
+    if (expectedVersion !== undefined && row.config_version !== expectedVersion)
+      throw new ConflictException({ code: 'PROVIDER_CONFIG_CHANGED' });
     try {
       await this.probe(row);
     } catch (error) {

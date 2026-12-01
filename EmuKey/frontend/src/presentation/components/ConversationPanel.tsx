@@ -1,6 +1,6 @@
-import { LoadingOverlay } from './WorkspacePrimitives';
-import { Alert, Button, Input } from 'antd';
-import { useEffect, useRef, useState } from 'react';
+import { DownOutlined } from '@ant-design/icons';
+import { Alert, Button, Dropdown, Input, type GetRef } from 'antd';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 
 import type { ConversationMessage } from '../../domain/workspace';
 import type { CatalogSourceDto, CitationDetailDto } from '../../infrastructure/api/generated';
@@ -10,9 +10,13 @@ interface ConversationPanelProps {
   readonly initialMessages: readonly (ConversationMessage & {citationDetails?:CitationDetailDto[]; catalogSources?: CatalogSourceDto[]})[];
   readonly draftKey?: string;
   readonly inputLabel: string;
+  readonly loading?: boolean;
+  readonly loadError?: boolean;
+  readonly onRetryLoad?: () => void;
   readonly submitLabel: string;
   readonly author: ConversationMessage['author'];
   readonly suggestion?: string;
+  readonly quickReplies?: readonly { label: string; text: string }[];
   readonly onSubmit?: (content: string, clientMessageId: string) => Promise<unknown>;
   readonly onAskAi?: (question: string, clientMessageId: string) => Promise<unknown>;
   readonly readOnly?: boolean;
@@ -21,15 +25,22 @@ interface ConversationPanelProps {
 
 export function ConversationPanel({
   initialMessages,
+  author,
   inputLabel,
+  loading = false,
+  loadError = false,
+  onRetryLoad,
   submitLabel,
   suggestion,
+  quickReplies,
   onSubmit,
   onAskAi,
   readOnly = false,
   readOnlyReason = 'Hội thoại đã hoàn tất. Không thể gửi thêm tin nhắn ở trạng thái này.',
   draftKey,
 }: ConversationPanelProps) {
+  const inputId = useId();
+  const input = useRef<GetRef<typeof Input.TextArea>>(null);
   const [draft, setDraft] = useState(() => {
     try { return draftKey ? sessionStorage.getItem(draftKey) ?? '' : ''; } catch { return ''; }
   });
@@ -42,19 +53,25 @@ export function ConversationPanel({
   const previousLast = useRef<string | undefined>(undefined);
   const [newMessages, setNewMessages] = useState(false);
   const [online, setOnline] = useState(navigator.onLine);
+  const lastMessageId = initialMessages.at(-1)?.id;
+  const maxLength = onAskAi ? 4000 : 8000;
   useEffect(() => {
     const update = () => setOnline(navigator.onLine);
     window.addEventListener('online', update);
     window.addEventListener('offline', update);
     return () => { window.removeEventListener('online', update); window.removeEventListener('offline', update); };
   }, []);
-  useEffect(() => {
-    const last = initialMessages.at(-1)?.id;
-    if (last === previousLast.current) return;
+  useLayoutEffect(() => {
+    if (!lastMessageId || lastMessageId === previousLast.current) return;
     if (area.current && atBottom.current) area.current.scrollTop = area.current.scrollHeight;
     else if (previousLast.current) setNewMessages(true);
-    previousLast.current = last;
-  }, [initialMessages]);
+    previousLast.current = lastMessageId;
+  }, [lastMessageId]);
+  const scrollToLatest = () => {
+    if (area.current) area.current.scrollTop = area.current.scrollHeight;
+    atBottom.current = true;
+    setNewMessages(false);
+  };
   const updateDraft = (value: string) => {
     setDraft(value);
     try { if (draftKey) { if (value) sessionStorage.setItem(draftKey, value); else sessionStorage.removeItem(draftKey); } } catch { /* Storage is optional. */ }
@@ -85,7 +102,7 @@ export function ConversationPanel({
       updateDraft('');
       draftRequest.current = undefined;
       try { if (draftKey) sessionStorage.removeItem(`${draftKey}:request`); } catch { /* Storage is optional. */ }
-      atBottom.current = true;
+      scrollToLatest();
     } catch {
       setError('Chưa gửi được yêu cầu. Nội dung được giữ lại để bạn thử lại.');
     } finally { lock.current = false; setPending(false); }
@@ -94,48 +111,84 @@ export function ConversationPanel({
   return (
     <section className="conversation-panel" aria-label="Nội dung hội thoại">
       {!online ? <Alert type="warning" title="Bạn đang ngoại tuyến. Tin nhắn nháp được giữ lại; kết nối lại để tiếp tục." /> : null}
-      <div className="message-list" role="log" aria-label="Lịch sử tin nhắn" aria-live="polite" ref={area} onScroll={() => {
-        const element = area.current;
-        if (element) atBottom.current = element.scrollHeight - element.scrollTop - element.clientHeight < 64;
-        if (atBottom.current) setNewMessages(false);
-      }}>
-        {initialMessages.map((message) => (
-          <article
-            className={`message message--${message.author.toLowerCase()}`}
-            key={message.id}
-          >
-            <small>{message.author === 'Buyer' ? 'Người mua' : message.author === 'Support' ? 'Nhân viên hỗ trợ' : message.author === 'System' ? 'Thông báo hệ thống' : 'Trợ lý AI'}</small>
-            <p>{message.body}</p>
-            {message.author==='AI'?<KnowledgeCitations citations={message.citationDetails??[]} />:null}
-            {message.author === 'AI' && message.catalogSources?.length ? <nav aria-label="Nguồn sản phẩm">{message.catalogSources.map(source => <a key={source.id} href={`/products/${encodeURIComponent(source.productCode)}`}>{source.productName} — {source.planName}</a>)}</nav> : null}
-            {message.createdAt ? <time dateTime={message.createdAt}>{new Date(message.createdAt).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' })}</time> : null}
-          </article>
-        ))}
+      <div className="conversation-timeline">
+        <div className="message-list" role="log" aria-label="Lịch sử tin nhắn" aria-live="polite" aria-busy={loading} tabIndex={0} ref={area} onScroll={() => {
+          const element = area.current;
+          if (element) atBottom.current = element.scrollHeight - element.scrollTop - element.clientHeight < 64;
+          if (atBottom.current) setNewMessages(false);
+        }}>
+          {initialMessages.length === 0 && !loadError ? <p className="conversation-empty">{loading ? 'Đang tải tin nhắn…' : 'Hội thoại chưa có tin nhắn.'}</p> : null}
+          {initialMessages.map((message) => (
+            <article
+              className={`message message--${message.author.toLowerCase()}${message.author === author ? ' message--outgoing' : ''}`}
+              key={message.id}
+            >
+              <small>{message.author === 'Buyer' ? 'Người mua' : message.author === 'Support' ? 'Nhân viên hỗ trợ' : message.author === 'System' ? 'Thông báo hệ thống' : 'Trợ lý AI'}</small>
+              <p>{message.body}</p>
+              {message.author==='AI'?<KnowledgeCitations citations={message.citationDetails??[]} />:null}
+              {message.author === 'AI' && message.catalogSources?.length ? <nav aria-label="Nguồn sản phẩm">{message.catalogSources.map(source => <a key={source.id} href={`/products/${encodeURIComponent(source.productCode)}`}>{source.productName} — {source.planName}</a>)}</nav> : null}
+              {message.createdAt ? <time dateTime={message.createdAt}>{new Date(message.createdAt).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' })}</time> : null}
+            </article>
+          ))}
+        </div>
+        {loadError ? (
+          <Alert className={`conversation-load-error${initialMessages.length ? '' : ' conversation-load-error--empty'}`} type="error" title="Không thể tải tin nhắn"
+            action={<Button size="small" onClick={onRetryLoad}>Thử lại</Button>} />
+        ) : null}
+        {newMessages ? (
+          <Button className="conversation-jump" type="primary" onClick={() => { scrollToLatest(); area.current?.focus({ preventScroll: true }); }}>
+            Có tin nhắn mới — Xem cuối hội thoại
+          </Button>
+        ) : null}
       </div>
-      {newMessages ? <Button onClick={() => { if (area.current) area.current.scrollTop = area.current.scrollHeight; atBottom.current = true; setNewMessages(false); }}>Có tin nhắn mới — Xem cuối hội thoại</Button> : null}
       {error ? <Alert type="error" title={error} /> : null}
       {readOnly ? (
         <p className="muted-copy">{readOnlyReason}</p>
-      ) : <label className="message-composer">
-        <span>{inputLabel}</span>
+      ) : <div className="message-composer">
+        <label htmlFor={inputId}>{inputLabel}</label>
         <Input.TextArea
-          aria-label={inputLabel}
+          id={inputId}
+          ref={input}
           onChange={(event) => updateDraft(event.target.value)}
-          maxLength={onAskAi ? 4000 : 8000}
+          maxLength={maxLength}
           rows={3}
           disabled={pending}
           value={draft}
         />
         <span className="composer-actions">
+          {quickReplies?.length ? (
+            <Dropdown
+              autoFocus
+              placement="topLeft"
+              trigger={['click']}
+              menu={{
+                'aria-label': 'Trả lời nhanh',
+                items: quickReplies.map(({ label, text }) => ({
+                  key: text,
+                  label,
+                  disabled: text.length > maxLength,
+                })),
+                onClick: ({ key }) => {
+                  if (lock.current) return;
+                  updateDraft(key);
+                  input.current?.focus({ cursor: 'end' });
+                },
+              }}
+            >
+              <Button className="composer-quick-replies" aria-haspopup="menu" icon={<DownOutlined aria-hidden="true" />} iconPlacement="end" disabled={pending}>
+                Trả lời nhanh
+              </Button>
+            </Dropdown>
+          ) : null}
           {suggestion ? (
             <Button onClick={() => updateDraft(suggestion)}>Chèn gợi ý AI</Button>
           ) : null}
           {onAskAi ? <Button type="primary" disabled={!draft.trim() || pending || !online} onClick={() => void sendMessage(true)}>Hỏi AI có nguồn</Button> : null}
           {onSubmit ? <Button disabled={!draft.trim() || pending || !online} onClick={() => void sendMessage()} type="primary">
             {submitLabel}
-          </Button> : null}<LoadingOverlay active={pending} label="Đang gửi tin nhắn" />
+          </Button> : null}
         </span>
-      </label>}
+      </div>}
     </section>
   );
 }

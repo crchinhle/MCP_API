@@ -1,4 +1,3 @@
-import { GreatVibes_400Regular } from '@expo-google-fonts/great-vibes/400Regular';
 import {
   IBMPlexSans_400Regular,
   IBMPlexSans_500Medium,
@@ -52,7 +51,6 @@ export { HelpDetailScreen } from './screens/help/HelpDetailScreen';
 
 export function EmuKeyMobileApp() {
   const [fontsLoaded, fontError] = useFonts({
-    GreatVibes_400Regular,
     IBMPlexSans_400Regular,
     IBMPlexSans_500Medium,
     IBMPlexSans_600SemiBold,

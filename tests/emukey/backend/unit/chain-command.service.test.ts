@@ -201,6 +201,31 @@ describe('ChainCommandService durable submission handling', () => {
     ]);
   });
 
+  it.each([
+    ['waiting for a lower nonce', transaction.nonce - 1, transaction.relayerAddress, false],
+    ['ready at the RPC nonce', transaction.nonce, transaction.relayerAddress, true],
+    ['the RPC already sees a later nonce', transaction.nonce + 1, transaction.relayerAddress, false],
+    ['the relayer was changed', transaction.nonce, '0x0000000000000000000000000000000000002000', false],
+  ])('only resends a submitted transaction with no receipt when eligible: %s', async (_case, pendingNonce, relayerAddress, shouldBroadcast) => {
+    const repository = {
+      claimSubmitted: vi.fn().mockResolvedValue({ ...preparedCommand, status: 'SUBMITTED' }),
+      releaseSubmitted: vi.fn().mockResolvedValue(undefined),
+    } as unknown as Mocked<ChainCommandRepository>;
+    const relayer = {
+      broadcast: vi.fn().mockResolvedValue(undefined),
+      getSubmissionContext: vi.fn().mockResolvedValue({ pendingNonce, relayerAddress }),
+      prepare: vi.fn(),
+      receipt: vi.fn().mockResolvedValue(null),
+    } satisfies Mocked<ChainRelayerPort>;
+    const service = new ChainCommandService(repository, relayer, {} as Mocked<ActivationEnvelopePort>);
+
+    await service.reconcileReceipt('receipt-worker');
+
+    expect(relayer.broadcast.mock.calls).toEqual(shouldBroadcast ? [[transaction]] : []);
+    expect(relayer.prepare.mock.calls).toHaveLength(0);
+    expect(repository.releaseSubmitted).toHaveBeenCalledExactlyOnceWith(command.commandId);
+  });
+
   it('dead-letters a reverted receipt without issuing another transaction', async () => {
     const submitted = { ...preparedCommand, status: 'SUBMITTED' as const };
     const receipt = {

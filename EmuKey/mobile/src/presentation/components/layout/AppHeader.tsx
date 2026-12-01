@@ -10,6 +10,7 @@ import { AppText } from '../ui/AppText';
 export interface AppHeaderProps {
   readonly title?: string;
   readonly brand?: boolean;
+  readonly onBrandPress?: () => void;
   readonly onBack?: () => void;
   readonly onNotifications?: () => void;
   readonly showBell?: boolean;
@@ -20,6 +21,7 @@ export interface AppHeaderProps {
 export function AppHeader({
   title,
   brand = false,
+  onBrandPress,
   onBack,
   onNotifications,
   showBell = false,
@@ -44,14 +46,27 @@ export function AppHeader({
             </Pressable>
           ) : null}
           {brand ? (
-            <AppText
-              accessibilityRole="header"
-              numberOfLines={1}
-              tone="primary"
-              variant="brandWordmark"
-            >
-              EmuKey
-            </AppText>
+            onBrandPress ? (
+              <Pressable accessibilityLabel="Về trang chủ EmuKey" accessibilityRole="button" onPress={onBrandPress}>
+                <AppText
+                  accessibilityRole="header"
+                  numberOfLines={1}
+                  tone="default"
+                  variant="brandWordmark"
+                >
+                  EmuKey
+                </AppText>
+              </Pressable>
+            ) : (
+              <AppText
+                accessibilityRole="header"
+                numberOfLines={1}
+                tone="default"
+                variant="brandWordmark"
+              >
+                EmuKey
+              </AppText>
+            )
           ) : (
             <AppText
               accessibilityRole="header"

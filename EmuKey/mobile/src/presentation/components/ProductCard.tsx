@@ -38,6 +38,9 @@ export function ProductCard({ product, onOpen, compact = false, variant = 'list'
           ) : null}
         </View>
         <View style={styles.featuredBody}>
+          <AppText tone="muted" variant="tabLabel">
+            {product.plans.length > 0 ? `${product.plans.length} gói bản quyền` : 'Đang cập nhật'}
+          </AppText>
           <AppText accessibilityRole="header" variant="cardTitle">{product.name}</AppText>
           {product.providerDisplayName ? (
             <AppText tone="muted" variant="secondary">{product.providerDisplayName}</AppText>
@@ -80,6 +83,9 @@ export function ProductCard({ product, onOpen, compact = false, variant = 'list'
           ) : null}
         </View>
         <View style={styles.info}>
+          <AppText tone="muted" variant="tabLabel">
+            {product.plans.length > 0 ? `${product.plans.length} gói bản quyền` : 'Đang cập nhật'}
+          </AppText>
           <AppText numberOfLines={2} variant="cardTitle">
             {product.name}
           </AppText>

@@ -1,12 +1,32 @@
 services:
   provider-demo:
-    image: emukey-api:latest
+    image: ${PROVIDER_DEMO_IMAGE:-emukey-api:latest}
     command: ["node", "provider-demo/main.mjs"]
     env_file:
       - ${PROVIDER_DEMO_ENV_FILE:-/etc/emukey/provider-demo.env}
+      - path: ${PROVIDER_DEMO_RUNTIME_ENV_FILE:-/etc/emukey/provider-demo.runtime.env}
+        required: false
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4123/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
       interval: 10s
       timeout: 5s
       retries: 6
+
+  provider-demo-db:
+    profiles: [provider-demo-local-db]
+    image: postgres:15-alpine
+    env_file:
+      - path: ${PROVIDER_DEMO_DB_ENV_FILE:-/etc/emukey/provider-demo-db.env}
+        required: false
+    restart: unless-stopped
+    volumes:
+      - provider-demo-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+volumes:
+  provider-demo-data:

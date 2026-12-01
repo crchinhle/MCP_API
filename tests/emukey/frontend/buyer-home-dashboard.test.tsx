@@ -47,14 +47,22 @@ describe('Customer Dashboard (BuyerHomeScreen)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(orderQueries.useOrders).mockReturnValue({
-      data: [{ id: 'order-1' }] as never[],
+      data: [{
+        id: 'order-1',
+        orderNumber: 'ORD-2026-0001',
+        productNameSnapshot: 'SecureDesk Starter',
+        planNameSnapshot: 'Gói Khởi đầu',
+        priceVndSnapshot: 290_000,
+        orderStatus: 'PAYMENT_ACCEPTED',
+        createdAt: '2026-11-20T08:00:00.000Z',
+      }] as never[],
       isLoading: false,
       isError: false,
       refetch: vi.fn(),
     } as never);
   });
 
-  it('renders 0 for empty licenses and hides the attention section', () => {
+  it('renders 0 for empty licenses and shows empty state for new buyer', () => {
     vi.mocked(licenseQueries.useLicenses).mockReturnValue({
       data: [],
       isLoading: false,
@@ -69,34 +77,39 @@ describe('Customer Dashboard (BuyerHomeScreen)', () => {
     expect(screen.getByText('Thiết bị đang sử dụng')).toBeTruthy();
     expect(screen.getByText('Sắp hết hạn trong 30 ngày')).toBeTruthy();
 
-    // Attention section must not appear when expiring count is 0
+    // New buyer empty state in expiring licenses block
+    expect(screen.getByRole('heading', { name: 'Bản quyền sắp hết hạn' })).toBeTruthy();
+    expect(screen.getByText('Bạn chưa có bản quyền nào.')).toBeTruthy();
     expect(screen.queryByText('Cần chú ý')).toBeNull();
   });
 
-  it('renders correct active licenses, active devices and shows attention banner when licenses expire soon', () => {
-    const futureExpiry = new Date(Date.now() + 10 * 24 * 60 * 60 * 1000).toISOString();
+  it('renders expiring licenses sorted by expiry and max 3 recent orders sorted by createdAt', () => {
+    const exp10 = new Date(Date.now() + 10 * 24 * 60 * 60 * 1000).toISOString();
+    const exp5 = new Date(Date.now() + 5 * 24 * 60 * 60 * 1000).toISOString();
+    const exp20 = new Date(Date.now() + 20 * 24 * 60 * 60 * 1000).toISOString();
+    const exp25 = new Date(Date.now() + 25 * 24 * 60 * 60 * 1000).toISOString();
     const farFutureExpiry = new Date(Date.now() + 90 * 24 * 60 * 60 * 1000).toISOString();
+
+    vi.mocked(orderQueries.useOrders).mockReturnValue({
+      data: [
+        { id: 'ord-old', orderNumber: 'ORD-OLD', productNameSnapshot: 'Old App', priceVndSnapshot: 100_000, orderStatus: 'PAYMENT_ACCEPTED', createdAt: '2026-10-01T00:00:00.000Z' },
+        { id: 'ord-mid', orderNumber: 'ORD-MID', productNameSnapshot: 'Mid App', priceVndSnapshot: 200_000, orderStatus: 'WAITING_PAYMENT', createdAt: '2026-11-15T00:00:00.000Z' },
+        { id: 'ord-new', orderNumber: 'ORD-NEW', productNameSnapshot: 'New App', priceVndSnapshot: 300_000, orderStatus: 'PAYMENT_ACCEPTED', createdAt: '2026-11-28T00:00:00.000Z' },
+        { id: 'ord-top', orderNumber: 'ORD-TOP', productNameSnapshot: 'Top App', priceVndSnapshot: 400_000, orderStatus: 'PAYMENT_ACCEPTED', createdAt: '2026-11-30T00:00:00.000Z' },
+      ] as never[],
+      isLoading: false,
+      isError: false,
+      refetch: vi.fn(),
+    } as never);
 
     vi.mocked(licenseQueries.useLicenses).mockReturnValue({
       data: [
-        {
-          id: 'lic-1',
-          status: 'ACTIVE',
-          expiresAt: futureExpiry,
-          activeDeviceCount: 3,
-        },
-        {
-          id: 'lic-2',
-          status: 'ACTIVE',
-          expiresAt: farFutureExpiry,
-          activeDeviceCount: 2,
-        },
-        {
-          id: 'lic-3',
-          status: 'REVOKED',
-          expiresAt: farFutureExpiry,
-          activeDeviceCount: 5,
-        },
+        { id: 'lic-10', productName: 'App 10d', plan: { name: 'Pro' }, status: 'ACTIVE', expiresAt: exp10, activeDeviceCount: 3 },
+        { id: 'lic-5', productName: 'App 5d', plan: { name: 'Starter' }, status: 'ACTIVE', expiresAt: exp5, activeDeviceCount: 2 },
+        { id: 'lic-20', productName: 'App 20d', plan: { name: 'Team' }, status: 'ACTIVE', expiresAt: exp20, activeDeviceCount: 1 },
+        { id: 'lic-25', productName: 'App 25d', plan: { name: 'Plus' }, status: 'ACTIVE', expiresAt: exp25, activeDeviceCount: 1 },
+        { id: 'lic-far', productName: 'App Far', plan: { name: 'Corp' }, status: 'ACTIVE', expiresAt: farFutureExpiry, activeDeviceCount: 1 },
+        { id: 'lic-revoked', productName: 'App Revoked', plan: { name: 'Corp' }, status: 'REVOKED', expiresAt: exp5, activeDeviceCount: 5 },
       ] as never[],
       isLoading: false,
       isError: false,
@@ -105,20 +118,31 @@ describe('Customer Dashboard (BuyerHomeScreen)', () => {
 
     renderWithClient(<BuyerHomeScreen />);
 
-    // Active count: lic-1 and lic-2 = 2
-    expect(screen.getByLabelText(/Bản quyền đang hoạt động: 2/)).toBeTruthy();
-    // Device count on active licenses: 3 + 2 = 5 (lic-3 is revoked, not counted)
-    expect(screen.getByLabelText(/Thiết bị đang sử dụng: 5/)).toBeTruthy();
-    // Expiring within 30 days: lic-1 = 1
-    expect(screen.getByLabelText(/Sắp hết hạn trong 30 ngày: 1/)).toBeTruthy();
+    expect(screen.getByLabelText(/Bản quyền đang hoạt động: 5/)).toBeTruthy();
+    expect(screen.getByLabelText(/Thiết bị đang sử dụng: 8/)).toBeTruthy();
+    expect(screen.getByLabelText(/Sắp hết hạn trong 30 ngày: 4/)).toBeTruthy();
 
-    // Attention section must appear
-    expect(screen.getByRole('heading', { name: 'Cần chú ý' })).toBeTruthy();
-    expect(screen.getByText('1 bản quyền sắp hết hạn')).toBeTruthy();
-    expect(screen.getByText('Kiểm tra thời hạn sử dụng để gia hạn kịp thời.')).toBeTruthy();
+    // Max 3 soonest expiring licenses (5d, 10d, 20d), not 25d
+    expect(screen.getByText('App 5d')).toBeTruthy();
+    expect(screen.getByText('App 10d')).toBeTruthy();
+    expect(screen.getByText('App 20d')).toBeTruthy();
+    expect(screen.queryByText('App 25d')).toBeNull();
+
+    // Deep link uses license.id
+    const detailLinks = screen.getAllByRole('link', { name: 'Xem chi tiết' });
+    expect(detailLinks[0]?.getAttribute('href')).toBe('/buyer/licenses?licenseId=lic-5');
+
+    // Max 3 newest orders (TOP, NEW, MID), not OLD
+    expect(screen.getByText('ORD-TOP')).toBeTruthy();
+    expect(screen.getByText('ORD-NEW')).toBeTruthy();
+    expect(screen.getByText('ORD-MID')).toBeTruthy();
+    expect(screen.queryByText('ORD-OLD')).toBeNull();
+
+    const orderLinks = screen.getAllByRole('link', { name: 'Chi tiết' });
+    expect(orderLinks[0]?.getAttribute('href')).toBe('/buyer/orders?orderId=ord-top');
 
     // Clicking KPI 1 navigates to licenses
-    fireEvent.click(screen.getByLabelText(/Bản quyền đang hoạt động: 2/));
+    fireEvent.click(screen.getByLabelText(/Bản quyền đang hoạt động: 5/));
     expect(screen.getByTestId('licenses-page')).toBeTruthy();
   });
 
@@ -142,17 +166,43 @@ describe('Customer Dashboard (BuyerHomeScreen)', () => {
     expect(screen.getByTestId('help-page')).toBeTruthy();
   });
 
-  it('renders error alert when license query fails', () => {
+  it('keeps orders visible when licenses fail and retries the failed query independently', () => {
+    const refetchLicenses = vi.fn();
     vi.mocked(licenseQueries.useLicenses).mockReturnValue({
       data: undefined,
       isLoading: false,
       isError: true,
+      refetch: refetchLicenses,
+    } as never);
+
+    renderWithClient(<BuyerHomeScreen />);
+
+    expect(screen.getByText('Không thể tải danh sách bản quyền.')).toBeTruthy();
+    expect(screen.getByText('ORD-2026-0001')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Thử lại' }));
+    expect(refetchLicenses).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows unverified device helper text when activeDevices is null', () => {
+    const farFutureExpiry = new Date(Date.now() + 90 * 24 * 60 * 60 * 1000).toISOString();
+    vi.mocked(licenseQueries.useLicenses).mockReturnValue({
+      data: [{
+        id: 'lic-handoff',
+        productName: 'Classroom Hub Business',
+        plan: { name: 'Doanh nghiệp' },
+        status: 'ACTIVE',
+        fulfillmentMode: 'PROVIDER_HANDOFF',
+        expiresAt: farFutureExpiry,
+        activeDeviceCount: 0,
+      }] as never[],
+      isLoading: false,
+      isError: false,
       refetch: vi.fn(),
     } as never);
 
     renderWithClient(<BuyerHomeScreen />);
 
-    expect(screen.getByText('Không thể tải dữ liệu trang chủ.')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Thử lại' })).toBeTruthy();
+    expect(screen.getByText('Số thiết bị do bên bán quản lý chưa được xác minh.')).toBeTruthy();
+    expect(screen.getByText('Không có bản quyền sắp hết hạn trong 30 ngày tới.')).toBeTruthy();
   });
 });

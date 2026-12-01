@@ -532,6 +532,36 @@ describe('customer commerce and payment flow', () => {
     expect((await pool.query<{ count: number }>('SELECT count(*)::int AS count FROM licenses WHERE origin_order_id=$1', [order.id])).rows[0]!.count).toBe(0);
   });
 
+  it('allocates consecutive RPC nonces despite an already submitted far-future nonce', async () => {
+    const commands = new ChainCommandRepository(pool);
+    const relayerAddress = '0x0000000000000000000000000000000000001538';
+    const paidCommand = async () => {
+      const id = randomUUID();
+      const order = await service.createOrder(customer, id, undefined, { planId });
+      await acceptTerms(order.id);
+      const checkout = await service.checkout(customer, order.id);
+      const payment = await sandboxService(true).ingestIpn(
+        sandboxPayload(checkout.checkoutReference, order.priceVndSnapshot, id), webhookSecret,
+      );
+      expect(payment.classification).toBe('MATCHED');
+      return payment.commandId!;
+    };
+
+    const old = await paidCommand();
+    expect(await commands.reserveNonce(old, relayerAddress, 537)).toBe(537);
+    const transactionHash = `0x${'ba'.repeat(32)}`;
+    await commands.markPrepared(old, { network: 'sepolia', nonce: 537, relayerAddress, rawTransaction: '0x02aabb', transactionHash });
+    await commands.markSubmitted(old);
+
+    const first = await paidCommand();
+    const second = await paidCommand();
+    const assigned = await Promise.all([first, second].map((id) => commands.reserveNonce(id, relayerAddress, 63)));
+    expect([...assigned].sort((a, b) => a - b)).toEqual([63, 64]);
+    expect(await commands.reserveNonce(first, relayerAddress, 63)).toBe(assigned[0]);
+    const stored = await pool.query('SELECT nonce, status, transaction_hash FROM chain_commands WHERE id=$1', [old]);
+    expect(stored.rows[0]).toEqual({ nonce: '537', status: 'SUBMITTED', transaction_hash: transactionHash });
+  });
+
   it('recovers a pre-signing failure using its reserved nonce, but rejects recovery after signing', async () => {
     const order = await service.createOrder(customer, '00000000-0000-4000-8000-000000000706', undefined, { planId });
     await acceptTerms(order.id);

@@ -135,11 +135,34 @@ test('direct support, claim race, replies, recovery, navigation and AI handoff',
       }
     }
     await staff.setViewportSize({ width: 1440, height: 1000 });
+    const staffLog = staff.getByRole('log', { name: 'Lịch sử tin nhắn' });
+    const staffComposer = staff.getByLabel('Phản hồi hỗ trợ');
+    const staffLayout = async () => [(await staffLog.boundingBox())?.y, (await staffComposer.boundingBox())?.y];
+    const idleLayout = await staffLayout();
+    let releasePoll!: () => void;
+    const pollGate = new Promise<void>(resolve => { releasePoll = resolve; });
+    const messagePath = `**/api/v1/conversations/${id}/messages`;
+    await staff.route(messagePath, async route => {
+      if (route.request().method() === 'GET') await pollGate;
+      await route.continue();
+    });
+    try {
+      await staff.waitForRequest(request => request.url().endsWith(`/conversations/${id}/messages`) && request.method() === 'GET');
+      // Measure after React has had time to paint the pending request state.
+      await staff.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      expect(await staffLayout()).toEqual(idleLayout);
+    } finally {
+      releasePoll();
+      await staff.unrouteAll({ behavior: 'wait' });
+    }
     const log = customer!.getByRole('log', { name: 'Lịch sử tin nhắn' });
+    const customerComposer = customer!.getByLabel('Tin nhắn hỗ trợ');
+    const composerY = (await customerComposer.boundingBox())?.y;
     await log.evaluate(element => { element.scrollTop = 0; element.dispatchEvent(new Event('scroll')); });
     await staff.getByLabel('Phản hồi hỗ trợ').fill('Thông báo mới khi bạn đang đọc lịch sử.');
     await staff.getByRole('button', { name: 'Gửi phản hồi', exact: true }).click();
     await expect(customer!.getByRole('button', { name: 'Có tin nhắn mới — Xem cuối hội thoại' })).toBeVisible({ timeout: 12_000 });
+    expect((await customerComposer.boundingBox())?.y).toBe(composerY);
     expect(await log.evaluate(element => element.scrollTop)).toBeLessThan(16);
     await customer!.getByRole('button', { name: 'Có tin nhắn mới — Xem cuối hội thoại' }).click();
     expect(await log.evaluate(element => element.scrollHeight - element.scrollTop - element.clientHeight)).toBeLessThan(4);
@@ -218,5 +241,6 @@ test('recovers a direct creation response lost across refresh without creating a
   await page.getByRole('button', { name: 'Gửi yêu cầu hỗ trợ', exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`conversationId=${createdId}`));
   await expect(page.getByRole('log', { name: 'Lịch sử tin nhắn' }).getByText('Nội dung yêu cầu được giữ nguyên.', { exact: true })).toHaveCount(1);
-  await expect(page.getByRole('button', { name: 'Khôi phục yêu cầu sau refresh', exact: true })).toHaveCount(1);
+  const threads = page.getByRole('navigation', { name: 'Danh sách hội thoại' });
+  await expect(threads.getByText('Khôi phục yêu cầu sau refresh', { exact: true })).toHaveCount(1);
 });

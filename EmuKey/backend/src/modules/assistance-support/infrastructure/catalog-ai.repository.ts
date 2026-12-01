@@ -1,22 +1,12 @@
-import { Logger } from '@nestjs/common';
+import { Logger, ServiceUnavailableException } from '@nestjs/common';
 import type { QueryResult, QueryResultRow } from 'pg';
+import type { CatalogSearchInput } from '../application/ai-advisor.service.js';
 import type { GroundingSource } from '../application/ports/ai-gateway.port.js';
 import { catalogReference } from '../application/catalog-reference.js';
 import {
   validateEmbedding,
   type EmbeddingPort,
 } from '../application/ports/embedding.port.js';
-
-export interface CatalogSearchInput {
-  interpreted?: boolean;
-  productReference?: string;
-  question: string;
-  productIds?: string[];
-  planIds?: string[];
-  maxPriceVnd?: number;
-  minDevices?: number;
-  durationMonths?: number;
-}
 
 interface CatalogRow {
   [key: string]: unknown;
@@ -135,7 +125,7 @@ export class CatalogAiRepository {
     // Reranking validates candidate identities afterwards. Lexical-only development
     // retains the conservative literal fallback when no understanding adapter exists.
     const literal =
-      input.interpreted || input.planIds?.length || input.productIds?.length
+      input.semanticOnly || input.interpreted || input.planIds?.length || input.productIds?.length
         ? null
         : catalogReference(input.question);
     let reason = 'EMBEDDING_DISABLED';
@@ -167,7 +157,7 @@ export class CatalogAiRepository {
               JSON.stringify(vector),
               this.embedding.model,
               this.embedding.dimensions,
-              input.question,
+              input.semanticOnly ? null : input.question,
               literal,
             ],
           );
@@ -198,6 +188,13 @@ export class CatalogAiRepository {
           reason = 'VECTOR_SCHEMA_UNAVAILABLE';
         }
       }
+    }
+    if (input.semanticOnly) {
+      this.logger.log({ event: 'ai.catalog.retrieval', method: 'VECTOR', reason, count: 0 });
+      if (reason !== 'NO_VECTOR_MATCH' && reason !== 'EMBEDDING_DISABLED') {
+        throw new ServiceUnavailableException({ code: 'CATALOG_SEARCH_UNAVAILABLE' });
+      }
+      return [];
     }
     const result = await this.pool.query<CatalogRow>(
       `${namedScope(7, 8)} SELECT d.* FROM ai_public_catalog d

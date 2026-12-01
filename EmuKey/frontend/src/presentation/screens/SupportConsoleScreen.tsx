@@ -11,10 +11,19 @@ import { ConversationPanel } from '../components/ConversationPanel';
 import { ProviderDeliveryPanel } from '../components/ProviderDeliveryPanel';
 import {
   PageLoading,
-  FactList,
   PageHeader,
   StatusChip,
 } from '../components/WorkspacePrimitives';
+
+const quickReplies = [
+  { label: 'Chào khách', text: 'Em chào anh/chị ạ. Em là nhân viên tư vấn và hỗ trợ của EmuKey. Em có thể giúp gì cho mình ạ?' },
+  { label: 'Xin chờ kiểm tra', text: 'Anh/chị chờ em một chút để em kiểm tra thông tin nhé. Em sẽ phản hồi ngay tại đây ạ.' },
+  { label: 'Xin mã đơn hàng', text: 'Anh/chị cho em xin mã đơn hàng để em kiểm tra giúp mình nhé.' },
+  { label: 'Xin mô tả lỗi', text: 'Anh/chị cho em biết mình gặp lỗi ở bước nào và hệ thống báo gì để em kiểm tra nhé.' },
+  { label: 'Cập nhật tiến độ', text: 'Em vẫn đang kiểm tra trường hợp của mình. Khi có kết quả, em sẽ cập nhật ngay tại đây ạ. Cảm ơn anh/chị đã chờ.' },
+  { label: 'Nhờ thử lại', text: 'Anh/chị thử lại thao tác vừa rồi giúp em nhé. Nếu vẫn gặp lỗi, anh/chị nhắn lại tại đây để em kiểm tra tiếp ạ.' },
+  { label: 'Kết thúc hỗ trợ', text: 'Cảm ơn anh/chị đã liên hệ EmuKey. Nếu cần hỗ trợ thêm, anh/chị cứ nhắn lại cho bên em nhé.' },
+];
 
 export function SupportConsoleScreen() {
   const [showDeliveries,setShowDeliveries]=useState(false);
@@ -98,92 +107,93 @@ export function SupportConsoleScreen() {
         action={<div className="workspace-actions"><Button aria-expanded={showDeliveries} aria-controls="support-deliveries" onClick={()=>setShowDeliveries(!showDeliveries)}>Theo dõi bàn giao bản quyền</Button><Button onClick={() => { setRefreshing(true); setLease({ key: leaseKey, state: 'CHECKING' }); void queue.refetch().finally(() => { setRefreshing(false); setLeaseRevision((value) => value + 1); }); }} disabled={refreshing}>Làm mới</Button><LoadingOverlay active={refreshing} label="Đang tải lại hàng đợi hỗ trợ" /></div>}
       />
       {showDeliveries ? <div id="support-deliveries"><ProviderDeliveryPanel scope="operations" /></div> : null}
-      {queue.isError ? <Alert showIcon type="error" message="Không thể tải hàng đợi hỗ trợ." action={<Button onClick={() => void queue.refetch()}>Thử lại</Button>} /> : null}
+      {queue.isError && !selected ? <Alert showIcon type="error" title="Không thể tải hàng đợi hỗ trợ." action={<Button onClick={() => void queue.refetch()}>Thử lại</Button>} /> : null}
       {selectedId && !selected && !queue.isLoading && !queue.isError ? <Alert type="warning" title="Hội thoại không có trong hàng đợi hiện tại hoặc quyền truy cập đã thay đổi." action={<Button onClick={() => setSelectedId(undefined)}>Xem hàng đợi</Button>} /> : null}
       {claim.isError ? <Alert type="warning" title="Không thể nhận hội thoại. Yêu cầu có thể đã được nhân viên khác tiếp nhận; hàng đợi đang được cập nhật." /> : null}
       {close.isError || release.isError ? <Alert type="error" title="Không thể cập nhật hội thoại. Phiên xử lý có thể đã hết hạn; vui lòng làm mới." /> : null}
       {!queue.isLoading && !queue.isError && !selected ? <Empty description={view === 'resolved' ? 'Chưa có hội thoại đã giải quyết.' : view === 'active' ? 'Không có hội thoại đang xử lý.' : 'Hàng đợi trống'} /> : null}
       {selected ? <div className="console-grid support-console">
-        <aside className="workspace-card queue-panel">
-          <h2>Hàng đợi</h2>
-          {queueData.map((conversation) => (
-            <Button
-              className={
-                conversation.id === selected.id
-                  ? 'queue-item queue-item--active'
-                  : 'queue-item'
-              }
-              key={conversation.id}
-              onClick={() => setSelectedId(conversation.id)}
-            >
-              <span>
+        <nav className="workspace-card queue-panel" aria-labelledby="support-queue-title">
+          <h2 id="support-queue-title">Hội thoại</h2>
+          {queue.isError ? <Alert type="error" title="Không thể tải hàng đợi hỗ trợ." action={<Button onClick={() => void queue.refetch()}>Thử lại</Button>} /> : null}
+          <ul className="support-queue-list">
+            {queueData.map((conversation) => (
+              <li key={conversation.id}>
+                <button
+                  type="button"
+                  className="queue-item"
+                  aria-current={conversation.id === selected.id ? 'true' : undefined}
+                  onClick={() => setSelectedId(conversation.id)}
+                >
                   <strong>{conversation.title ?? 'Yêu cầu hỗ trợ'}</strong>
-                  <small>{conversationContextLabels[conversation.contextType]}</small>
-              </span>
-              <StatusChip tone="neutral">
-                {conversationStatusLabels[conversation.status]}
-              </StatusChip>
-            </Button>
-          ))}
-        </aside>
-        <section className="workspace-card conversation-card" key={selected.id}>
-          <header>
-            <h2>{selected.title ?? 'Hội thoại hỗ trợ'}</h2>
-            <div className="conversation-actions">
-              {selected.status === 'CLOSED' ? <StatusChip tone="success">Đã hoàn tất</StatusChip> : (
-                <>
-                   <><Button  disabled={(selected.status === 'SUPPORT_ACTIVE') || (claim.isPending)} onClick={() => claim.mutate(selected.id)}>
-                     {selected.status === 'SUPPORT_ACTIVE' ? selected.assignedSupportUserId === auth?.user?.id ? 'Đang xử lý bởi bạn' : 'Đã có người xử lý' : 'Nhận xử lý'}
-                   </Button><LoadingOverlay active={claim.isPending} label="Đang xử lý yêu cầu" /></>
-                    {selected.status === 'SUPPORT_ACTIVE' && assignedToMe ? <><Button disabled={!mayHandle || release.isPending} onClick={() => release.mutate({ conversationId: selected.id, claimVersion: selected.claimVersion ?? 0 })}>Trả về hàng đợi</Button><LoadingOverlay active={release.isPending} label="Đang xử lý yêu cầu: Trả về hàng đợi" /></> : null}
-                    <><Button
-                      disabled={!mayHandle || close.isPending}
-
-                     onClick={() => close.mutate({ conversationId: selected.id, claimVersion: selected.claimVersion ?? 0 }, {
-                       onSuccess: () => setSearchParams({ view: 'resolved', conversationId: selected.id }),
-                     })}
-                   >
-                     Hoàn tất
-                   </Button><LoadingOverlay active={close.isPending} label="Đang xử lý yêu cầu: Hoàn tất" /></>
-                </>
-              )}
+                  <small>{conversationStatusLabels[conversation.status]}</small>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </nav>
+        <section className="workspace-card conversation-card" aria-labelledby="support-conversation-title" key={selected.id}>
+          <header className="support-conversation-header">
+            <div className="support-conversation-title">
+              <h2 id="support-conversation-title">{selected.title ?? 'Hội thoại hỗ trợ'}</h2>
+              <div className="conversation-context">
+                <span>{conversationContextLabels[selected.contextType]}</span>
+                <StatusChip tone={selected.status === 'CLOSED' ? 'success' : selected.status === 'WAITING_SUPPORT' ? 'warning' : 'info'}>
+                  {conversationStatusLabels[selected.status]}
+                </StatusChip>
+              </div>
             </div>
+            {selected.status !== 'CLOSED' ? (
+              <div className="conversation-actions">
+                <Button disabled={selected.status === 'SUPPORT_ACTIVE' || claim.isPending} onClick={() => claim.mutate(selected.id)}>
+                  {selected.status === 'SUPPORT_ACTIVE' ? assignedToMe ? 'Đang xử lý bởi bạn' : 'Đã có người xử lý' : 'Nhận xử lý'}
+                </Button>
+                <LoadingOverlay active={claim.isPending} label="Đang xử lý yêu cầu" />
+                {selected.status === 'SUPPORT_ACTIVE' && assignedToMe ? (
+                  <>
+                    <Button disabled={!mayHandle || release.isPending} onClick={() => release.mutate({ conversationId: selected.id, claimVersion: selected.claimVersion ?? 0 })}>
+                      Trả về hàng đợi
+                    </Button>
+                    <LoadingOverlay active={release.isPending} label="Đang xử lý yêu cầu: Trả về hàng đợi" />
+                  </>
+                ) : null}
+                <Button
+                  disabled={!mayHandle || close.isPending}
+                  onClick={() => close.mutate({ conversationId: selected.id, claimVersion: selected.claimVersion ?? 0 }, {
+                    onSuccess: () => setSearchParams({ view: 'resolved', conversationId: selected.id }),
+                  })}
+                >
+                  Hoàn tất
+                </Button>
+                <LoadingOverlay active={close.isPending} label="Đang xử lý yêu cầu: Hoàn tất" />
+              </div>
+            ) : null}
           </header>
-          {messages.isError ? <Alert type="error" title="Không thể tải tin nhắn" action={<Button onClick={() => void messages.refetch()}>Thử lại</Button>} /> : null}
-          {messages.isFetching ? <small role="status">Đang đồng bộ tin nhắn…</small> : null}
-             <ConversationPanel
-               author="Support"
-               draftKey={`support-draft:${auth?.user?.id}:${selected.id}`}
-               initialMessages={(messages.data ?? []).map((message) => ({
-                 author: message.senderType === 'CUSTOMER' ? ('Buyer' as const) : message.senderType === 'AI' ? ('AI' as const) : message.senderType === 'SYSTEM' ? ('System' as const) : ('Support' as const),
-                 body: message.content,
-                 id: message.id,
-                 ...(message.createdAt ? { createdAt: message.createdAt } : {}),
-                 citationDetails: message.citationDetails ?? [],
-                 catalogSources: [...(message.catalogSources ?? []), ...(message.recommendations ?? [])].filter((source, index, all) => all.findIndex(item => item.id === source.id) === index),
-               }))}
-               inputLabel="Phản hồi hỗ trợ"
-               onSubmit={(content, clientMessageId) => append.mutateAsync({ clientMessageId, content, conversationId: selected.id, claimVersion: selected.claimVersion ?? 0 })}
-               readOnly={!mayHandle}
-               readOnlyReason={selected.status === 'CLOSED' ? undefined : !assignedToMe || selected.status !== 'SUPPORT_ACTIVE'
-                 ? 'Nhận xử lý hội thoại để gửi phản hồi.' : lease?.state === 'LOST'
-                   ? 'Phiên xử lý không còn hiệu lực. Vui lòng nhận lại hội thoại từ hàng đợi.' : lease?.state === 'UNAVAILABLE'
-                     ? 'Chưa xác minh được phiên xử lý. Kiểm tra kết nối rồi bấm Làm mới.' : 'Đang xác minh phiên xử lý...'}
-               submitLabel={selected.status === 'CLOSED' ? 'Đã hoàn tất' : selected.assignedSupportUserId === auth?.user?.id ? 'Gửi phản hồi' : 'Nhận xử lý để trả lời'}
-             />
-        </section>
-        <aside className="workspace-card detail-card">
-          <h2>Thông tin người mua</h2>
-          <FactList
-            facts={[
-              { label: 'Nội dung cần hỗ trợ', value: conversationContextLabels[selected.contextType] },
-              { label: 'Trạng thái', value: conversationStatusLabels[selected.status] },
-            ]}
+          <ConversationPanel
+            author="Support"
+            draftKey={`support-draft:${auth?.user?.id}:${selected.id}`}
+            loading={messages.isLoading}
+            loadError={messages.isError}
+            onRetryLoad={() => void messages.refetch()}
+            initialMessages={(messages.data ?? []).map((message) => ({
+              author: message.senderType === 'CUSTOMER' ? ('Buyer' as const) : message.senderType === 'AI' ? ('AI' as const) : message.senderType === 'SYSTEM' ? ('System' as const) : ('Support' as const),
+              body: message.content,
+              id: message.id,
+              ...(message.createdAt ? { createdAt: message.createdAt } : {}),
+              citationDetails: message.citationDetails ?? [],
+              catalogSources: [...(message.catalogSources ?? []), ...(message.recommendations ?? [])].filter((source, index, all) => all.findIndex(item => item.id === source.id) === index),
+            }))}
+            inputLabel="Phản hồi hỗ trợ"
+            quickReplies={quickReplies}
+            onSubmit={(content, clientMessageId) => append.mutateAsync({ clientMessageId, content, conversationId: selected.id, claimVersion: selected.claimVersion ?? 0 })}
+            readOnly={!mayHandle}
+            readOnlyReason={selected.status === 'CLOSED' ? undefined : !assignedToMe || selected.status !== 'SUPPORT_ACTIVE'
+              ? 'Nhận xử lý hội thoại để gửi phản hồi.' : lease?.state === 'LOST'
+                ? 'Phiên xử lý không còn hiệu lực. Vui lòng nhận lại hội thoại từ hàng đợi.' : lease?.state === 'UNAVAILABLE'
+                  ? 'Chưa xác minh được phiên xử lý. Kiểm tra kết nối rồi bấm Làm mới.' : 'Đang xác minh phiên xử lý...'}
+            submitLabel={selected.status === 'CLOSED' ? 'Đã hoàn tất' : selected.assignedSupportUserId === auth?.user?.id ? 'Gửi phản hồi' : 'Nhận xử lý để trả lời'}
           />
-          <p className="security-note">
-            Chỉ hiển thị dữ liệu cần thiết cho vai trò hỗ trợ.
-          </p>
-        </aside>
+        </section>
       </div> : null}
     </>
   );

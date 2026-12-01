@@ -137,6 +137,10 @@ export async function createProviderLicenseReceiver({
         reply(422, {code: 'INVALID_SNAPSHOT'});
         return;
       }
+      if (demoProducts.size && demoProducts.get(body.productId)?.providerId !== body.providerId) {
+        reply(422, {code: 'PROVIDER_PRODUCT_MISMATCH'});
+        return;
+      }
 
       const client = await pool.connect();
       let receipt;
