@@ -1,3 +1,4 @@
+import { ArrowLeftOutlined, ArrowRightOutlined, CreditCardOutlined, SafetyCertificateOutlined } from '@ant-design/icons';
 import { OrderSummary } from '../components/OrderSummary';
 import { LoadingOverlay } from '../components/WorkspacePrimitives';
 import { Alert, Button, Input, Modal, Spin } from 'antd';
@@ -25,6 +26,7 @@ import {
 import { clearCheckoutIntent } from '../../application/orders/checkoutIntent';
 import type { StatusTone } from '../../domain/workspace';
 import {
+  CopyableId,
   FactList,
   PageHeader,
   ProgressList,
@@ -117,13 +119,13 @@ export function PaymentStatusScreen() {
       : processingStage === 'license' ? handoff?.label ?? (isRenewal ? 'Đang gia hạn bản quyền' : 'Đang cấp bản quyền')
         : 'Đang xác nhận thanh toán';
   const processingModal = (
-    <Modal centered open={Boolean(processingStage) && dismissedOrder !== id}
+    <Modal centered className="payment-dialog" open={Boolean(processingStage) && dismissedOrder !== id}
       title={processingTitle} onCancel={() => setDismissedOrder(id)}
-      footer={<div className="workspace-actions">
-        {confirmationDelayed ? <Button type="primary" disabled={checking} onClick={() => void checkStatus()}>Kiểm tra lại</Button> : null}
-        <Button onClick={() => void navigate('/buyer/orders')}>Về đơn hàng</Button>
-        {confirmationDelayed ? <Button onClick={() => void navigate('/buyer/support')}>Liên hệ hỗ trợ</Button> : null}
+      footer={<div className="payment-dialog__actions">
+        <Button type="text" onClick={() => void navigate('/buyer/orders')}>Về đơn hàng</Button>
+        {confirmationDelayed ? <Button type="text" onClick={() => void navigate('/buyer/support')}>Liên hệ hỗ trợ</Button> : null}
         <Button onClick={() => setDismissedOrder(id)}>Đóng</Button>
+        {confirmationDelayed ? <Button type="primary" disabled={checking} onClick={() => void checkStatus()}>Kiểm tra lại</Button> : null}
       </div>}>
       <div className="payment-processing" role="status" aria-live="polite">
         {!confirmationDelayed || checking ? <Spin size="large" /> : null}
@@ -219,46 +221,35 @@ export function PaymentStatusScreen() {
   };
 
   return (
-    <div className="workspace-screen">
-      <PageHeader
-        title="Thanh toán đơn hàng"
-      />
+    <div className="workspace-screen payment-screen">
+      <Link className="payment-screen__back" to="/buyer/orders"><ArrowLeftOutlined aria-hidden="true" /> Đơn hàng của tôi</Link>
+      <PageHeader title="Thanh toán đơn hàng" action={current.orderStatus === 'PAYMENT_ACCEPTED' && current.orderNumber
+        ? <CopyableId value={current.orderNumber} copyLabel="Sao chép mã đơn" /> : null} />
       {processingModal}
       {displayLicense && !providerPurchase ? <ProviderHandoffNotice license={displayLicense} /> : null}
       <LoadingOverlay active={checking && !processingStage} label="Đang kiểm tra trạng thái thanh toán" />
       <div className="payment-grid">
         <section className="workspace-card payment-card">
-          <header>
+          {providerPurchase ? null : <header>
+            <span className="payment-card__icon">{current.orderStatus === 'PAYMENT_ACCEPTED'
+              ? <SafetyCertificateOutlined aria-hidden="true" /> : <CreditCardOutlined aria-hidden="true" />}</span>
             <h2>{handoff ? isRenewal ? 'Gia hạn bản quyền' : 'Bản quyền của đơn hàng' : screenState === 'LICENSE_READY' || screenState === 'KEY_RETRIEVED'
               ? isRenewal ? 'Gia hạn đã hoàn tất' : 'Bản quyền đã sẵn sàng'
               : current.orderStatus === 'PAYMENT_ACCEPTED'
                 ? 'Thanh toán đã được xác nhận'
                 : current.orderStatus === 'WAITING_PAYMENT' ? 'Thanh toán qua SePay' : 'Trạng thái đơn hàng'}</h2>
-            {!providerPurchase ? <StatusChip tone={handoff?.tone ?? (screenState === 'REVIEW' ? 'warning' : current.orderStatus === 'PAYMENT_ACCEPTED' ? licenseReady ? 'success' : 'info' : paymentTone)}>
+            <StatusChip tone={handoff?.tone ?? (screenState === 'REVIEW' ? 'warning' : current.orderStatus === 'PAYMENT_ACCEPTED' ? licenseReady ? 'success' : 'info' : paymentTone)}>
               {handoff ? activationKey ? 'Mã bản quyền đang hiển thị' : handoff.label : screenState === 'PAYMENT_REVIEW' ? 'Thanh toán cần kiểm tra' : screenState === 'WAITING_PAYMENT' ? 'Đang chờ thanh toán' :
                 screenState === 'PAYMENT_CONFIRMING' ? 'Đang xác nhận thanh toán' :
                   screenState === 'PAYMENT_ACCEPTED' ? 'Thanh toán đã được xác nhận' :
                     screenState === 'LICENSE_ISSUING' ? 'Đang chuẩn bị bản quyền' :
                       screenState === 'LICENSE_READY' ? isRenewal ? 'Gia hạn đã hoàn tất' : 'Bản quyền đã sẵn sàng' :
                         screenState === 'KEY_RETRIEVED' ? 'Mã bản quyền đã được cấp' : screenState === 'REVIEW' ? 'Cần kiểm tra' : orderStatusLabel(current)}
-            </StatusChip> : null}
-          </header>
+            </StatusChip>
+          </header>}
           {providerPurchase && displayLicense ? <OrderProviderLicense key={displayLicense.id} license={displayLicense} /> : null}
-          {current.orderStatus !== 'PAYMENT_ACCEPTED' ? <OrderSummary order={{
-            orderStatus: current.orderStatus, orderType: current.orderType,
-            providerName: current.providerNameSnapshot,
-            buyerName: current.purchaseSnapshot?.buyerName ?? user?.displayName ?? '—',
-            buyerEmail: current.purchaseSnapshot?.buyerEmail ?? user?.email ?? '—',
-            pricing: current.purchaseSnapshot ?? null,
-            createdAt: current.createdAt, paymentDueAt: current.paymentDueAt,
-            total: current.priceVndSnapshot, productName: current.productNameSnapshot,
-            planName: current.planNameSnapshot, billingCycle: current.billingCycleSnapshot,
-            durationMonths: current.durationMonthsSnapshot, maxActiveDevices: current.maxActiveDevicesSnapshot,
-            entitlements: current.entitlementsSnapshot, orderNumber: current.orderNumber,
-          }} /> : null}
-          {paymentNeedsReview ? <Alert showIcon type="warning" title="Giao dịch đã được ghi nhận nhưng cần kiểm tra" description={<>Backend chưa chấp nhận giao dịch cho đơn {current.orderNumber}. Không thanh toán lại. <a href="/buyer/support">Liên hệ hỗ trợ</a> và cung cấp mã đơn để đối chiếu thời gian, số tiền và chứng từ.</>} /> : null}
+          {paymentNeedsReview ? <Alert showIcon type="warning" title="Giao dịch đã được ghi nhận nhưng cần kiểm tra" description={<>Giao dịch cho đơn {current.orderNumber} đang chờ đối soát. Nếu đã chuyển tiền, đừng thanh toán lại. <a href="/buyer/support">Liên hệ hỗ trợ</a> kèm mã đơn và chứng từ giao dịch.</>} /> : null}
           {processingStage ? <div className="workspace-actions"><Button onClick={() => setDismissedOrder(undefined)}>Xem tiến trình</Button><Button href="/buyer/orders">Về đơn hàng</Button></div> : null}
-          {waitingPayment && !processingStage ? <div className="workspace-actions"><Button disabled={checking} onClick={() => void checkStatus()}>Kiểm tra lại trạng thái</Button><Button href="/buyer/support">Liên hệ hỗ trợ</Button></div> : null}
           {order.isError || (waitingPayment && history.isError) ? <Alert type="warning" title="Không thể cập nhật đầy đủ trạng thái. Dữ liệu đang hiển thị có thể chưa mới nhất." /> : null}
           {licenseQueryErrorMessage ? <Alert showIcon type="info" message={licenseQueryErrorMessage} /> : null}
           {licenseReady && !handoff ? (
@@ -306,14 +297,9 @@ export function PaymentStatusScreen() {
               <LoadingOverlay label="Đang tạo yêu cầu thanh toán" />
             ) : (
               <>
-                <Alert
-                  showIcon
-                  type="info"
-                  title="Đơn hàng đã sẵn sàng thanh toán."
-                  description="Chọn nút bên dưới để chuẩn bị yêu cầu và chuyển sang SePay. Không có yêu cầu nào được gửi đi khi bạn vừa mở trang này."
-                />
+                <p className="payment-card__intro">Bạn sẽ được chuyển sang SePay để hoàn tất giao dịch. Trạng thái đơn hàng tự cập nhật sau khi hệ thống nhận được xác nhận thanh toán.</p>
                 {checkout.error ? <Alert showIcon type="error" title="Không thể chuẩn bị thanh toán. Đơn hàng vẫn được giữ để bạn thử lại." /> : null}
-                <Button aria-label="Thanh toán qua SePay" type="primary" loading={checkout.isPending || retryDecision.isFetching} disabled={checkout.isPending || retryDecision.isPending || retryDecision.isFetching || order.isError} onClick={() => void startCheckout()}>
+                <Button type="primary" icon={<ArrowRightOutlined aria-hidden="true" />} iconPlacement="end" loading={checkout.isPending || retryDecision.isFetching} disabled={checkout.isPending || retryDecision.isPending || retryDecision.isFetching || order.isError} onClick={() => void startCheckout()}>
                   Thanh toán qua SePay
                 </Button>
               </>
@@ -368,6 +354,7 @@ export function PaymentStatusScreen() {
               />
             </>
           )}
+          {waitingPayment && !processingStage ? <div className="workspace-actions"><Button disabled={checking} onClick={() => void checkStatus()}>Kiểm tra lại trạng thái</Button><Button href="/buyer/support">Liên hệ hỗ trợ</Button></div> : null}
           {licenseReady ? (
             <>
               <FactList
@@ -379,9 +366,7 @@ export function PaymentStatusScreen() {
                   { label: handoff ? 'Phạm vi sử dụng' : 'Thiết bị tối đa', value: handoff ? `${license.data?.maxActiveDevices ?? current.maxActiveDevicesSnapshot} thiết bị · nhà cung cấp quản lý` : license.data?.maxActiveDevices ?? current.maxActiveDevicesSnapshot },
                 ]}
               />
-              {isRenewal ? <Button href={`/buyer/licenses?licenseId=${encodeURIComponent(license.data!.id)}`}>Xem bản quyền đã gia hạn</Button> : providerPurchase ? (
-                !keyAvailable ? <p>Nếu bạn đã mất mã, <Link to={`/buyer/licenses?licenseId=${encodeURIComponent(license.data!.id)}&recover=1`}>khôi phục mã bản quyền</Link> qua email.</p> : null
-              ) : <div className="workspace-actions">
+              {isRenewal ? <Button href={`/buyer/licenses?licenseId=${encodeURIComponent(license.data!.id)}`}>Xem bản quyền đã gia hạn</Button> : !providerPurchase ? <div className="workspace-actions">
                 {activationKey ? null : keyAvailable ? (
                   <>
                     <p>Mã bản quyền chỉ được hiển thị một lần. Hãy lưu lại trước khi rời trang.</p>
@@ -429,9 +414,9 @@ export function PaymentStatusScreen() {
                 {activationKey ? (
                   <>
                     <Button type="primary" onClick={() => setKeyDialogOpen(true)}>Xem mã bản quyền</Button>
-                    <Modal centered width={520} open={keyDialogOpen} title="Mã bản quyền của bạn"
+                    <Modal centered className="payment-dialog" width={520} open={keyDialogOpen} title="Mã bản quyền của bạn"
                       mask={{ closable: false }} onCancel={() => setKeyDialogOpen(false)}
-                      footer={<div className="workspace-actions">
+                      footer={<div className="payment-dialog__actions">
                         <Button onClick={() => void copyActivationKey()}>Sao chép</Button>
                         <Button type="primary" loading={acknowledgeKey.isPending} onClick={() => { if (license.data) acknowledgeKey.mutate(license.data.id, { onSuccess: () => { setKeyDialogOpen(false); setDeliveredKey(null); void license.refetch(); } }); }}>Tôi đã lưu mã</Button>
                         <Button onClick={() => setKeyDialogOpen(false)}>Đóng</Button>
@@ -446,15 +431,27 @@ export function PaymentStatusScreen() {
                   </>
                 ) : null}
                 {retrieveErrorMessage ? <Alert type="warning" message={retrieveErrorMessage} /> : null}
-              </div>}
+              </div> : null}
               <div className="workspace-actions">
                 <Button href="/buyer/orders">Xem đơn hàng đã mua</Button>
               </div>
             </>
           ) : null}
         </section>
-        <aside className="checkout-stack">
-          <section className="workspace-card section-card">
+        <aside className="checkout-stack payment-screen__aside">
+          {current.orderStatus !== 'PAYMENT_ACCEPTED' ? <OrderSummary order={{
+            orderStatus: current.orderStatus, orderType: current.orderType,
+            providerName: current.providerNameSnapshot,
+            buyerName: current.purchaseSnapshot?.buyerName ?? user?.displayName ?? '—',
+            buyerEmail: current.purchaseSnapshot?.buyerEmail ?? user?.email ?? '—',
+            pricing: current.purchaseSnapshot ?? null,
+            createdAt: current.createdAt, paymentDueAt: current.paymentDueAt,
+            total: current.priceVndSnapshot, productName: current.productNameSnapshot,
+            planName: current.planNameSnapshot, billingCycle: current.billingCycleSnapshot,
+            durationMonths: current.durationMonthsSnapshot, maxActiveDevices: current.maxActiveDevicesSnapshot,
+            entitlements: current.entitlementsSnapshot, orderNumber: current.orderNumber,
+          }} /> : null}
+          <section className="workspace-card section-card payment-screen__progress">
             <h2>Tiến trình đơn hàng</h2>
             <ProgressList
               items={[

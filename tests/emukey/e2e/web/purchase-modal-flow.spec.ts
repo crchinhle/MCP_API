@@ -121,8 +121,11 @@ for (const width of [320, 390, 768, 1024, 1440]) {
     await expect(dialog.getByText('EmuKey Provider', { exact: true })).toBeVisible();
     await expect(dialog.getByRole('cell', { name: '4 thiết bị' })).toBeVisible();
     await expect(dialog.getByRole('cell', { name: '3 tháng' })).toBeVisible();
-    const payment = dialog.getByRole('button', { name: 'Thanh toán qua SePay' });
-    await expect(payment).toBeDisabled();
+    const payment = dialog.getByRole('button', { name: 'Tiếp tục thanh toán' });
+    await payment.click();
+    await expect(dialog.getByText('Bạn cần đồng ý đúng phiên bản điều khoản của đơn hàng trước khi thanh toán.')).toBeVisible();
+    expect(termsAcceptances).toBe(0);
+    expect(checkoutPreparations).toBe(0);
     const termsScroll = dialog.locator('.purchase-flow-modal__terms-scroll');
     await termsScroll.focus();
     await page.keyboard.press('Tab');
@@ -134,6 +137,7 @@ for (const width of [320, 390, 768, 1024, 1440]) {
     expect(termsDialogBounds!.width).toBeLessThanOrEqual(width);
     expect(termsDialogBounds!.x).toBeGreaterThanOrEqual(0);
     expect(await dialog.locator('.ant-modal-body').evaluate((body) => body.scrollWidth <= body.clientWidth)).toBe(true);
+    if (width === 390) await expect(dialog.locator('.purchase-flow-modal__mobile-total')).toBeInViewport();
     // The floating support launcher must not intercept any part of the CTA.
     expect(await payment.evaluate((button) => {
       const rect = button.getBoundingClientRect();
@@ -202,7 +206,7 @@ for (const scenario of ['cancelled', 'cancelled-deeplink', 'switch-plan-deeplink
       await expect(dialog.getByRole('checkbox')).toBeVisible();
       expect(creates).toBe(1);
     } else if (scenario === 'switch-plan-deeplink') {
-      await dialog.getByRole('button', { name: 'Quay lại' }).click();
+      await dialog.getByRole('button', { name: 'Chỉnh gói' }).click();
       await dialog.getByRole('radio', { name: /Gói tháng/ }).check();
       await dialog.getByRole('button', { name: 'Tiếp tục', exact: true }).click();
       await expect(dialog.getByRole('checkbox')).toBeVisible();

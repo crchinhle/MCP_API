@@ -1,3 +1,4 @@
+import { ArrowLeftOutlined, ArrowRightOutlined, FileTextOutlined, LockOutlined } from '@ant-design/icons';
 import { Alert, Button, Checkbox, Modal, Radio, Spin } from 'antd';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
@@ -282,6 +283,7 @@ export function PurchaseFlowModal({
   }
 
   const singleOffer = product.plans.length === 1;
+  const summary = orderSummaryOf(order, user);
   const configurationFooter = (
     <div className="purchase-flow-modal__footer">
       <Button disabled={pending} onClick={close}>Đóng</Button>
@@ -296,12 +298,15 @@ export function PurchaseFlowModal({
     </div>
   );
   const termsFooter = (
-    <div className="purchase-flow-modal__footer">
-      <Button disabled={pending} onClick={() => setStage('configuration')}>Chỉnh gói</Button>
+    <div className="purchase-flow-modal__footer purchase-flow-modal__footer--terms">
+      {summary ? <div className="purchase-flow-modal__mobile-total"><span>Tổng thanh toán</span><strong>{formatVnd(summary.total)}</strong></div> : null}
+      <Button type="text" icon={<ArrowLeftOutlined aria-hidden="true" />} disabled={pending} onClick={() => setStage('configuration')}>Chỉnh gói</Button>
       {waitingPayment && order ? <Button href={`/buyer/orders/${encodeURIComponent(order.id)}/payment`}>Mở trạng thái đơn hàng</Button> : null}
       <Button
         disabled={!order || (!needsConsent && !waitingPayment) || !termsReady || pending || paymentBlocked || (waitingPayment && retryDecision.isFetching) || (needsConsent && Boolean(conflict))}
         aria-label="Tiếp tục thanh toán"
+        icon={<ArrowRightOutlined aria-hidden="true" />}
+        iconPlacement="end"
         loading={preparingPayment}
         onClick={() => void payThroughSePay()}
         type="primary"
@@ -321,7 +326,7 @@ export function PurchaseFlowModal({
   return (
     <Modal
       centered
-      className="purchase-flow-modal"
+      className={`purchase-flow-modal purchase-flow-modal--${stage}`}
       closable={!pending}
       footer={stage === 'configuration' ? configurationFooter : stage === 'terms' ? termsFooter : statusFooter}
       mask={{ closable: !pending }}
@@ -329,8 +334,8 @@ export function PurchaseFlowModal({
       afterOpenChange={(visible) => { if (visible) stageTitleRef.current?.focus(); }}
       modalRender={(node) => <ModalFocusBoundary>{node}</ModalFocusBoundary>}
       open={open}
-      title={<h2 className="purchase-flow-modal__title" ref={stageTitleRef} tabIndex={-1}>{stage === 'configuration' ? `Mua ${product.name}` : stage === 'terms' ? 'Xác nhận đơn hàng' : 'Trạng thái đơn hàng'}</h2>}
-      width={720}
+      title={<h2 className="purchase-flow-modal__title" ref={stageTitleRef} tabIndex={-1}>{stage === 'configuration' ? `Mua ${product.name}` : stage === 'terms' ? `Xác nhận ${summary?.productName ?? product.name}` : 'Trạng thái đơn hàng'}</h2>}
+      width={stage === 'terms' ? 1000 : 720}
       zIndex={1200}
     >
       <div aria-live="polite" className="purchase-flow-modal__content">
@@ -421,39 +426,49 @@ export function PurchaseFlowModal({
                 type="warning"
               />
             ) : null}
-            {orderSummaryOf(order, user) ? <OrderSummary order={orderSummaryOf(order, user)!} /> : null}
-            {terms.isPending ? <Spin aria-label="Đang tải điều khoản" /> : null}
-            {terms.isError ? (
-              <Alert
-                action={<Button onClick={() => void terms.refetch()}>Thử lại</Button>}
-                description="Đơn hàng đã được tạo và vẫn được giữ. Thử lại sẽ tải điều khoản của chính đơn này, không tạo đơn mới."
-                message="Không thể tải điều khoản của đơn hàng"
-                type="error"
-              />
-            ) : null}
-            {terms.data ? (
-              <section aria-label="Điều khoản dịch vụ" className="purchase-flow-modal__terms">
-                <header>
-                  <h3>Điều khoản dịch vụ</h3>
-                  <details><summary>Phiên bản điều khoản</summary><p>Phiên bản {terms.data.version}</p><p>Hash {terms.data.hash}</p></details>
-                </header>
-                <div className="purchase-flow-modal__terms-scroll" tabIndex={0}>
-                  <pre>{terms.data.content}</pre>
-                </div>
-                {needsConsent ? (
-                  <div ref={consentRef}>
-                  <Checkbox
-                    checked={accepted}
-                    onChange={(event) => { setAccepted(event.target.checked); setError(null); }}
-                  >
-                    Tôi đã đọc và đồng ý với đúng phiên bản điều khoản của đơn hàng này
-                  </Checkbox>
-                  </div>
-                ) : (
-                  <p className="muted-copy">Điều khoản của đơn hàng này đã được chấp thuận.</p>
-                )}
-              </section>
-            ) : null}
+            <div className="purchase-flow-modal__review">
+              <div className="purchase-flow-modal__agreement">
+                {terms.isPending ? <Spin aria-label="Đang tải điều khoản" /> : null}
+                {terms.isError ? (
+                  <Alert
+                    action={<Button onClick={() => void terms.refetch()}>Thử lại</Button>}
+                    description="Đơn hàng đã được tạo và vẫn được giữ. Thử lại sẽ tải điều khoản của chính đơn này, không tạo đơn mới."
+                    message="Không thể tải điều khoản của đơn hàng"
+                    type="error"
+                  />
+                ) : null}
+                {terms.data ? (
+                  <section aria-label="Điều khoản dịch vụ" className="purchase-flow-modal__terms">
+                    <header>
+                      <span className="purchase-flow-modal__terms-icon"><FileTextOutlined aria-hidden="true" /></span>
+                      <div>
+                        <h3>Điều khoản dịch vụ</h3>
+                        <p>Phiên bản {terms.data.version}</p>
+                      </div>
+                    </header>
+                    <div aria-label="Nội dung điều khoản" className="purchase-flow-modal__terms-scroll" role="region" tabIndex={0}>
+                      <pre>{terms.data.content}</pre>
+                    </div>
+                    {needsConsent ? (
+                      <div className="purchase-flow-modal__consent" ref={consentRef}>
+                        <Checkbox
+                          checked={accepted}
+                          onChange={(event) => { setAccepted(event.target.checked); setError(null); }}
+                        >
+                          Tôi đã đọc và đồng ý với đúng phiên bản điều khoản của đơn hàng này
+                        </Checkbox>
+                      </div>
+                    ) : (
+                      <p className="purchase-flow-modal__consent">Điều khoản của đơn hàng này đã được chấp thuận.</p>
+                    )}
+                    <details className="purchase-flow-modal__terms-version"><summary>Mã đối chiếu điều khoản</summary><p>Hash {terms.data.hash}</p></details>
+                  </section>
+                ) : null}
+                {error ? <Alert title={error} role="alert" type="error" /> : null}
+                {terms.data ? <p className="purchase-flow-modal__handoff"><LockOutlined aria-hidden="true" /> Thanh toán được thực hiện trên SePay.</p> : null}
+              </div>
+              {summary ? <OrderSummary order={summary} /> : null}
+            </div>
           </>
         ) : order ? (
           <>
@@ -474,11 +489,11 @@ export function PurchaseFlowModal({
             ) : (
               <Alert showIcon type="info" message="Trạng thái đơn hàng chưa hỗ trợ tiếp tục trong quy trình mua." description="Mở trang trạng thái để xem hướng xử lý an toàn." />
             )}
-            {orderSummaryOf(order, user) ? <OrderSummary order={orderSummaryOf(order, user)!} /> : null}
+            {summary ? <OrderSummary order={summary} /> : null}
           </>
         ) : null}
 
-        {error ? <Alert message={error} role="alert" type="error" /> : null}
+        {error && stage !== 'terms' ? <Alert title={error} role="alert" type="error" /> : null}
       </div>
     </Modal>
   );

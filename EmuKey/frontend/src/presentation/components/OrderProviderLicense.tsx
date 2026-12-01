@@ -1,3 +1,4 @@
+import { CheckCircleFilled, CopyOutlined, InfoCircleOutlined } from '@ant-design/icons';
 import { Alert, Button, Input } from 'antd';
 import { useState } from 'react';
 import {
@@ -53,27 +54,36 @@ export function OrderProviderLicense({ license }: { readonly license: LicensePro
   };
 
   return (
-    <section className="checkout-stack" aria-label="Bản quyền của đơn hàng">
-      <Alert showIcon type={ready ? 'success' : progress.tone}
-        title={ready ? 'Đã kích hoạt' : progress.stage === 'handoff' ? 'Đã thanh toán – đang bàn giao' : progress.label}
-        description={ready
-          ? keyAvailable
-            ? 'Nhà cung cấp đã ghi nhận bản quyền. Bạn có thể sao chép mã ngay tại đây.'
-            : 'Mã bản quyền đã được nhận. Nếu bạn mất mã, hãy mở quản lý bản quyền để khôi phục.'
-          : progress.description}
-      />
-      {showCopy ? (
-        <div className="workspace-actions">
-          <Button type="primary" disabled={copying || acknowledge.isPending} onClick={copy}>Sao chép mã</Button>
-          {copied && currentKey ? <span role="status">Đã sao chép mã</span> : null}
+    <section className="checkout-stack order-key" aria-label="Bản quyền của đơn hàng">
+      {ready ? (
+        <div className="order-key__success">
+          <div className="order-key__ready" role="alert">
+            <span className="order-key__seal"><CheckCircleFilled aria-hidden="true" /></span>
+            <div>
+              <h2>Đã kích hoạt</h2>
+              <p>{keyAvailable
+                ? 'Nhà cung cấp đã ghi nhận bản quyền. Bạn có thể sao chép mã ngay tại đây.'
+                : 'Mã bản quyền đã được nhận'}</p>
+              {!keyAvailable && !currentKey ? <p><a href={`/buyer/licenses?licenseId=${encodeURIComponent(license.id)}&recover=1`}>Khôi phục mã bản quyền</a> qua email.</p> : null}
+            </div>
+          </div>
+          {showCopy ? (
+            <div className="order-key__actions">
+              <Button type="primary" icon={<CopyOutlined aria-hidden="true" />} loading={copying} disabled={copying || acknowledge.isPending} onClick={copy}>Sao chép mã</Button>
+              {copied && currentKey ? <span role="status">Đã sao chép mã</span> : null}
+            </div>
+          ) : null}
         </div>
-      ) : null}
+      ) : <Alert showIcon type={progress.tone}
+        title={progress.stage === 'handoff' ? 'Đã thanh toán – đang bàn giao' : progress.label}
+        description={progress.description}
+      />}
       {ready && manualCopy && currentKey ? (
-        <>
-          <Alert type="info" title="Hãy chọn và sao chép mã thủ công." />
+        <div className="order-key__manual">
+          <p><InfoCircleOutlined aria-hidden="true" /> Hãy chọn và sao chép mã thủ công.</p>
           <Input aria-label="Mã bản quyền" readOnly value={currentKey} />
           {keyAvailable ? <Button disabled={acknowledge.isPending} onClick={() => acknowledge.mutate(license.id)}>Tôi đã lưu mã</Button> : null}
-        </>
+        </div>
       ) : null}
       {ready && retrieve.isError ? <Alert type="warning" title={activationKeyErrorLabel(retrieve.error)} /> : null}
       {ready && acknowledge.isError ? (

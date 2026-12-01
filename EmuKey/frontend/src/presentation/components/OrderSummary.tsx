@@ -1,6 +1,6 @@
 ﻿import { useEffect, useState } from 'react';
 import type { StatusTone } from '../../domain/workspace';
-import { CopyableId, FactList, formatMoney, StatusChip } from './WorkspacePrimitives';
+import { CopyableId, formatMoney, StatusChip } from './WorkspacePrimitives';
 
 /** All purchase values are the backend's immutable order snapshot. */
 export interface OrderSummarySnapshot {
@@ -90,22 +90,23 @@ export function OrderSummary({ order }: { readonly order: OrderSummarySnapshot }
     { label: 'Email người mua', value: order.buyerEmail || 'Chưa có thông tin' },
     { label: 'Ngày tạo đơn', value: orderDate(order.createdAt) },
     { label: 'Hạn thanh toán', value: orderDate(order.paymentDueAt) },
+    { label: 'Số thiết bị', value: order.maxActiveDevices != null ? `${order.maxActiveDevices} thiết bị` : 'Chưa có thông tin' },
+    { label: 'Thời hạn', value: order.durationMonths ? `${order.durationMonths} tháng` : billingCycleLabels[order.billingCycle ?? ''] ?? 'Chưa có thông tin' },
   ];
   return <section className="workspace-card order-summary">
     <header className="order-summary__heading"><h2>Chi tiết đơn hàng</h2>{status ? <StatusChip tone={status.tone}>{status.label}</StatusChip> : null}</header>
-    <div className="order-summary__identifier"><span>Mã đơn hàng</span>{order.orderNumber ? <CopyableId value={order.orderNumber} copyLabel="Sao chép mã đơn" /> : <span>Chưa có thông tin</span>}</div>
-    <FactList facts={facts} />
-    {order.orderStatus === 'WAITING_PAYMENT' && order.paymentDueAt ? <PaymentCountdown dueAt={order.paymentDueAt} /> : null}
     <div className="order-summary__package">
       <h3>{order.productName || 'Chưa có tên sản phẩm'}</h3>
       <p>{order.planName || 'Chưa có tên gói'}</p>
-      <dl className="order-summary__configuration">
-        <div><dt>Số thiết bị</dt><dd>{order.maxActiveDevices != null ? `${order.maxActiveDevices} thiết bị` : 'Chưa có thông tin'}</dd></div>
-        <div><dt>Thời hạn</dt><dd>{order.durationMonths ? `${order.durationMonths} tháng` : billingCycleLabels[order.billingCycle ?? ''] ?? 'Chưa có thông tin'}</dd></div>
-        <div><dt>Thành tiền</dt><dd>{formatMoney(order.total)}</dd></div>
-      </dl>
     </div>
+    <div className="order-summary__identifier"><span>Mã đơn hàng</span>{order.orderNumber ? <CopyableId value={order.orderNumber} copyLabel="Sao chép mã đơn" /> : <span>Chưa có thông tin</span>}</div>
+    <table className="order-summary__table" aria-label="Chi tiết đơn hàng">
+      <tbody>
+        {facts.map(({label, value}) => <tr key={label}><th scope="row">{label}</th><td>{value}</td></tr>)}
+      </tbody>
+      <tfoot className="order-summary__total"><tr><th scope="row">Tổng thanh toán</th><td><strong>{formatMoney(order.total)}</strong></td></tr></tfoot>
+    </table>
+    {order.orderStatus === 'WAITING_PAYMENT' && order.paymentDueAt ? <PaymentCountdown dueAt={order.paymentDueAt} /> : null}
     <OrderEntitlements entitlements={order.entitlements} />
-    <footer className="order-summary__total"><span>Tổng thanh toán</span><strong>{formatMoney(order.total)}</strong></footer>
   </section>;
 }
