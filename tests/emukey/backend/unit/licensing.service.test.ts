@@ -27,6 +27,7 @@ function fixture() {
     set: vi.fn(),
   };
   const repository = {
+    commandStatus: vi.fn(),
     createDeviceCommand: vi.fn().mockResolvedValue({
       commandId: '00000000-0000-4000-8000-000000000901',
       deviceId: '00000000-0000-4000-8000-000000000902',
@@ -344,15 +345,23 @@ describe('LicensingService Phase 6 boundaries', () => {
       status: 'PENDING',
     });
     const envelopes = { prepare: vi.fn().mockResolvedValue(undefined) };
+    const receipts = new Map<string, string>();
+    const redis = {
+      get: vi.fn(async (key: string) => receipts.get(key) ?? null),
+      set: vi.fn(async (key: string, value: string) => { receipts.set(key, value); }),
+    };
+    const invalidToken = new UnauthorizedException({ code: 'INVALID_OR_EXPIRED_ACTION_TOKEN' });
     const identity = {
       verifyCurrentPassword: vi.fn().mockResolvedValue(true),
-      consumeLicensingActionVerification: vi.fn().mockResolvedValue(undefined),
+      consumeLicensingActionVerification: vi.fn().mockResolvedValueOnce(undefined).mockRejectedValue(invalidToken),
+      resolveLicensingActionVerification: vi.fn().mockRejectedValue(invalidToken),
     };
+    repository.commandStatus = vi.fn().mockResolvedValue({ commandType: 'ROTATE_KEY', licenseId });
     const recovery = new LicensingService(
       repository as never,
       {} as never,
       envelopes as never,
-      {} as never,
+      redis as never,
       new TextEncoder().encode('test-secret'),
       { chainId: 11_155_111, contractAddress: '0xAf61c3712e0A5fe9d5be0b3Fe080C786076e2845', network: 'sepolia' },
       identity as never,
@@ -377,6 +386,16 @@ describe('LicensingService Phase 6 boundaries', () => {
       expect.objectContaining({ commandId: '00000000-0000-4000-8000-000000000904', keyVersion: 2, licenseId }),
       86_400,
     );
+    await expect(recovery.resolveActionVerification(customer, 'recovery-action-token')).resolves.toMatchObject({
+      action: 'KEY_RECOVERY', licenseId, recoveryCommandId: '00000000-0000-4000-8000-000000000904',
+    });
+    await expect(recovery.resolveActionVerification({ ...customer, sub: 'another-customer' }, 'recovery-action-token'))
+      .rejects.toBe(invalidToken);
+    await expect(recovery.recoverActivationKey(customer, licenseId, {
+      actionToken: 'recovery-action-token',
+      currentPassword: 'CurrentPassword1!',
+    })).rejects.toBe(invalidToken);
+    expect(repository.createRotationCommand).toHaveBeenCalledTimes(1);
   });
 
   it('resolves an email action token to its permitted context without consuming it', async () => {
@@ -395,7 +414,7 @@ describe('LicensingService Phase 6 boundaries', () => {
       licenseId,
     }) };
     const service = new LicensingService(
-      repository as never, {} as never, {} as never, {} as never,
+      repository as never, {} as never, {} as never, { get: vi.fn().mockResolvedValue(null) } as never,
       new TextEncoder().encode('test-secret'),
       { chainId: 11_155_111, contractAddress: '0xAf61c3712e0A5fe9d5be0b3Fe080C786076e2845', network: 'sepolia' },
       identity as never,
@@ -412,7 +431,7 @@ describe('LicensingService Phase 6 boundaries', () => {
       new UnauthorizedException({ code: 'INVALID_OR_EXPIRED_ACTION_TOKEN' }),
     ) };
     const service = new LicensingService(
-      {} as never, {} as never, {} as never, {} as never,
+      {} as never, {} as never, {} as never, { get: vi.fn().mockResolvedValue(null) } as never,
       new TextEncoder().encode('test-secret'),
       { chainId: 11_155_111, contractAddress: '0xAf61c3712e0A5fe9d5be0b3Fe080C786076e2845', network: 'sepolia' },
       identity as never,

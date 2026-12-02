@@ -158,8 +158,8 @@ const license = {
   maxActiveDevices: 3, expiresAt: '2027-09-08', activationKeyAvailable: true,
 };
 
-test.beforeEach(async ({ page }) => {
-  await page.route('**/api/v1/**', async (route) => {
+test.beforeEach(async ({ context }) => {
+  await context.route('**/api/v1/**', async (route) => {
     const path = new URL(route.request().url()).pathname.replace('/api/v1', '');
     let body: unknown = [];
     if (path === '/auth/refresh') body = {
@@ -174,42 +174,68 @@ test.beforeEach(async ({ page }) => {
   });
 });
 
-test('recovers only after final confirmation and resumes polling after reload', async ({ page }) => {
-  let confirmed = false;
-  let retrieved = 0;
-  await page.route('**/api/v1/licenses', (route) => route.fulfill({ json: [{ ...license, keyVersion: confirmed ? 2 : 1 }] }));
-  await page.route('**/api/v1/licenses/license-one', (route) => route.fulfill({ json: { ...license, keyVersion: confirmed ? 2 : 1 } }));
-  await page.route('**/api/v1/licenses/action-verification', (route) => route.fulfill({ json: { accepted: true } }));
-  await page.route('**/api/v1/licenses/license-one/activation-key/recover', async (route) => {
-    expect(route.request().postDataJSON()).toEqual({ actionToken: 'email-token', currentPassword: 'current-password' });
-    await route.fulfill({ json: { commandId: 'recovery-command', licenseId: 'license-one', status: 'PENDING' } });
+for (const startFrom of ['email link', 'request tab'] as const) {
+  test(`resumes recovery started from the ${startFrom} after its token is consumed`, async ({ page, context }) => {
+    let confirmed = false;
+    let tokenConsumed = false;
+    let resolutions = 0;
+    let retrieved = 0;
+    await context.route('**/api/v1/licenses', (route) => route.fulfill({ json: [{ ...license, keyVersion: confirmed ? 2 : 1 }] }));
+    await context.route('**/api/v1/licenses/license-one', (route) => route.fulfill({ json: { ...license, keyVersion: confirmed ? 2 : 1 } }));
+    await context.route('**/api/v1/licenses/action-verification/resolve', (route) => {
+      resolutions++;
+      expect(route.request().postDataJSON()).toEqual({ actionToken: 'email-token' });
+      return route.fulfill({ json: {
+        action: 'KEY_RECOVERY',
+        licenseId: 'license-one',
+        ...(tokenConsumed ? { recoveryCommandId: 'recovery-command' } : {}),
+      } });
+    });
+    await context.route('**/api/v1/licenses/license-one/activation-key/recover', async (route) => {
+      expect(route.request().postDataJSON()).toEqual({ actionToken: 'email-token', currentPassword: 'current-password' });
+      tokenConsumed = true;
+      await route.fulfill({ json: { commandId: 'recovery-command', licenseId: 'license-one', status: 'PENDING' } });
+    });
+    await context.route('**/api/v1/commands/recovery-command', (route) => route.fulfill({ json: { commandId: 'recovery-command', licenseId: 'license-one', status: confirmed ? 'CONFIRMED' : 'SUBMITTED' } }));
+    await context.route('**/api/v1/licenses/license-one/activation-key/retrieve', async (route) => {
+      retrieved++;
+      await route.fulfill({ json: { activationKey, keyVersion: 2, deliveryId: route.request().postDataJSON().deliveryId, retryUntil: '2099-01-01T00:00:00Z' } });
+    });
+    if (startFrom === 'request tab') {
+      await page.goto('/buyer/licenses?licenseId=license-one&recover=1');
+      await page.getByRole('button', { name: 'Gửi email khôi phục', exact: true }).click();
+      await expect(page.getByText('Đã gửi email. Dán mã xác nhận trong email vào ô bên dưới.')).toBeVisible();
+      await page.getByLabel('Mã xác nhận khôi phục', { exact: true }).fill('email-token');
+    } else {
+      await page.goto('/auth?mode=licensing-action&token=email-token');
+    }
+    await expect(page.getByLabel('Mã xác nhận khôi phục', { exact: true })).toHaveValue('email-token');
+    await page.getByLabel('Mật khẩu xác nhận khôi phục').fill('current-password');
+    await page.getByRole('button', { name: 'Xác nhận khôi phục', exact: true }).click();
+    await page.getByRole('button', { name: 'Khôi phục', exact: true }).click();
+    await expect(page).toHaveURL(/recoveryCommand=recovery-command/);
+    expect(page.url()).not.toContain('email-token');
+    await expect(page.getByRole('button', { name: 'Nhận mã khôi phục' })).toHaveCount(0);
+    expect(retrieved).toBe(0);
+    const trackingPage = startFrom === 'request tab' ? await context.newPage() : page;
+    if (trackingPage !== page) {
+      await trackingPage.goto('/auth?mode=licensing-action&token=email-token');
+      await expect(trackingPage).toHaveURL(/recoveryCommand=recovery-command/);
+    }
+    const recoveryStatus = trackingPage.getByRole('region', { name: 'Khôi phục mã bản quyền' });
+    const waitingForChain = recoveryStatus.getByText('Trạng thái khôi phục: Đang chờ xác nhận blockchain');
+    await expect(waitingForChain).toBeVisible();
+    await trackingPage.reload();
+    await expect(waitingForChain).toBeVisible();
+    expect(resolutions).toBe(1);
+    confirmed = true;
+    await expect(recoveryStatus.getByText('Trạng thái khôi phục: Đã xác nhận')).toBeVisible({ timeout: 7000 });
+    await trackingPage.getByRole('button', { name: 'Nhận mã khôi phục' }).click();
+    const keyDialog = trackingPage.getByRole('dialog', { name: 'Mã bản quyền của bạn' });
+    await expect(keyDialog.getByLabel('Mã bản quyền đã cấp')).toHaveValue(activationKey);
+    expect(retrieved).toBe(1);
   });
-  await page.route('**/api/v1/commands/recovery-command', (route) => route.fulfill({ json: { commandId: 'recovery-command', licenseId: 'license-one', status: confirmed ? 'CONFIRMED' : 'PENDING' } }));
-  await page.route('**/api/v1/licenses/license-one/activation-key/retrieve', async (route) => {
-    retrieved++;
-    await route.fulfill({ json: { activationKey, keyVersion: 2, deliveryId: route.request().postDataJSON().deliveryId, retryUntil: '2099-01-01T00:00:00Z' } });
-  });
-  await page.goto('/buyer/licenses?licenseId=license-one&recover=1');
-  await page.getByRole('button', { name: 'Gửi email khôi phục', exact: true }).click();
-  await expect(page.getByText('Đã gửi email. Dán mã xác nhận trong email vào ô bên dưới.')).toBeVisible();
-  await page.getByLabel('Mã xác nhận khôi phục', { exact: true }).fill('email-token');
-  await page.getByLabel('Mật khẩu xác nhận khôi phục').fill('current-password');
-  await page.getByRole('button', { name: 'Xác nhận khôi phục', exact: true }).click();
-  await page.getByRole('button', { name: 'Khôi phục', exact: true }).click();
-  await expect(page).toHaveURL(/recoveryCommand=recovery-command/);
-  expect(page.url()).not.toContain('email-token');
-  await expect(page.getByRole('button', { name: 'Nhận mã khôi phục' })).toHaveCount(0);
-  expect(retrieved).toBe(0);
-  await page.reload();
-  const recoveryStatus = page.getByRole('region', { name: 'Khôi phục mã bản quyền' });
-  await expect(recoveryStatus.getByText('Trạng thái khôi phục: Đang xử lý')).toBeVisible();
-  confirmed = true;
-  await expect(recoveryStatus.getByText('Trạng thái khôi phục: Đã xác nhận')).toBeVisible({ timeout: 7000 });
-  await page.getByRole('button', { name: 'Nhận mã khôi phục' }).click();
-  const keyDialog = page.getByRole('dialog', { name: 'Mã bản quyền của bạn' });
-  await expect(keyDialog.getByLabel('Mã bản quyền đã cấp')).toHaveValue(activationKey);
-  expect(retrieved).toBe(1);
-});
+}
 
 for (const width of [320, 390, 1440]) {
   test(`keeps the one-time key scoped to its license without overflow at ${width}px`, async ({ page }) => {

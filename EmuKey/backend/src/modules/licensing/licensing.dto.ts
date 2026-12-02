@@ -125,6 +125,8 @@ export class LicensingActionResolutionDto {
   deviceId!: string | null;
   @ApiProperty({ format: 'date-time' })
   expiresAt!: string;
+  @ApiPropertyOptional({ format: 'uuid', description: 'Existing recovery command to track after the email token has been used' })
+  recoveryCommandId?: string;
 }
 
 export class LicensingActionVerificationDto {

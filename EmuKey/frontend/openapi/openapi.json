@@ -8023,6 +8023,11 @@
           "expiresAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "recoveryCommandId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Existing recovery command to track after the email token has been used"
           }
         },
         "required": [

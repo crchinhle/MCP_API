@@ -2,7 +2,7 @@ import { paginationTextControls } from '../theme';
 import { LoadingOverlay } from '../components/WorkspacePrimitives';
 import { CopyableId, PageHeader, PageLoading, StatusChip, useDebouncedValue } from '../components/WorkspacePrimitives';
 import { Alert, Button, Empty, Input, Modal, Table } from 'antd';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 
 import { licenseStatusLabel as statusLabel, activationKeyErrorLabel, providerHandoffStatus, providerLicenseReady, useLicenseDevices, useLicenses, useRetrieveActivationKey, useResolveLicensingAction, useAcknowledgeActivationKey } from '../../application/licenses/licenseQueries';
@@ -16,6 +16,7 @@ import { ApiRequestError } from '../../application/auth/authContext';
 import type { LicenseProjectionDto, LicenseDeviceDto } from '../../infrastructure/api/generated';
 
 type LicenseTab = 'overview' | 'key' | 'devices';
+const pendingLicenseActionKey = 'emukey-pending-license-action';
 
 const LICENSE_TABS: [string, string][] = [
   ['all', 'Tất cả'],
@@ -87,12 +88,17 @@ export function BuyerLicenseHubScreen() {
   const [copyStatus, setCopyStatus] = useState('');
   const [keyDialogId, setKeyDialogId] = useState<string>();
   const [keyDialogOpen, setKeyDialogOpen] = useState(false);
-  const [actionToken] = useState(() => {
-    const token=searchParams.get('actionToken');
-    if (token) sessionStorage.setItem('emukey-pending-license-action',JSON.stringify({token,until:Date.now()+15*60_000}));
-    try { const pending=JSON.parse(sessionStorage.getItem('emukey-pending-license-action')??'null') as {token:string;until:number}|null;
-      return token??(pending&&pending.until>Date.now()?pending.token:''); } catch { return token??''; }
+  const urlActionToken = searchParams.get('actionToken') ?? '';
+  const [pendingActionToken, setPendingActionToken] = useState(() => {
+    if (searchParams.get('recoveryCommand') && searchParams.get('recoveryLicense') === searchParams.get('licenseId')) return '';
+    try {
+      const pending = JSON.parse(sessionStorage.getItem(pendingLicenseActionKey) ?? 'null') as { token: string; until: number } | null;
+      return pending && pending.until > Date.now() ? pending.token : '';
+    } catch {
+      return '';
+    }
   });
+  const actionToken = urlActionToken || pendingActionToken;
   const resolution = useResolveLicensingAction(actionToken);
   const invalidActionLink = resolution.error instanceof ApiRequestError && [400, 401, 403, 404].includes(resolution.error.status);
 
@@ -116,23 +122,66 @@ export function BuyerLicenseHubScreen() {
       .includes(debouncedQuery.trim().toLocaleLowerCase('vi'));
   });
   const selected = rows.find((license) => license.id === selectedId);
+  const recoveryCommandId = searchParams.get('recoveryLicense') === selectedId
+    ? searchParams.get('recoveryCommand') ?? undefined
+    : undefined;
   const providerManaged = selected?.fulfillmentMode==='PROVIDER_HANDOFF';
   const devices = useLicenseDevices(providerManaged ? undefined : selected?.id);
   const receipt = selected ? activationKeys[selected.id] : undefined;
   const activationKey = receipt && selected?.activationKeyTrustStatus === 'TRUSTED' && receipt.keyVersion === selected.keyVersion ? receipt.value : undefined;
 
-  useEffect(() => {
-    if (searchParams.has('actionToken')) {
-      setSearchParams((current) => { const next = new URLSearchParams(current); next.delete('actionToken'); return next; }, { replace: true });
-    }
-  }, [searchParams, setSearchParams]);
+  const clearPendingAction = useCallback(() => {
+    setPendingActionToken('');
+    try { sessionStorage.removeItem(pendingLicenseActionKey); } catch { /* Storage may be unavailable. */ }
+  }, []);
+
+  const openRecoveryCommand = useCallback((licenseId: string, commandId: string) => {
+    clearPendingAction();
+    setSelectedId(licenseId);
+    setTab('key');
+    setSearchParams((current) => {
+      const next = new URLSearchParams(current);
+      next.delete('actionToken');
+      next.set('recoveryCommand', commandId);
+      next.set('recoveryLicense', licenseId);
+      next.set('licenseId', licenseId);
+      next.set('recover', '1');
+      return next;
+    }, { replace: true });
+  }, [clearPendingAction, setSearchParams]);
 
   useEffect(() => {
-    if (resolution.data) { setSelectedId(resolution.data.licenseId); setFilter('all'); setTab('key'); }
+    if (!urlActionToken) return;
+    setPendingActionToken(urlActionToken);
+    try {
+      sessionStorage.setItem(pendingLicenseActionKey, JSON.stringify({ token: urlActionToken, until: Date.now() + 15 * 60_000 }));
+    } catch { /* Storage may be unavailable. */ }
+    setSearchParams((current) => {
+      const next = new URLSearchParams(current);
+      next.delete('actionToken');
+      return next;
+    }, { replace: true });
+  }, [urlActionToken, setSearchParams]);
+
+  useEffect(() => {
+    const action = resolution.data;
+    if (!action) return;
+    setFilter('all');
+    if (!action.recoveryCommandId) {
+      setSelectedId(action.licenseId);
+      setTab('key');
+    }
   }, [resolution.data]);
 
+  useEffect(() => {
+    const action = resolution.data;
+    if (action?.action === 'KEY_RECOVERY' && action.recoveryCommandId) {
+      openRecoveryCommand(action.licenseId, action.recoveryCommandId);
+    }
+  }, [openRecoveryCommand, resolution.data]);
+
   if (actionToken && resolution.isPending) return <PageLoading />;
-  if (actionToken && resolution.isError) return <Alert type="error" message={invalidActionLink ? 'Liên kết email không hợp lệ hoặc đã hết hạn.' : 'Chưa thể kiểm tra liên kết email. Vui lòng thử lại.'} description={invalidActionLink ? 'Mở lại bản quyền để yêu cầu email mới.' : 'Kiểm tra kết nối rồi tải lại trạng thái liên kết.'} action={invalidActionLink ? <Button href="/buyer/licenses">Danh sách bản quyền</Button> : <Button onClick={() => void resolution.refetch()}>Thử lại</Button>} />;
+  if (actionToken && resolution.isError) return <Alert type="error" message={invalidActionLink ? 'Liên kết email không hợp lệ hoặc đã hết hạn.' : 'Chưa thể kiểm tra liên kết email. Vui lòng thử lại.'} description={invalidActionLink ? 'Mở lại bản quyền để yêu cầu email mới.' : 'Kiểm tra kết nối rồi tải lại trạng thái liên kết.'} action={invalidActionLink ? <Button href="/buyer/licenses" onClick={clearPendingAction}>Danh sách bản quyền</Button> : <Button onClick={() => void resolution.refetch()}>Thử lại</Button>} />;
   if (resolution.data && resolution.data.action !== 'KEY_RECOVERY') return <LicensingEmailActionPanel action={resolution.data} token={actionToken} />;
   if (licenses.isPending) return <PageLoading />;
   if (licenses.isError) return <Alert type="error" title="Không thể tải danh sách bản quyền." action={<Button onClick={() => void licenses.refetch()}>Thử lại</Button>} />;
@@ -250,7 +299,24 @@ export function BuyerLicenseHubScreen() {
                </> : <Alert showIcon type="info" title="Mã bản quyền không còn sẵn sàng để nhận" description="Mã có thể đã được nhận hoặc bản quyền chưa đủ điều kiện cấp mã. Nếu đã lưu mã, tiếp tục sử dụng mã đó trong phần mềm; nếu mất mã, sử dụng mục khôi phục bên dưới khi bản quyền đang hoạt động." /> : <Button type="primary" onClick={() => setKeyDialogOpen(true)}>Xem mã bản quyền</Button>}
                <LoadingOverlay active={retrieve.isPending} label="Đang nhận mã bản quyền" />
               </section>
-              {selected.status === 'ACTIVE' ? <LicenseRecoveryPanel key={selected.id} licenseId={selected.id} providerManaged={providerManaged} providerReady={!licenses.isFetching && providerLicenseReady(selected) && selected.activationKeyAvailable===true} initialToken={resolution.data?.licenseId === selected.id ? actionToken : ''} onKey={(id, key, keyVersion) => { setActivationKeys((current) => ({ ...current, [id]: { value: key, keyVersion } })); setCopyStatus(''); setKeyDialogId(id); setKeyDialogOpen(true); void licenses.refetch(); }} /> : null}
+              {selected.status === 'ACTIVE' ? (
+                <LicenseRecoveryPanel
+                  key={selected.id}
+                  licenseId={selected.id}
+                  providerManaged={providerManaged}
+                  providerReady={!licenses.isFetching && providerLicenseReady(selected) && selected.activationKeyAvailable === true}
+                  initialToken={resolution.data?.licenseId === selected.id ? actionToken : ''}
+                  commandId={recoveryCommandId}
+                  onRecoveryAccepted={openRecoveryCommand}
+                  onKey={(id, key, keyVersion) => {
+                    setActivationKeys((current) => ({ ...current, [id]: { value: key, keyVersion } }));
+                    setCopyStatus('');
+                    setKeyDialogId(id);
+                    setKeyDialogOpen(true);
+                    void licenses.refetch();
+                  }}
+                />
+              ) : null}
             </> : null}
             {tab === 'devices' && !providerManaged ? <section aria-label="Thiết bị" className="buyer-license-action-panel">
               <p>Đang sử dụng {devices.data ? activeDevices : '—'}/{selected.maxActiveDevices} thiết bị.</p>

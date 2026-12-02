@@ -3,6 +3,7 @@ import {
   ForbiddenException,
   HttpException,
   HttpStatus,
+  Logger,
   NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
@@ -29,14 +30,18 @@ import type {
   RemoteRevokeDeviceDto,
   RotateActivationKeyDto,
   LicensingActionVerificationDto,
+  LicensingActionResolutionDto,
 } from './licensing.dto.js';
 
 const CHALLENGE_TTL = 300;
 const ENTITLEMENT_TTL_SECONDS = 300;
 const ENTITLEMENT_AUDIENCE = 'emukey-license-client';
 const ENTITLEMENT_ISSUER = 'emukey-licensing';
+const RECOVERY_LINK_STATUS_TTL_SECONDS = 86_400;
 
 export class LicensingService {
+  private readonly logger = new Logger(LicensingService.name);
+
   constructor(
     private readonly repository: LicensingRepository,
     private readonly projection: LicenseProjectionReader,
@@ -70,8 +75,20 @@ export class LicensingService {
     }
   }
 
-  async resolveActionVerification(actor: AuthPrincipal, token: string) {
+  async resolveActionVerification(actor: AuthPrincipal, token: string): Promise<LicensingActionResolutionDto> {
     this.requireCustomer(actor);
+    const saved = await this.redis.get(this.recoveryLinkStatusKey(actor.sub, token));
+    if (saved) {
+      const { commandId, expiresAt } = JSON.parse(saved) as { commandId: string; expiresAt: string };
+      const command = await this.repository.commandStatus(actor.sub, commandId);
+      if (command?.commandType === 'ROTATE_KEY') {
+        return {
+          action: 'KEY_RECOVERY', licenseId: command.licenseId, deviceId: null, expiresAt,
+          recoveryCommandId: commandId,
+        };
+      }
+    }
+
     const resolved = await this.identity?.resolveLicensingActionVerification(token, actor.sub);
     if (!resolved) throw new UnauthorizedException({ code: 'IDENTITY_SERVICE_UNAVAILABLE' });
     const license = await this.repository.findSecurity(resolved.licenseId, actor.sub);
@@ -281,12 +298,24 @@ export class LicensingService {
         secret,
       }, 86_400);
     }
+    const expiresAt = new Date(Date.now() + RECOVERY_LINK_STATUS_TTL_SECONDS * 1_000).toISOString();
+    await this.redis.set(
+      this.recoveryLinkStatusKey(actor.sub, dto.actionToken),
+      JSON.stringify({ commandId: command.commandId, expiresAt }),
+      'EX', RECOVERY_LINK_STATUS_TTL_SECONDS,
+    ).catch(() => this.logger.warn('Could not cache the email link for recovery status'));
+
     return {
       commandId: command.commandId,
       deviceId: command.deviceId,
       licenseId: command.licenseId,
       status: command.status,
     };
+  }
+
+  private recoveryLinkStatusKey(customerId: string, token: string): string {
+    const digest = createHash('sha256').update(JSON.stringify([customerId, token])).digest('hex');
+    return `licensing-recovery-status:${digest}`;
   }
 
   async lifecycle(actor: AuthPrincipal, licenseId: string, dto: LicenseLifecycleDto) {

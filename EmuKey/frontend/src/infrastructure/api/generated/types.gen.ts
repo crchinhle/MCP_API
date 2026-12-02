@@ -1108,6 +1108,10 @@ export type LicensingActionResolutionDto = {
   licenseId: string;
   deviceId?: string | null;
   expiresAt: string;
+  /**
+   * Existing recovery command to track after the email token has been used
+   */
+  recoveryCommandId?: string;
 };
 
 export type Phase6CommandStatusDto = {
