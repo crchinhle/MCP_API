@@ -171,8 +171,9 @@ describe('Emukey public web screens', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Đăng nhập và tiếp tục' }));
 
     const dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByText('Chi tiết bản quyền', { selector: '.ant-modal-title' })).toBeTruthy();
-    expect(within(dialog).getByLabelText('Mã xác nhận khôi phục')).toHaveProperty('value', 'action-token-123');
+    expect(within(dialog).getByText('Khôi phục mã bản quyền', { selector: '.ant-modal-title' })).toBeTruthy();
+    expect(within(dialog).getByLabelText('Mật khẩu xác nhận khôi phục')).toBeTruthy();
+    expect(within(dialog).queryByLabelText('Mã xác nhận khôi phục')).toBeNull();
   });
 
   it('rejects a weak password for login', async () => {

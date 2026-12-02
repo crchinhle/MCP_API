@@ -929,7 +929,7 @@ a {
 .buyer-license-table > .ant-table-wrapper { width: 100%; min-width: 0; max-width: 100%; }
 .buyer-license-table .ant-table-content { overflow-x: auto !important; }
 .buyer-license-table-actions { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
-.buyer-license-modal-content { min-width: 0; padding: 20px 0 16px; }
+.buyer-license-modal-content { min-width: 0; padding-top: 12px; }
 .buyer-license-detail-modal .ant-modal-container { max-width: calc(100vw - 32px); }
 .buyer-license-detail-modal .ant-modal-body { min-width: 0; overflow-x: auto; }
 .buyer-license-detail-modal .buyer-license-detail-header,
@@ -986,6 +986,13 @@ a {
 .buyer-license-device-row { min-height: 48px; display: flex; align-items: center; justify-content: space-between; gap: 12px; border-top: 1px solid var(--border); font-size: 14px; }
 .buyer-license-device-row .ant-btn { min-width: 120px; }
 .buyer-license-action-panel { margin: 0 0 24px; display: grid; gap: 16px; }
+.buyer-license-modal-content .buyer-license-action-panel { margin: 0; gap: 12px; }
+.buyer-license-modal-content .buyer-license-action-panel p,
+.buyer-license-recovery h3 { margin: 0; }
+.buyer-license-recovery { padding-top: 16px; }
+.buyer-license-action-panel + .buyer-license-recovery { margin-top: 16px; border-top: 1px solid var(--border); }
+.buyer-license-recovery label { display: grid; gap: 4px; min-width: 0; }
+.buyer-license-modal-content .buyer-license-support { margin-top: 12px; padding-inline: 0; }
 .buyer-license-action-panel .ant-btn { width: fit-content; }
 .buyer-license-detail, .buyer-license-action-panel { min-width: 0; }
 .buyer-license-action-panel code { min-width: 0; max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; }

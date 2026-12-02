@@ -18,8 +18,9 @@ export class KnowledgeChunkDto {
 }
 
 export class CreateKnowledgeDocumentDto {
-  @ApiProperty({ format: 'uuid' }) @IsUUID() productId!: string;
-  @ApiPropertyOptional({ format: 'uuid' }) @IsOptional() @IsUUID() planId?: string;
+  // Imported catalog records can have PostgreSQL UUIDs without RFC version/variant bits.
+  @ApiProperty({ format: 'uuid' }) @IsUUID('loose') productId!: string;
+  @ApiPropertyOptional({ format: 'uuid' }) @IsOptional() @IsUUID('loose') planId?: string;
   @ApiProperty({ maxLength: 180, pattern: '^[A-Za-z0-9][A-Za-z0-9/_-]{0,179}$' }) @IsString() @Length(1, 180) @Matches(/^[A-Za-z0-9][A-Za-z0-9/_-]{0,179}$/u) logicalDocumentKey!: string;
   @ApiProperty({ enum: ['FAQ', 'PDF', 'TXT'] }) @IsIn(['FAQ', 'PDF', 'TXT']) sourceType!: 'FAQ' | 'PDF' | 'TXT';
   @ApiProperty({ maxLength: 255 }) @IsString() @Length(1, 255) title!: string;
@@ -88,7 +89,7 @@ export class KnowledgeSourceDto {
 export class PublicKnowledgeQueryDto {
   @ApiPropertyOptional() @IsOptional() @IsString() search?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() tag?: string;
-  @ApiPropertyOptional({ format: 'uuid' }) @IsOptional() @IsUUID() productId?: string;
+  @ApiPropertyOptional({ format: 'uuid' }) @IsOptional() @IsUUID('loose') productId?: string;
   @ApiPropertyOptional({ minimum: 1, default: 1 }) @IsOptional() @Type(() => Number) @IsInt() @Min(1) page?: number = 1;
   @ApiPropertyOptional({ minimum: 1, maximum: 50, default: 10 }) @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(50) limit?: number = 10;
 }

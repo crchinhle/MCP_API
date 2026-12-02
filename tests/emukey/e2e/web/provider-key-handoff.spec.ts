@@ -68,6 +68,9 @@ for(const width of [390,1440])test(`buyer receives a provider-accepted key witho
   expect(deviceRequests).toEqual([]);
   accepted=true;await page.reload();
   await page.getByRole('button',{name:'Chi tiết',exact:true}).click();
+  await expect(page.getByRole('button',{name:'Nhận mã bản quyền một lần'})).toBeVisible();
+  await expect(page.getByRole('alert').getByText('Nhà cung cấp đã nhận bản quyền',{exact:true})).toHaveCount(0);
+  await page.getByRole('button',{name:'Tổng quan',exact:true}).click();
   await expect(page.getByRole('alert').getByText('Nhà cung cấp đã nhận bản quyền',{exact:true})).toBeVisible();
   await expect(page.getByRole('button',{name:'Thiết bị',exact:true})).toHaveCount(0);
   await page.getByRole('button',{name:'Mã bản quyền',exact:true}).click();

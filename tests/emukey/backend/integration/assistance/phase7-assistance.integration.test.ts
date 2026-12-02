@@ -11,7 +11,7 @@ import { Test } from '@nestjs/testing';
 import { ValidationPipe, type ExecutionContext } from '@nestjs/common';
 import request from 'supertest';
 import type { Server } from 'node:http';
-import { KnowledgeController } from '../../../../../EmuKey/backend/src/modules/assistance-support/knowledge.controller.js';
+import { KnowledgeController, PublicKnowledgeController } from '../../../../../EmuKey/backend/src/modules/assistance-support/knowledge.controller.js';
 import { KnowledgeService } from '../../../../../EmuKey/backend/src/modules/assistance-support/knowledge.service.js';
 import { AuthGuard } from '../../../../../EmuKey/backend/src/modules/identity-access/security.guards.js';
 import { ApiExceptionFilter } from '../../../../../EmuKey/backend/src/platform/http/api-exception.filter.js';
@@ -26,6 +26,26 @@ import { spawn } from 'node:child_process';
 import { RedisContainer } from '@testcontainers/redis';
 import { Redis } from 'ioredis';
 import { PublicAssistantService } from '../../../../../EmuKey/backend/src/modules/assistance-support/application/public-assistant.service.js';
+
+function guidePdf(): Buffer {
+  const text = 'BT /F1 12 Tf 20 140 Td (Open the settings and enter the license key.) Tj ET';
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 180] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    `<< /Length ${text.length} >>\nstream\n${text}\nendstream`,
+  ];
+  let pdf = '%PDF-1.4\n';
+  const offsets = objects.map((object, index) => {
+    const offset = pdf.length;
+    pdf += `${index + 1} 0 obj\n${object}\nendobj\n`;
+    return String(offset).padStart(10, '0') + ' 00000 n \n';
+  });
+  const tableOffset = pdf.length;
+  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets.join('')}trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${tableOffset}\n%%EOF\n`;
+  return Buffer.from(pdf, 'ascii');
+}
 
 describe('Phase 7 assistance PostgreSQL integration', () => {
   let client: Pool;
@@ -253,15 +273,27 @@ describe('Phase 7 assistance PostgreSQL integration', () => {
   it('accepts multipart uploads with zero, one, or multiple tags and enforces file limits', async () => {
     const providerId = '00000000-0000-4000-8000-000000000091';
     await client.query("INSERT INTO users(id,email,password_hash,display_name,role,status,organization_name,provider_chain_namespace) VALUES ($1,'upload@example.test','hash','Uploader','PROVIDER_ADMIN','ACTIVE','Uploader','upload')", [providerId]);
-    const product = await client.query<{ id: string }>("INSERT INTO products(provider_user_id,code,name) VALUES ($1,'upload','Upload') RETURNING id", [providerId]);
+    const product = await client.query<{ id: string }>("INSERT INTO products(id,provider_user_id,code,name) VALUES (md5('upload-product')::uuid,$1,'upload','Upload') RETURNING id", [providerId]);
+    const productId = product.rows[0]!.id;
+    const plan = await client.query<{ id: string }>(`
+      INSERT INTO plans(id,product_id,code,version,name,duration_months,price_vnd,max_active_devices,plan_commitment)
+      VALUES (md5('upload-plan')::uuid,$1,'upload',1,'Upload plan',1,10000,1,decode(repeat('ab',32),'hex'))
+      RETURNING id
+    `, [productId]);
     const storage = { get: async () => null, put: vi.fn().mockResolvedValue(undefined), delete: vi.fn().mockResolvedValue(undefined) };
     const knowledge = new KnowledgeRepository(client, storage);
-    const module = await Test.createTestingModule({ controllers: [KnowledgeController], providers: [{ provide: KnowledgeService, useValue: new KnowledgeService(knowledge) }] })
+    const module = await Test.createTestingModule({ controllers: [KnowledgeController, PublicKnowledgeController], providers: [{ provide: KnowledgeService, useValue: new KnowledgeService(knowledge) }] })
       .overrideGuard(AuthGuard).useValue({ canActivate(context: ExecutionContext) {
-        context.switchToHttp().getRequest().user = { sub: providerId, role: 'PROVIDER_ADMIN', sessionVersion: 1 }; return true;
+        const req = context.switchToHttp().getRequest();
+        req.user = {
+          sub: req.headers['x-test-other-provider'] ? randomUUID() : providerId,
+          role: req.headers['x-test-admin'] ? 'SYSTEM_ADMIN' : 'PROVIDER_ADMIN',
+          sessionVersion: 1,
+        };
+        return true;
       } }).compile();
     const app = module.createNestApplication();
-    app.useGlobalPipes(new ValidationPipe({ transform: true, whitelist: true }));
+    app.useGlobalPipes(new ValidationPipe({ transform: true, whitelist: true, forbidNonWhitelisted: true }));
     app.useGlobalFilters(new ApiExceptionFilter());
     await app.init();
     try {
@@ -278,12 +310,31 @@ describe('Phase 7 assistance PostgreSQL integration', () => {
       expect((await upload(64, 'multiple-tags', ['Cài đặt', 'Sử dụng']).expect(201)).body).toMatchObject({
         status: 'READY', tags: ['Cài đặt', 'Sử dụng'],
       });
+      const pdfUpload = (targetProductId: string) => request(app.getHttpServer() as Server).post('/knowledge/documents')
+        .field('productId', targetProductId).field('planId', plan.rows[0]!.id)
+        .field('logicalDocumentKey', `${targetProductId}/HuongDanSuDungAI`)
+        .field('title', 'HuongDanSuDungAI').field('sourceType', 'PDF').field('summary', 'Hướng dẫn sử dụng AI')
+        .attach('file', guidePdf(), { filename: 'HuongDanSuDungAI.pdf', contentType: 'application/pdf' });
+      const pdf = await pdfUpload(productId).expect(201);
+      expect(pdf.body).toMatchObject({ status: 'READY', isCurrent: false });
+      await pdfUpload('not-a-product-id').expect(400);
+      await pdfUpload(productId).set('x-test-other-provider', '1').expect(404);
+      await request(app.getHttpServer() as Server).post(`/knowledge/documents/${pdf.body.id}/publish`)
+        .set('x-test-admin', '1').send({ expectedCurrentVersion: 0 }).expect(200);
+      // The public catalog lists published document versions for published products and plans.
+      await client.query("UPDATE products SET status='PUBLISHED', published_at=now() WHERE id=$1", [productId]);
+      await client.query("UPDATE plans SET status='PUBLISHED', published_at=now() WHERE id=$1", [plan.rows[0]!.id]);
+      const publicDocuments = await request(app.getHttpServer() as Server).get('/knowledge/public/documents')
+        .query({ productId }).expect(200);
+      expect(publicDocuments.body.items).toEqual([expect.objectContaining({ id: pdf.body.id, productId, planId: plan.rows[0]!.id })]);
+      const publicDetail = await request(app.getHttpServer() as Server).get(`/knowledge/public/documents/${pdf.body.id}`).expect(200);
+      expect(publicDetail.body.content).toContain('Open the settings and enter the license key.');
       await upload(10_485_761, 'over-limit').expect(413);
       await request(app.getHttpServer() as Server).post('/knowledge/documents')
         .field('productId', product.rows[0]!.id).field('logicalDocumentKey', 'invalid-type').field('title', 'Invalid file').field('sourceType', 'TXT')
         .attach('file', Buffer.alloc(100, 'a'), { filename: 'guide.exe', contentType: 'application/octet-stream' }).expect(400);
-      expect(storage.put).toHaveBeenCalledTimes(3);
-      expect((await client.query('SELECT id FROM knowledge_documents WHERE product_id=$1', [product.rows[0]!.id])).rows).toHaveLength(3);
+      expect(storage.put).toHaveBeenCalledTimes(4);
+      expect((await client.query('SELECT id FROM knowledge_documents WHERE product_id=$1', [productId])).rows).toHaveLength(4);
     } finally { await app.close(); }
   });
 

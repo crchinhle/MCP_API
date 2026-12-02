@@ -84,7 +84,7 @@ export function BuyerLicenseHubScreen() {
   };
 
   const [tab, setTab] = useState<LicenseTab>(searchParams.has('recover') || searchParams.has('activate') || searchParams.has('actionToken') ? 'key' : 'overview');
-  const [activationKeys, setActivationKeys] = useState<Record<string, { value: string; keyVersion: number }>>({});
+  const [activationKeys, setActivationKeys] = useState<Record<string, { value: string; keyVersion: number; recoveryCommandId?: string | undefined }>>({});
   const [copyStatus, setCopyStatus] = useState('');
   const [keyDialogId, setKeyDialogId] = useState<string>();
   const [keyDialogOpen, setKeyDialogOpen] = useState(false);
@@ -125,6 +125,9 @@ export function BuyerLicenseHubScreen() {
   const recoveryCommandId = searchParams.get('recoveryLicense') === selectedId
     ? searchParams.get('recoveryCommand') ?? undefined
     : undefined;
+  const emailRecoveryToken = resolution.data?.action === 'KEY_RECOVERY' &&
+    resolution.data.licenseId === selectedId && !resolution.data.recoveryCommandId ? actionToken : '';
+  const recoveryFocused = Boolean(recoveryCommandId || emailRecoveryToken);
   const providerManaged = selected?.fulfillmentMode==='PROVIDER_HANDOFF';
   const devices = useLicenseDevices(providerManaged ? undefined : selected?.id);
   const receipt = selected ? activationKeys[selected.id] : undefined;
@@ -247,7 +250,8 @@ export function BuyerLicenseHubScreen() {
               </div> },
             ]} />
         </section>
-        <Modal className="buyer-license-detail-modal" centered width={keyDialogOpen ? 520 : 960} open={Boolean(selected)} title={keyDialogOpen ? 'Mã bản quyền của bạn' : tab === 'devices' ? 'Quản lý thiết bị' : 'Chi tiết bản quyền'}
+        <Modal className="buyer-license-detail-modal" centered width={keyDialogOpen || recoveryFocused ? 520 : tab === 'devices' ? 960 : 680}
+          open={Boolean(selected)} title={keyDialogOpen ? 'Mã bản quyền của bạn' : recoveryFocused ? 'Khôi phục mã bản quyền' : tab === 'devices' ? 'Quản lý thiết bị' : 'Chi tiết bản quyền'}
           onCancel={() => { if (retrieve.isPending) return; if (keyDialogOpen) { setKeyDialogOpen(false); return; } setSelectedId(''); setKeyDialogId(undefined); }}
           footer={keyDialogOpen && activationKey ? <div className="workspace-actions">
             <Button aria-label="Sao chép mã bản quyền" onClick={() => { if (!activationKey) return; if (!navigator.clipboard) { setCopyStatus('Không thể sao chép tự động. Vui lòng lưu mã thủ công.'); return; } void navigator.clipboard.writeText(activationKey).then(() => setCopyStatus('Đã sao chép mã bản quyền')).catch(() => setCopyStatus('Không thể sao chép. Vui lòng lưu mã thủ công.')); }}>Sao chép mã bản quyền</Button>
@@ -261,55 +265,48 @@ export function BuyerLicenseHubScreen() {
             <span role="status" aria-live="polite">{copyStatus}</span>
             {acknowledge.isError ? <Alert type="error" title="Chưa thể xác nhận đã lưu mã. Hãy thử lại." /> : null}
           </div> : selected ? <section aria-label="Chi tiết bản quyền" className="buyer-license-modal-content">
-            <ProviderHandoffNotice license={selected}/>
-            {providerManaged ? (
-              <div className="workspace-actions">
-                <Button
-                  onClick={() => {
-                    const targetId = selected.id;
-                    setSelectedId('');
-                    setKeyDialogId(undefined);
-                    void navigate(`/buyer/support?licenseId=${encodeURIComponent(targetId)}`);
-                  }}
-                >
-                  Cần hỗ trợ bản quyền này
-                </Button>
+            <header className="buyer-license-detail-header">
+              <div>
+                <h2>{selected.productName} · {selected.plan.name}</h2>
+                <p>Mã tra cứu: {selected.publicLicenseId}{recoveryFocused ? '' : ` · Hết hạn ${dateLabel(selected.expiresAt)}`}</p>
               </div>
-            ) : null}
-            <header className="buyer-license-detail-header"><div><h2>{selected.productName} · {selected.plan.name}</h2><p>Mã tra cứu: {selected.publicLicenseId} · Hết hạn {dateLabel(selected.expiresAt)}</p></div><span className={`buyer-license-status buyer-license-status--${selected.status.toLowerCase()}`}>{statusLabel(selected.status)}</span></header>
-            {devices.isError ? <Alert type="error" title="Không thể tải thiết bị" action={<Button onClick={() => void devices.refetch()}>Thử lại</Button>} /> : null}
-               {retrieve.isError ? <Alert type="error" message={activationKeyErrorLabel(retrieve.error)} action={<Button disabled={licenses.isFetching} onClick={() => void licenses.refetch()}>Thử lại</Button>} /> : null}
-            <nav aria-label="Chi tiết bản quyền" className="buyer-license-detail-tabs"><button className={tab === 'overview' ? 'active' : ''} onClick={() => setTab('overview')} type="button">Tổng quan</button><button className={tab === 'key' ? 'active' : ''} onClick={() => setTab('key')} type="button">Mã bản quyền</button>{!providerManaged?<button className={tab === 'devices' ? 'active' : ''} onClick={() => setTab('devices')} type="button">Thiết bị</button>:null}</nav>
-            {tab === 'overview' ? <>
+              {!recoveryFocused ? <span className={`buyer-license-status buyer-license-status--${selected.status.toLowerCase()}`}>{statusLabel(selected.status)}</span> : null}
+            </header>
+            {!recoveryFocused ? <nav aria-label="Chi tiết bản quyền" className="buyer-license-detail-tabs"><button className={tab === 'overview' ? 'active' : ''} onClick={() => setTab('overview')} type="button">Tổng quan</button><button className={tab === 'key' ? 'active' : ''} onClick={() => setTab('key')} type="button">Mã bản quyền</button>{!providerManaged?<button className={tab === 'devices' ? 'active' : ''} onClick={() => setTab('devices')} type="button">Thiết bị</button>:null}</nav> : null}
+            {!recoveryFocused && tab === 'overview' ? <>
+              <ProviderHandoffNotice license={selected} />
               <p>Đơn hàng gốc: <CopyableId copyLabel="Nhấn để sao chép mã đơn" value={selected.originOrderId} /></p>
               {['ACTIVE', 'EXPIRED', 'SUSPENDED'].includes(selected.status) ? <div className="workspace-actions"><Button href={`/buyer/licenses/${encodeURIComponent(selected.id)}/renew`} type="primary">Gia hạn bản quyền</Button></div> : null}
               {providerManaged?<p>Gói cho phép tối đa {selected.maxActiveDevices} thiết bị. Nhà cung cấp quản lý việc sử dụng trong sản phẩm của họ.</p>:<><div className="buyer-license-summary"><article><span>Phạm vi</span><strong>{selected.maxActiveDevices} thiết bị</strong></article><article><span>Đã kích hoạt</span><strong>{devices.data ? activeDevices : '—'}</strong></article><article><span>Còn lại</span><strong>{devices.data ? remainingDevices : '—'}</strong></article></div>
               <section className="buyer-license-devices"><h3>Thiết bị gần đây</h3>{(devices.data ?? []).slice(0, 2).map((device) => <div className="buyer-license-device-row" key={device.id}><span>{device.deviceRef} · {statusLabel(device.status)}</span><Button onClick={() => setTab('devices')}>Xem thiết bị</Button></div>)}</section></>}
             </> : null}
-             {tab === 'key' ? <>
+             {tab === 'key' || recoveryFocused ? <>
+              {!recoveryFocused ? (
               <section aria-label="Mã bản quyền" className="buyer-license-action-panel">
-               {!activationKey ? providerManaged && !providerLicenseReady(selected) ? <p>Chưa thể nhận mã. Theo dõi tiến trình bản quyền ở trên; bạn không cần thanh toán lại.</p> : selected.activationKeyAvailable ? <>
-                 <p>Mã bản quyền đã sẵn sàng. Bạn chỉ có thể nhận mã một lần; hãy chuẩn bị lưu mã an toàn.</p>
+               {retrieve.isError ? <Alert showIcon type="error" title={activationKeyErrorLabel(retrieve.error)} action={<Button disabled={licenses.isFetching} onClick={() => void licenses.refetch()}>Tải lại</Button>} /> : null}
+               {!activationKey ? providerManaged && !providerLicenseReady(selected) ? <ProviderHandoffNotice license={selected} /> : selected.activationKeyAvailable ? (
                  <Button type="primary" disabled={retrieve.isPending} onClick={() => retrieve.mutate({ id: selected.id, keyVersion: selected.keyVersion }, { onSuccess: (value) => {
                    setActivationKeys((current) => ({ ...current, [selected.id]: { value: value.activationKey, keyVersion: value.keyVersion } }));
                    setCopyStatus('');
                    setKeyDialogId(selected.id);
                    setKeyDialogOpen(true);
                  } })}>Nhận mã bản quyền một lần</Button>
-               </> : <Alert showIcon type="info" title="Mã bản quyền không còn sẵn sàng để nhận" description="Mã có thể đã được nhận hoặc bản quyền chưa đủ điều kiện cấp mã. Nếu đã lưu mã, tiếp tục sử dụng mã đó trong phần mềm; nếu mất mã, sử dụng mục khôi phục bên dưới khi bản quyền đang hoạt động." /> : <Button type="primary" onClick={() => setKeyDialogOpen(true)}>Xem mã bản quyền</Button>}
+               ) : <p className="muted-copy">Mã bản quyền hiện không sẵn sàng để nhận.</p> : <Button type="primary" onClick={() => setKeyDialogOpen(true)}>Xem mã bản quyền</Button>}
                <LoadingOverlay active={retrieve.isPending} label="Đang nhận mã bản quyền" />
               </section>
-              {selected.status === 'ACTIVE' ? (
+              ) : null}
+              {selected.status === 'ACTIVE' || recoveryFocused ? (
                 <LicenseRecoveryPanel
                   key={selected.id}
-                  licenseId={selected.id}
-                  providerManaged={providerManaged}
-                  providerReady={!licenses.isFetching && providerLicenseReady(selected) && selected.activationKeyAvailable === true}
-                  initialToken={resolution.data?.licenseId === selected.id ? actionToken : ''}
+                  license={selected}
+                  licenseRefreshing={licenses.isFetching}
+                  initialToken={emailRecoveryToken}
                   commandId={recoveryCommandId}
                   onRecoveryAccepted={openRecoveryCommand}
+                  onViewKey={activationKey && recoveryCommandId && receipt?.recoveryCommandId === recoveryCommandId
+                    ? () => setKeyDialogOpen(true) : undefined}
                   onKey={(id, key, keyVersion) => {
-                    setActivationKeys((current) => ({ ...current, [id]: { value: key, keyVersion } }));
+                    setActivationKeys((current) => ({ ...current, [id]: { value: key, keyVersion, recoveryCommandId } }));
                     setCopyStatus('');
                     setKeyDialogId(id);
                     setKeyDialogOpen(true);
@@ -318,8 +315,9 @@ export function BuyerLicenseHubScreen() {
                 />
               ) : null}
             </> : null}
-            {tab === 'devices' && !providerManaged ? <section aria-label="Thiết bị" className="buyer-license-action-panel">
+            {!recoveryFocused && tab === 'devices' && !providerManaged ? <section aria-label="Thiết bị" className="buyer-license-action-panel">
               <p>Đang sử dụng {devices.data ? activeDevices : '—'}/{selected.maxActiveDevices} thiết bị.</p>
+              {devices.isError ? <Alert type="error" title="Không thể tải thiết bị" action={<Button onClick={() => void devices.refetch()}>Thử lại</Button>} /> : null}
               <LoadingOverlay active={devices.isPending} label="Đang tải thiết bị" />
               {!devices.isError && !devices.isPending ? <Table<LicenseDeviceDto> rowKey="id" dataSource={devices.data ?? []} scroll={{ x: 650 }}
                 pagination={{ ...paginationTextControls, pageSize: 5, showSizeChanger: false, hideOnSinglePage: true }} locale={{ emptyText: 'Chưa có thiết bị.' }} columns={[
@@ -336,6 +334,13 @@ export function BuyerLicenseHubScreen() {
               {actionEmail.isSuccess?<Alert type="success" title="Đã gửi email xác nhận. Mở liên kết trong email để tiếp tục." />:null}
               {actionEmail.isError?<Alert type="error" title="Không thể gửi email xác nhận. Hãy thử lại." />:null}
             </section> : null}
+            {providerManaged && !recoveryFocused ? (
+              <Button className="buyer-license-support" type="link" onClick={() => {
+                setSelectedId('');
+                setKeyDialogId(undefined);
+                void navigate(`/buyer/support?licenseId=${encodeURIComponent(selected.id)}`);
+              }}>Cần hỗ trợ bản quyền này</Button>
+            ) : null}
           </section> : null}
         </Modal>
       </main>

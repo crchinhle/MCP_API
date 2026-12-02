@@ -9,7 +9,7 @@ import { useAdminPlans, useAdminProducts } from '../../application/catalog/catal
 import { knowledgeDocumentState, useCreateKnowledgeDocument, useKnowledgeCapabilities, useKnowledgeDocument, useKnowledgeDocuments, usePublishKnowledgeDocument } from '../../application/assistance/knowledgeQueries';
 import type { KnowledgeDocumentDto } from '../../infrastructure/api/generated';
 import { PageLoading, PageHeader, StatusChip } from '../components/WorkspacePrimitives';
-import { describeApiError, useAuth } from '../../application/auth/authContext';
+import { ApiRequestError, describeApiError, useAuth } from '../../application/auth/authContext';
 
 export function AiKnowledgeScreen() {
   const { user } = useAuth();
@@ -43,6 +43,10 @@ export function AiKnowledgeScreen() {
   const selected = documents.data?.find((document) => document.id === selectedSnapshot?.id) ?? selectedSnapshot;
   const detail = useKnowledgeDocument(selected?.id);
   const create = useCreateKnowledgeDocument();
+  const uploadError = create.error;
+  const uploadErrorMessage = uploadError instanceof ApiRequestError && uploadError.code === 'BAD_REQUEST'
+    ? 'Thông tin tải lên chưa hợp lệ. Kiểm tra sản phẩm, gói và tệp đã chọn.'
+    : describeApiError(uploadError, 'Không thể tải tài liệu. Vui lòng thử lại.');
   const beforeUpload: UploadProps['beforeUpload'] = (file) => {
     if (!maxFileBytes || !/\.(pdf|txt)$/i.test(file.name) || file.size > maxFileBytes || !capabilities.data?.allowedMimeTypes.includes(file.type)) {
       void messageApi.error(`Vui lòng chọn tệp PDF hoặc TXT không quá ${maxFileLabel}.`);
@@ -170,11 +174,10 @@ export function AiKnowledgeScreen() {
             <Button disabled={!file || !productId || create.isPending} onClick={upload} type="primary">Tải lên</Button>
             <LoadingOverlay active={create.isPending} label="Đang xử lý yêu cầu: Tải lên" />
           </div>
-          {create.isError ? <Alert showIcon type="error" title={describeApiError(create.error, 'Không thể tải tài liệu. Vui lòng thử lại.')} /> : null}
+          {create.isError ? <Alert showIcon type="error" title={uploadErrorMessage} /> : null}
         </div>
       </Modal>
       {products.isError ? <Alert type="error" title="Không thể tải danh sách sản phẩm" action={<Button onClick={() => void products.refetch()}>Thử lại</Button>} /> : null}
-      {create.isError ? <Alert type="error" title={describeApiError(create.error, 'Không thể tải tài liệu. Vui lòng thử lại.')} action={<Button onClick={() => { void documents.refetch(); create.reset(); }}>Tải lại danh sách</Button>} /> : null}
       {!canApprove ? <Alert showIcon type="info" title="Quy trình duyệt tài liệu" description="Tài liệu do nhà cung cấp tải lên cần được quản trị viên hệ thống duyệt và công bố trước khi khách hàng hoặc trợ lý AI sử dụng. Tài liệu đã công bố vẫn có hiệu lực trong lúc phiên bản mới chờ duyệt." /> : null}
       {publish.isError ? <Alert type="error" title={describeApiError(publish.error, 'Không thể công bố tài liệu.')} action={<Button onClick={() => { void documents.refetch(); publish.reset(); }}>Tải lại danh sách</Button>} /> : null}
       <section className="workspace-card document-list">

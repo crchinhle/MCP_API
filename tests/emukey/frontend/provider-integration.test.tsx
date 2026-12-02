@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { App } from '../../../EmuKey/frontend/src/presentation/app/App';
 import { ProviderHandoffNotice } from '../../../EmuKey/frontend/src/presentation/components/ProviderHandoffNotice';
@@ -51,19 +51,28 @@ it.each([
   } finally {vi.mocked(fetch).mockImplementation(original);}
 });
 
-it('waits for provider receipt after a recovery command is chain-confirmed',async()=>{
+it('shows a single recovery status and offers the new key only after the provider receives it',async()=>{
   const original=vi.mocked(fetch).getMockImplementation()!;
+  let delivered=false;
   vi.mocked(fetch).mockImplementation(async(input,init)=>{
     if(String(input).endsWith('/commands/recovery-handoff'))return Response.json({commandId:'recovery-handoff',status:'CONFIRMED'});
     const response=await original(input,init);
-    if(String(input).endsWith('/licenses'))return Response.json((await response.json()).map((row:Record<string,unknown>)=>({...row,fulfillmentMode:'PROVIDER_HANDOFF',keyVersion:2,providerDeliveryStatus:'PENDING',activationKeyAvailable:false})));
+    if(String(input).endsWith('/licenses'))return Response.json((await response.json()).map((row:Record<string,unknown>)=>({
+      ...row, fulfillmentMode:'PROVIDER_HANDOFF', keyVersion:2, finality:'CHAIN_CONFIRMED',
+      providerDeliveryStatus:delivered?'DELIVERED':'PENDING', activationKeyAvailable:delivered,
+    })));
     return response;
   });
   try {
     const id='00000000-0000-4000-8000-000000000401';
     render(<App initialEntries={[`/buyer/licenses?licenseId=${id}&recover=1&recoveryLicense=${id}&recoveryCommand=recovery-handoff`]}/>);
-    const receive=await screen.findByRole('button',{name:'Nhận mã khôi phục'},{timeout:8_000});
-    expect((receive as HTMLButtonElement).disabled).toBe(true);
+    const dialog=within(await screen.findByRole('dialog'));
+    expect(dialog.getByText('Khôi phục mã bản quyền',{selector:'.ant-modal-title'})).toBeTruthy();
+    expect(await dialog.findByText('Đang chờ nhà cung cấp tiếp nhận mã mới')).toBeTruthy();
+    expect(dialog.getAllByRole('alert')).toHaveLength(1);
+    expect(dialog.queryByRole('button',{name:/Nhận mã/})).toBeNull();
+    delivered=true;
+    expect(await dialog.findByRole('button',{name:'Nhận mã khôi phục'}, {timeout:8_000})).toBeTruthy();
   } finally {vi.mocked(fetch).mockImplementation(original);}
 });
 

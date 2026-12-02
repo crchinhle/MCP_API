@@ -87,6 +87,9 @@ describe('Customer hub', () => {
     const recoveryPanel = screen.getByRole('region', { name: 'Khôi phục mã bản quyền' });
     expect(dialog.contains(recoveryPanel)).toBe(true);
     expect(screen.getAllByRole('dialog')).toHaveLength(1);
+    expect(within(recoveryPanel).queryByLabelText('Mật khẩu xác nhận khôi phục')).toBeNull();
+    fireEvent.click(within(recoveryPanel).getByRole('button', { name: 'Nhập mã từ email' }));
+    expect(within(recoveryPanel).getByLabelText('Mã xác nhận khôi phục')).toBeTruthy();
   });
 
   it('retries a failed recovery verification email request', async () => {
@@ -108,7 +111,7 @@ describe('Customer hub', () => {
       fireEvent.click(within(panel).getByRole('button', { name: 'Gửi email khôi phục' }));
       expect(await within(panel).findByText('Không thể gửi email khôi phục. Vui lòng thử lại.')).toBeTruthy();
       fireEvent.click(within(panel).getByRole('button', { name: 'Thử lại' }));
-      expect(await within(panel).findByText('Đã gửi email. Dán mã xác nhận trong email vào ô bên dưới.')).toBeTruthy();
+      expect(await within(panel).findByText('Đã gửi email. Mở liên kết hoặc nhập mã bên dưới.')).toBeTruthy();
     } finally {
       vi.mocked(fetch).mockImplementation(original);
     }
@@ -139,19 +142,21 @@ describe('Customer hub', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Mã bản quyền' }));
       const panel = screen.getByRole('region', { name: 'Khôi phục mã bản quyền' });
       fireEvent.click(within(panel).getByRole('button', { name: 'Gửi email khôi phục' }));
-      expect(await within(panel).findByText('Đã gửi email. Dán mã xác nhận trong email vào ô bên dưới.')).toBeTruthy();
+      expect(await within(panel).findByText('Đã gửi email. Mở liên kết hoặc nhập mã bên dưới.')).toBeTruthy();
       fireEvent.change(within(panel).getByLabelText('Mã xác nhận khôi phục'), { target: { value: 'recovery-action-token-0123456789abcdef' } });
       fireEvent.change(within(panel).getByLabelText('Mật khẩu xác nhận khôi phục'), { target: { value: 'current-password' } });
       fireEvent.click(within(panel).getByRole('button', { name: 'Xác nhận khôi phục' }));
       fireEvent.click(await screen.findByRole('button', { name: 'Khôi phục' }));
-      expect(await within(panel).findByText('Trạng thái khôi phục: Đang xử lý')).toBeTruthy();
-      expect(within(panel).queryByRole('button', { name: 'Nhận mã khôi phục' })).toBeNull();
+      await screen.findByText('Đang xử lý yêu cầu');
+      const tracking = within(screen.getByRole('dialog'));
+      expect(tracking.getByText('Khôi phục mã bản quyền', { selector: '.ant-modal-title' })).toBeTruthy();
+      expect(tracking.queryByRole('button', { name: 'Nhận mã khôi phục' })).toBeNull();
       expect(screen.queryByLabelText('Mã bản quyền đã cấp')).toBeNull();
       expect(screen.queryByText(recoveryCommandId)).toBeNull();
 
       confirmed = true;
-      await waitFor(() => expect(within(panel).getByRole('button', { name: 'Nhận mã khôi phục' })).toBeTruthy(), { timeout: 5_000 });
-      fireEvent.click(within(panel).getByRole('button', { name: 'Nhận mã khôi phục' }));
+      await waitFor(() => expect(tracking.getByRole('button', { name: 'Nhận mã khôi phục' })).toBeTruthy(), { timeout: 5_000 });
+      fireEvent.click(tracking.getByRole('button', { name: 'Nhận mã khôi phục' }));
       expect(await screen.findByLabelText('Mã bản quyền đã cấp')).toBeTruthy();
     } finally {
       vi.mocked(fetch).mockImplementation(original);
