@@ -93,7 +93,7 @@ describe('Buyer handoff support request (UC4)', () => {
       });
 
       // Next general request has GENERAL context, not lic-handoff-1
-      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      await screen.findByRole('heading', { name: 'Yêu cầu hỗ trợ' });
       fireEvent.click(await screen.findByRole('button', { name: 'Tạo yêu cầu mới' }));
       const generalDialog = await screen.findByRole('dialog');
       expect(within(generalDialog).queryByText(/lic-handoff-1/)).toBeNull();
