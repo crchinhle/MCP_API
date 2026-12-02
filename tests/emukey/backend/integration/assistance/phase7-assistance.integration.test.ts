@@ -250,7 +250,7 @@ describe('Phase 7 assistance PostgreSQL integration', () => {
     } finally { await app.close(); }
   });
 
-  it('enforces advertised file limits at the real multipart HTTP boundary', async () => {
+  it('accepts multipart uploads with zero, one, or multiple tags and enforces file limits', async () => {
     const providerId = '00000000-0000-4000-8000-000000000091';
     await client.query("INSERT INTO users(id,email,password_hash,display_name,role,status,organization_name,provider_chain_namespace) VALUES ($1,'upload@example.test','hash','Uploader','PROVIDER_ADMIN','ACTIVE','Uploader','upload')", [providerId]);
     const product = await client.query<{ id: string }>("INSERT INTO products(provider_user_id,code,name) VALUES ($1,'upload','Upload') RETURNING id", [providerId]);
@@ -266,16 +266,24 @@ describe('Phase 7 assistance PostgreSQL integration', () => {
     await app.init();
     try {
       expect((await request(app.getHttpServer() as Server).get('/knowledge/capabilities').expect(200)).body).toMatchObject({ maxFileBytes: 10_485_760, allowedMimeTypes: ['application/pdf', 'text/plain'] });
-      const upload = (bytes: number, logicalDocumentKey: string) => request(app.getHttpServer() as Server).post('/knowledge/documents')
-        .field('productId', product.rows[0]!.id).field('logicalDocumentKey', logicalDocumentKey).field('title', 'Upload guide').field('sourceType', 'TXT')
-        .attach('file', Buffer.alloc(bytes, 'a'), { filename: 'guide.txt', contentType: 'text/plain' });
+      const upload = (bytes: number, logicalDocumentKey: string, tags: string[] = []) => {
+        const form = request(app.getHttpServer() as Server).post('/knowledge/documents')
+          .field('productId', product.rows[0]!.id).field('logicalDocumentKey', logicalDocumentKey).field('title', 'Upload guide').field('sourceType', 'TXT');
+        for (const tag of tags) form.field('tags', tag);
+        return form.attach('file', Buffer.alloc(bytes, 'a'), { filename: 'guide.txt', contentType: 'text/plain' });
+      };
       expect((await upload(1_500_000, 'within-limit').expect(201)).body.status).toBe('READY');
+      const singleTag = await upload(64, 'single-tag', ['Cài đặt']).expect(201);
+      expect(singleTag.body).toMatchObject({ status: 'READY', tags: ['Cài đặt'] });
+      expect((await upload(64, 'multiple-tags', ['Cài đặt', 'Sử dụng']).expect(201)).body).toMatchObject({
+        status: 'READY', tags: ['Cài đặt', 'Sử dụng'],
+      });
       await upload(10_485_761, 'over-limit').expect(413);
       await request(app.getHttpServer() as Server).post('/knowledge/documents')
         .field('productId', product.rows[0]!.id).field('logicalDocumentKey', 'invalid-type').field('title', 'Invalid file').field('sourceType', 'TXT')
         .attach('file', Buffer.alloc(100, 'a'), { filename: 'guide.exe', contentType: 'application/octet-stream' }).expect(400);
-      expect(storage.put).toHaveBeenCalledTimes(1);
-      expect((await client.query('SELECT id FROM knowledge_documents WHERE product_id=$1', [product.rows[0]!.id])).rows).toHaveLength(1);
+      expect(storage.put).toHaveBeenCalledTimes(3);
+      expect((await client.query('SELECT id FROM knowledge_documents WHERE product_id=$1', [product.rows[0]!.id])).rows).toHaveLength(3);
     } finally { await app.close(); }
   });
 

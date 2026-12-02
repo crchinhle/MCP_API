@@ -1035,6 +1035,7 @@ CREATE TABLE chain_commands (
     status VARCHAR(30) NOT NULL DEFAULT 'PENDING',
     relayer_address VARCHAR(42),
     nonce BIGINT,
+    verified_historical_nonce BIGINT,
     signed_transaction TEXT,
     transaction_hash VARCHAR(66),
     receipt_status VARCHAR(20),
@@ -1279,10 +1280,17 @@ CREATE UNIQUE INDEX uq_chain_commands_tx_hash
 
 CREATE UNIQUE INDEX uq_chain_commands_relayer_nonce
     ON chain_commands (network, chain_id, lower(relayer_address), nonce)
-    WHERE relayer_address IS NOT NULL AND nonce IS NOT NULL AND NOT (
+    WHERE relayer_address IS NOT NULL AND nonce IS NOT NULL
+      AND verified_historical_nonce IS NULL AND NOT (
         status IN ('ABANDONED', 'SUPERSEDED') AND
         resolution_evidence_type = 'NONCE_RESERVATION_RELEASED'
     );
+
+ALTER TABLE chain_commands ADD CONSTRAINT ck_chain_commands_verified_historical_nonce
+    CHECK (verified_historical_nonce IS NULL OR (
+        relayer_address IS NOT NULL AND transaction_hash IS NOT NULL AND nonce IS NOT NULL
+        AND verified_historical_nonce >= 0 AND verified_historical_nonce < nonce
+    ));
 
 ALTER TABLE licenses
     ADD CONSTRAINT fk_licenses_pending_activation_command

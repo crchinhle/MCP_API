@@ -38,6 +38,7 @@ export interface ChainRelayerPort {
     nonce: number,
   ): Promise<PreparedChainTransaction>;
   receipt(transactionHash: string): Promise<ChainReceipt | null>;
+  confirmedTransactionNonce?(transactionHash: string, relayerAddress: string): Promise<number | null>;
 }
 
 export class ChainSubmissionUnknownError extends Error {

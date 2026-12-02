@@ -8,6 +8,7 @@ import {
   serializeTransaction,
   type Address,
   type Hex,
+  type Transaction,
   type TransactionReceipt,
 } from 'viem';
 
@@ -43,6 +44,7 @@ export interface ViemRelayerRpc {
     blockTag: 'pending';
   }): Promise<number>;
   getTransactionReceipt(input: { hash: Hex }): Promise<TransactionReceipt>;
+  getTransaction?(input: { hash: Hex }): Promise<Transaction>;
   sendRawTransaction(input: { serializedTransaction: Hex }): Promise<Hex>;
 }
 
@@ -182,6 +184,7 @@ export function encodeChainCommand(input: ChainCommandInput): Hex {
 
 export class ViemChainRelayer implements ChainRelayerPort {
   private readonly rpc: ViemRelayerRpc;
+  private readonly historyFallback?: Pick<ViemRelayerRpc, 'getTransaction' | 'getTransactionReceipt'>;
 
   constructor(private readonly options: ViemChainRelayerOptions) {
     if (options.rpc) {
@@ -205,8 +208,19 @@ export class ViemChainRelayer implements ChainRelayerPort {
       estimateGas: (input) => client.estimateGas(input),
       getTransactionCount: (input) => client.getTransactionCount(input),
       getTransactionReceipt: (input) => client.getTransactionReceipt(input),
+      getTransaction: (input) => client.getTransaction(input),
       sendRawTransaction: (input) => client.sendRawTransaction(input),
     };
+    if (options.fallbackRpcUrl && options.fallbackRpcUrl !== options.rpcUrl) {
+      const fallback = createPublicClient({
+        chain,
+        transport: createViemRpcTransport(options.fallbackRpcUrl),
+      });
+      this.historyFallback = {
+        getTransaction: (input) => fallback.getTransaction(input),
+        getTransactionReceipt: (input) => fallback.getTransactionReceipt(input),
+      };
+    }
   }
 
   async getSubmissionContext(input: ChainCommandInput) {
@@ -280,6 +294,29 @@ export class ViemChainRelayer implements ChainRelayerPort {
       }
       throw new ChainSubmissionUnknownError(transaction.transactionHash);
     }
+  }
+
+  async confirmedTransactionNonce(transactionHash: string, relayerAddress: string): Promise<number | null> {
+    const hash = transactionHash as Hex;
+    for (const rpc of [this.rpc, this.historyFallback]) {
+      if (!rpc?.getTransaction) continue;
+      try {
+        const [transaction, receipt] = await Promise.all([
+          rpc.getTransaction({ hash }),
+          rpc.getTransactionReceipt({ hash }),
+        ]);
+        if (transaction.blockHash && receipt.status === 'success' &&
+            receipt.blockHash === transaction.blockHash &&
+            receipt.blockNumber === transaction.blockNumber &&
+            transaction.hash.toLowerCase() === hash.toLowerCase() &&
+            receipt.transactionHash.toLowerCase() === hash.toLowerCase() &&
+            transaction.from.toLowerCase() === relayerAddress.toLowerCase() &&
+            transaction.chainId === this.options.chainId) return transaction.nonce;
+      } catch {
+        // An RPC can be missing historical data that another endpoint retains.
+      }
+    }
+    return null;
   }
 
   async receipt(transactionHash: string): Promise<ChainReceipt | null> {

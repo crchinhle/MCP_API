@@ -186,8 +186,8 @@ describe('customer durable license and device invariants without a local blockch
     licenseId = payment.licenseId!;
     // Persisted repository fixtures only: no RPC, relayer, or blockchain simulator.
     transactionHash = `0x${randomUUID().replaceAll('-', '').repeat(2)}`;
-    const relayerAddress = '0x0000000000000000000000000000000000000001';
-    const nonce = await commandRepository.reserveNonce(issueCommand, relayerAddress, 0);
+    const relayerAddress = `0x${issueCommand.replaceAll('-', '')}00000000`;
+    const nonce = await commandRepository.reserveNonce(issueCommand, relayerAddress, 68);
     await commandRepository.markPrepared(issueCommand, {
       network: NETWORK, nonce, relayerAddress, rawTransaction: '0x01', transactionHash,
     });
@@ -200,6 +200,36 @@ describe('customer durable license and device invariants without a local blockch
     if (redis) await redis.quit();
     if (pool) await pool.end();
     await Promise.all([postgres?.stop(), redisContainer?.stop()]);
+  });
+
+  it('releases a historical reservation only when the mined transaction used a lower nonce', async () => {
+    const historical = await pool.query<{ nonce: string; relayer_address: string }>(
+      'SELECT nonce, relayer_address FROM chain_commands WHERE id=$1',
+      [issueCommand],
+    );
+    const { nonce, relayer_address: address } = historical.rows[0]!;
+    const requested = Number(nonce);
+    const order = await commerce.createOrder(customer, randomUUID(), undefined, { planId });
+    await acceptTerms(order.id);
+    const checkout = await commerce.checkout(customer, order.id);
+    const clock = await pool.query<{ at: Date }>("SELECT statement_timestamp() + interval '1 second' AS at");
+    const paid = await commerce.ingestIpn({
+      amountVnd: order.priceVndSnapshot, eventId: randomUUID(),
+      occurredAt: clock.rows[0]!.at.toISOString(), providerReference: checkout.checkoutReference,
+    }, webhookSecret);
+    const allocate = (evidence?: { transactionHash: string; nonce: number }) =>
+      commandRepository.reserveNonce(paid.commandId!, address, requested, evidence);
+    // The RPC's pending nonce has not passed the historical reservation.
+    await expect(allocate()).rejects.toMatchObject({ message: 'CHAIN_NONCE_RESERVATION_UNVERIFIED', transactionHash });
+    await expect(allocate({ transactionHash, nonce: requested })).rejects.toThrow('CHAIN_NONCE_RESERVATION_UNVERIFIED');
+    await expect(allocate({ transactionHash: `0x${'99'.repeat(32)}`, nonce: 50 })).rejects.toThrow('CHAIN_NONCE_RESERVATION_UNVERIFIED');
+    await expect(allocate({ transactionHash, nonce: 50 })).resolves.toBe(68);
+    await expect(allocate()).resolves.toBe(68);
+    const unchanged = await pool.query(
+      'SELECT nonce, status, transaction_hash, verified_historical_nonce FROM chain_commands WHERE id=$1',
+      [issueCommand],
+    );
+    expect(unchanged.rows[0]).toEqual({ nonce, status: 'CONFIRMED', transaction_hash: transactionHash, verified_historical_nonce: '50' });
   });
 
   // Compatibility test for an explicitly supplied archived legacy APK. The

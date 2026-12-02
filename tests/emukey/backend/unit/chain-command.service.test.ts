@@ -7,7 +7,7 @@ import {
   type ChainRelayerPort,
   type PreparedChainTransaction,
 } from '../../../../EmuKey/backend/src/modules/blockchain/application/ports/chain-relayer.port.js';
-import type { ChainCommandRepository } from '../../../../EmuKey/backend/src/modules/blockchain/infrastructure/chain-command.repository.js';
+import { UnverifiedNonceReservationError, type ChainCommandRepository } from '../../../../EmuKey/backend/src/modules/blockchain/infrastructure/chain-command.repository.js';
 
 const transaction: PreparedChainTransaction = {
   network: 'sepolia',
@@ -44,6 +44,36 @@ const preparedCommand = {
 };
 
 describe('ChainCommandService durable submission handling', () => {
+  it.each([50, 68, null])('checks historical nonce evidence and only signs with the RPC nonce when verified: %s', async (historicalNonce) => {
+    const oldHash = `0x${'44'.repeat(32)}`;
+    const current = { ...transaction, nonce: 68 };
+    const repository = {
+      claimNext: vi.fn().mockResolvedValue(command),
+      reserveNonce: vi.fn().mockRejectedValueOnce(new UnverifiedNonceReservationError(oldHash)).mockResolvedValueOnce(68),
+      markPrepared: vi.fn().mockResolvedValue({ ...preparedCommand, nonce: 68 }),
+      markSubmitted: vi.fn(),
+      markFailure: vi.fn(),
+    };
+    const relayer = {
+      getSubmissionContext: vi.fn().mockResolvedValue({ pendingNonce: 68, relayerAddress: current.relayerAddress }),
+      confirmedTransactionNonce: vi.fn().mockResolvedValue(historicalNonce),
+      prepare: vi.fn().mockResolvedValue(current), broadcast: vi.fn(), receipt: vi.fn(),
+    };
+    const service = new ChainCommandService(repository as unknown as ChainCommandRepository, relayer, {} as ActivationEnvelopePort);
+    await service.processNext('worker');
+    expect(relayer.confirmedTransactionNonce).toHaveBeenCalledWith(oldHash, current.relayerAddress);
+    if (historicalNonce === 50) {
+      expect(repository.reserveNonce).toHaveBeenLastCalledWith(command.commandId, current.relayerAddress, 68, { transactionHash: oldHash, nonce: 50 });
+      expect(relayer.broadcast).toHaveBeenCalledWith(current);
+      expect(repository.markFailure).not.toHaveBeenCalled();
+    } else {
+      expect(repository.reserveNonce).toHaveBeenCalledTimes(1);
+      expect(relayer.prepare).not.toHaveBeenCalled();
+      expect(relayer.broadcast).not.toHaveBeenCalled();
+      expect(repository.markFailure).toHaveBeenCalledWith(command.commandId, 1, 'CHAIN_NONCE_RESERVATION_UNVERIFIED');
+    }
+  });
+
   it.each(['ISSUE_LICENSE', 'ROTATE_KEY'])('submits %s from validated durable provider material without Redis', async (commandType) => {
     const key = { commitment: `0x${'44'.repeat(32)}`, keyVersion: 1 };
     const issued = { ...command, commandType, payload: { activationCommitment: key.commitment, keyVersion: key.keyVersion } };

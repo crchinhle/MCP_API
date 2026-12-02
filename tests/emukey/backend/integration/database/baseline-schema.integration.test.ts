@@ -11,7 +11,7 @@ import {
 import { Client } from 'pg';
 import { verify } from 'argon2';
 
-import { verifyBaselineDatabase } from '../../../../../EmuKey/backend/src/platform/database/verify-baseline-database.js';
+import { LEGACY_RELAYER_NONCE_INDEX, verifyBaselineDatabase } from '../../../../../EmuKey/backend/src/platform/database/verify-baseline-database.js';
 
 describe('account-linked Customer PostgreSQL baseline', () => {
   let container: StartedPostgreSqlContainer;
@@ -47,6 +47,35 @@ describe('account-linked Customer PostgreSQL baseline', () => {
   it('ships one SQL source for the final schema and demo seed', async () => {
     const files = await readdir(resolve(process.cwd(), 'database'), { recursive: true });
     expect(files.filter((name) => name.endsWith('.sql'))).toEqual(['schema.sql']);
+  });
+
+  it('rehearses and applies the historical nonce upgrade on a database with chain commands', async () => {
+    await database.query('CREATE DATABASE emukey_historical_nonce_migration');
+    const url = new URL(container.getConnectionUri());
+    url.pathname = '/emukey_historical_nonce_migration';
+    const isolated = new Client({ connectionString: url.toString() });
+    await isolated.connect();
+    const run = promisify(execFile);
+    const entrypoint = resolve(process.cwd(), 'dist/entrypoints/database/migrate.js');
+    const env = { ...process.env, NODE_ENV: 'test', DATABASE_URL: url.toString() };
+    try {
+      const schema = await readDatabaseSql({ demo: true });
+      await isolated.query(`BEGIN; SET LOCAL emukey.seed_environment='development'; ${transactionBody(schema, 'schema.sql')} COMMIT;`);
+      await isolated.query('ALTER TABLE chain_commands DROP COLUMN verified_historical_nonce');
+      await isolated.query(LEGACY_RELAYER_NONCE_INDEX);
+      const commands = () => isolated.query('SELECT id, nonce, status, transaction_hash FROM chain_commands ORDER BY id');
+      const original = (await commands()).rows;
+      expect(original.length).toBeGreaterThan(0);
+      expect((await run(process.execPath, [entrypoint], { env })).stdout).toContain('REHEARSAL_ROLLED_BACK');
+      expect((await verifyBaselineDatabase(isolated)).missingCriticalColumns).toContain('chain_commands.verified_historical_nonce');
+      expect((await run(process.execPath, [entrypoint, '--apply'], { env })).stdout).toContain('HISTORICAL_NONCE_SCHEMA_UPGRADED');
+      expect(await verifyBaselineDatabase(isolated)).toMatchObject({ matchesBaseline: true });
+      expect((await commands()).rows).toEqual(original);
+      expect((await run(process.execPath, [entrypoint, '--apply'], { env })).stdout).toContain('ALREADY_CURRENT');
+    } finally {
+      await isolated.end();
+      await database.query('DROP DATABASE emukey_historical_nonce_migration');
+    }
   });
 
   it('archives only recognized legacy metadata without losing rows and rehearses with rollback', async () => {

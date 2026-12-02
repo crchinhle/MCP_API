@@ -5,8 +5,11 @@ import {
   type ChainRelayerPort,
   type PreparedChainTransaction,
 } from './ports/chain-relayer.port.js';
-import type { ChainCommandRepository } from '../infrastructure/chain-command.repository.js';
-import type { ChainCommandRecord } from '../infrastructure/chain-command.repository.js';
+import {
+  UnverifiedNonceReservationError,
+  type ChainCommandRepository,
+  type ChainCommandRecord,
+} from '../infrastructure/chain-command.repository.js';
 import type { ActivationEnvelopeRecoveryService } from './activation-envelope-recovery.service.js';
 import type { ProviderHandoffService } from '../../licensing/application/provider-handoff.service.js';
 
@@ -159,7 +162,7 @@ export class ChainCommandService {
     if (nonce === null || !relayerAddress) {
       const context = await this.relayer.getSubmissionContext(input);
       relayerAddress = context.relayerAddress;
-      nonce = await this.repository.reserveNonce(
+      nonce = await this.reserveNonce(
         command.commandId,
         relayerAddress,
         context.pendingNonce,
@@ -176,9 +179,25 @@ export class ChainCommandService {
     );
   }
 
+  private async reserveNonce(commandId: string, relayerAddress: string, pendingNonce: number) {
+    try {
+      return await this.repository.reserveNonce(commandId, relayerAddress, pendingNonce);
+    } catch (error) {
+      if (!(error instanceof UnverifiedNonceReservationError) ||
+          !error.transactionHash || !this.relayer.confirmedTransactionNonce) throw error;
+      const nonce = await this.relayer.confirmedTransactionNonce(error.transactionHash, relayerAddress);
+      if (nonce === null || nonce >= pendingNonce) throw error;
+      return this.repository.reserveNonce(commandId, relayerAddress, pendingNonce, {
+        transactionHash: error.transactionHash, nonce,
+      });
+    }
+  }
+
   private requirePrepared(
     command: ChainCommandRecord,
   ): PreparedChainTransaction {
+    if (command.verifiedHistoricalNonce !== undefined)
+      throw new Error('CHAIN_HISTORICAL_NONCE_MISMATCH');
     if (
       command.nonce === null ||
       !command.relayerAddress ||

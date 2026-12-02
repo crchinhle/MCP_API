@@ -30,6 +30,13 @@ export interface ChainCommandRecord {
   signedTransaction: string | null;
   status: ChainCommandStatus;
   transactionHash: string | null;
+  verifiedHistoricalNonce?: number;
+}
+
+export class UnverifiedNonceReservationError extends Error {
+  constructor(readonly transactionHash: string | null) {
+    super('CHAIN_NONCE_RESERVATION_UNVERIFIED');
+  }
 }
 
 function mapCommand(row: Record<string, unknown>): ChainCommandRecord {
@@ -46,6 +53,7 @@ function mapCommand(row: Record<string, unknown>): ChainCommandRecord {
     payload: row.payload as Record<string, unknown>,
     payloadHash: `0x${hash.toString('hex')}`,
     nonce: row.nonce === null ? null : Number(row.nonce),
+    ...(row.verified_historical_nonce == null ? {} : { verifiedHistoricalNonce: Number(row.verified_historical_nonce) }),
     receiptStatus:
       typeof row.receipt_status === 'string'
         ? (row.receipt_status as ChainCommandRecord['receiptStatus'])
@@ -293,6 +301,7 @@ export class ChainCommandRepository {
     id: string,
     relayerAddress: string,
     suggestedNonce: number,
+    evidence?: { transactionHash: string; nonce: number },
   ): Promise<number> {
     if (!Number.isSafeInteger(suggestedNonce) || suggestedNonce < 0) {
       throw new Error('INVALID_RELAYER_NONCE');
@@ -322,16 +331,34 @@ export class ChainCommandRepository {
         throw new Error('CHAIN_RELAYER_CHANGED_AFTER_NONCE_RESERVATION');
       }
       if (row.nonce !== null) return Number(row.nonce);
+      const historical = await client.query<{ id: string; transaction_hash: string | null }>(
+        `SELECT id, transaction_hash FROM chain_commands
+         WHERE network=$1 AND chain_id=$2 AND lower(relayer_address)=lower($3)
+           AND nonce=$4 AND status='CONFIRMED' AND verified_historical_nonce IS NULL
+         FOR UPDATE`,
+        [row.network, row.chain_id, relayerAddress, suggestedNonce],
+      );
+      const blocker = historical.rows[0];
+      if (blocker) {
+        if (!evidence || evidence.transactionHash !== blocker.transaction_hash ||
+            !Number.isSafeInteger(evidence.nonce) || evidence.nonce < 0 || evidence.nonce >= suggestedNonce) {
+          throw new UnverifiedNonceReservationError(blocker.transaction_hash);
+        }
+        await client.query(
+          'UPDATE chain_commands SET verified_historical_nonce=$2, updated_at=now() WHERE id=$1',
+          [blocker.id, evidence.nonce],
+        );
+      }
       const reserved = await client.query<{ nonce: string }>(
-        // The partial unique index still owns every reserved nonce except a
-        // definitively released unsigned reservation. Higher imported values
-        // cannot move the RPC nonce past the first available slot.
+        // Match the partial unique index. Do not allocate past unverified
+        // historical commands the RPC has not observed at their stored nonce.
         `WITH occupied AS (
-           SELECT nonce
+           SELECT nonce, status
            FROM chain_commands
            WHERE network = $2 AND chain_id = $3
              AND lower(relayer_address) = lower($5)
              AND nonce BETWEEN $4::bigint AND $6::bigint
+             AND verified_historical_nonce IS NULL
              AND NOT (status IN ('ABANDONED', 'SUPERSEDED')
                AND resolution_evidence_type = 'NONCE_RESERVATION_RELEASED')
          ), candidates AS (
@@ -342,6 +369,10 @@ export class ChainCommandRepository {
            SELECT MIN(candidate.nonce) AS value
            FROM candidates candidate
            WHERE NOT EXISTS (SELECT 1 FROM occupied WHERE nonce = candidate.nonce)
+             AND NOT EXISTS (
+               SELECT 1 FROM occupied
+               WHERE status = 'CONFIRMED' AND nonce < candidate.nonce
+             )
          )
          UPDATE chain_commands
          SET relayer_address = $5, nonce = next_nonce.value, updated_at = now()
@@ -350,7 +381,7 @@ export class ChainCommandRepository {
          RETURNING nonce`,
         [id, row.network, row.chain_id, suggestedNonce, relayerAddress, Number.MAX_SAFE_INTEGER],
       );
-      if (!reserved.rows[0]) throw new Error('RELAYER_NONCE_EXHAUSTED');
+      if (!reserved.rows[0]) throw new UnverifiedNonceReservationError(null);
       return Number(reserved.rows[0].nonce);
     });
   }
@@ -518,6 +549,7 @@ export class ChainCommandRepository {
       const result = await client.query<Record<string, unknown>>(
         `WITH candidate AS (
            SELECT id FROM chain_commands WHERE status = $2
+             AND verified_historical_nonce IS NULL
              AND (NOT $3::boolean OR receipt_status IS DISTINCT FROM 'SUCCESS')
              AND (NOT $3::boolean OR receipt_checked_at IS NULL
                OR receipt_checked_at <= now() - interval '15 seconds')

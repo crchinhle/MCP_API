@@ -31,6 +31,8 @@ const EXPECTED_TABLES = [
 const EXPECTED_EXTENSIONS = ['citext', 'pgcrypto', 'vector'] as const;
 
 const EXPECTED_CRITICAL_CONSTRAINTS = {
+  ck_chain_commands_verified_historical_nonce:
+    'CHECK (verified_historical_nonce IS NULL OR relayer_address IS NOT NULL AND transaction_hash IS NOT NULL AND nonce IS NOT NULL AND verified_historical_nonce >= 0 AND verified_historical_nonce < nonce)',
   ck_license_devices_ref:
     "CHECK (octet_length(device_ref::text) >= 1 AND octet_length(device_ref::text) <= 128)",
   ck_license_devices_signer_address:
@@ -61,6 +63,9 @@ const EXPECTED_CRITICAL_CONSTRAINTS = {
     'FOREIGN KEY (payment_attempt_id, order_id) REFERENCES payment_attempts(id, order_id) ON DELETE RESTRICT',
 } as const;
 
+export const LEGACY_RELAYER_NONCE_INDEX =
+  "CREATE UNIQUE INDEX uq_chain_commands_relayer_nonce ON public.chain_commands USING btree (network, chain_id, lower((relayer_address)::text), nonce) WHERE ((relayer_address IS NOT NULL) AND (nonce IS NOT NULL) AND (NOT (((status)::text = ANY ((ARRAY['ABANDONED'::character varying, 'SUPERSEDED'::character varying])::text[])) AND ((resolution_evidence_type)::text = 'NONCE_RESERVATION_RELEASED'::text))))";
+
 const EXPECTED_CRITICAL_INDEXES = {
   chain_indexer_checkpoints_pkey:
     'CREATE UNIQUE INDEX chain_indexer_checkpoints_pkey ON public.chain_indexer_checkpoints USING btree (network, chain_id, contract_address)',
@@ -71,7 +76,7 @@ const EXPECTED_CRITICAL_INDEXES = {
   uq_chain_commands_tx_hash:
     'CREATE UNIQUE INDEX uq_chain_commands_tx_hash ON public.chain_commands USING btree (network, chain_id, lower((transaction_hash)::text)) WHERE (transaction_hash IS NOT NULL)',
   uq_chain_commands_relayer_nonce:
-    "CREATE UNIQUE INDEX uq_chain_commands_relayer_nonce ON public.chain_commands USING btree (network, chain_id, lower((relayer_address)::text), nonce) WHERE ((relayer_address IS NOT NULL) AND (nonce IS NOT NULL) AND (NOT (((status)::text = ANY ((ARRAY['ABANDONED'::character varying, 'SUPERSEDED'::character varying])::text[])) AND ((resolution_evidence_type)::text = 'NONCE_RESERVATION_RELEASED'::text))))",
+    LEGACY_RELAYER_NONCE_INDEX.replace('(nonce IS NOT NULL) AND', '(nonce IS NOT NULL) AND (verified_historical_nonce IS NULL) AND'),
   uq_chain_commands_one_forward_mutation:
     "CREATE UNIQUE INDEX uq_chain_commands_one_forward_mutation ON public.chain_commands USING btree (license_id) WHERE (((status)::text = ANY ((ARRAY['PENDING'::character varying, 'SUBMITTED'::character varying, 'RETRYABLE_FAILED'::character varying])::text[])) AND ((command_type)::text <> 'SYNC_DEVICE_COUNT'::text))",
   uq_chain_commands_current_issue_order:
@@ -192,6 +197,12 @@ const EXPECTED_CRITICAL_COLUMNS = {
     isNullable: 'NO',
   },
   'chain_commands.nonce': {
+    dataType: 'bigint',
+    expression: null,
+    isGenerated: 'NEVER',
+    isNullable: 'YES',
+  },
+  'chain_commands.verified_historical_nonce': {
     dataType: 'bigint',
     expression: null,
     isGenerated: 'NEVER',

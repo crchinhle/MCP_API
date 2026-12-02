@@ -36,6 +36,28 @@ const input: ChainCommandInput = {
 };
 
 describe('ViemChainRelayer', () => {
+  it('proves a historical nonce only from a matching mined transaction and successful receipt', async () => {
+    const hash = `0x${'11'.repeat(32)}`;
+    const blockHash = `0x${'22'.repeat(32)}`;
+    const from = '0x0000000000000000000000000000000000001337';
+    const transaction = { hash, from, blockHash, blockNumber: 100n, chainId: input.chainId, nonce: 50 };
+    const receipt = { transactionHash: hash, status: 'success', blockHash, blockNumber: 100n };
+    const rpc = {
+      getTransaction: vi.fn().mockResolvedValue(transaction),
+      getTransactionReceipt: vi.fn().mockResolvedValue(receipt),
+    };
+    const relayer = new ViemChainRelayer({
+      chainId: input.chainId, network: input.network, rpcUrl: 'http://127.0.0.1:8545',
+      rpc: rpc as unknown as ViemRelayerRpc, signer: { publicAddress: vi.fn(), sign: vi.fn() },
+    });
+    await expect(relayer.confirmedTransactionNonce(hash, from)).resolves.toBe(50);
+    await expect(relayer.confirmedTransactionNonce(hash, input.contractAddress)).resolves.toBeNull();
+    rpc.getTransactionReceipt.mockResolvedValueOnce({ ...receipt, blockNumber: 101n });
+    await expect(relayer.confirmedTransactionNonce(hash, from)).resolves.toBeNull();
+    rpc.getTransactionReceipt.mockRejectedValueOnce(new Error('not found'));
+    await expect(relayer.confirmedTransactionNonce(hash, from)).resolves.toBeNull();
+  });
+
   it('reserves a nonce for namespace issuance only on the separately configured registry', async () => {
     const account = privateKeyToAccount(`0x${'42'.repeat(32)}`);
     const rpc = { getChainId: vi.fn().mockResolvedValue(input.chainId), getTransactionCount: vi.fn().mockResolvedValue(1) } as unknown as ViemRelayerRpc;

@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import { IsArray, IsIn, IsInt, IsOptional, IsString, IsUUID, Length, Matches, Max, Min } from 'class-validator';
 
 export class KnowledgeCapabilitiesDto {
@@ -24,7 +24,13 @@ export class CreateKnowledgeDocumentDto {
   @ApiProperty({ enum: ['FAQ', 'PDF', 'TXT'] }) @IsIn(['FAQ', 'PDF', 'TXT']) sourceType!: 'FAQ' | 'PDF' | 'TXT';
   @ApiProperty({ maxLength: 255 }) @IsString() @Length(1, 255) title!: string;
   @ApiPropertyOptional({ maxLength: 500 }) @IsOptional() @IsString() @Length(1, 500) summary?: string;
-  @ApiPropertyOptional({ type: String, isArray: true }) @IsOptional() @IsArray() @IsString({ each: true }) tags?: string[];
+  @ApiPropertyOptional({ type: String, isArray: true })
+  // Multipart supplies a string when the form contains just one occurrence.
+  @Transform(({ value }: { value: unknown }) => typeof value === 'string' ? [value] : value, { toClassOnly: true })
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  tags?: string[];
   @ApiPropertyOptional({ type: String, isArray: true }) @IsOptional() @IsArray() @IsString({ each: true }) chunks?: string[];
   @ApiPropertyOptional({ minimum: 1, maximum: 100 }) @IsOptional() @IsInt() @Min(1) @Max(100) version?: number;
 }
