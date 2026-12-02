@@ -121,7 +121,7 @@ export function PaymentHistorySection({
           ]}
         />
         <DatePicker.RangePicker
-          {...(isSystem ? { placeholder: ['Từ ngày', 'Đến ngày'] as [string, string] } : {})}
+          placeholder={['Từ ngày', 'Đến ngày']}
           prevIcon="−"
           nextIcon="+"
           superPrevIcon="−−"

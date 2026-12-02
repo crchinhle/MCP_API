@@ -45,6 +45,18 @@ details[open] > summary::before { content: '−'; }
   color: var(--muted);
 }
 
+.ant-picker-range .ant-picker-range-separator {
+  width: auto;
+  min-width: 32px;
+  margin-inline: 8px;
+  padding-inline: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
 h1,
 h2,
 p {
@@ -569,7 +581,7 @@ a {
 .provider-license-toolbar .provider-license-search { flex: 0 1 42%; min-width: 240px; }
 .provider-license-toolbar > .ant-select { flex: 1 1 200px; }
 .provider-license-advanced { flex: 1 1 220px; min-width: 0; }
-.provider-license-advanced summary { min-height: 40px; display: list-item; padding: 8px 12px; color: var(--text-secondary); cursor: pointer; }
+.provider-license-advanced summary { min-height: 44px; display: inline-flex; align-items: center; gap: 6px; padding: 0 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text-secondary); cursor: pointer; }
 .provider-license-advanced .ant-select { width: 100%; margin-top: 8px; }
 .provider-license-results { margin: 0 0 16px; color: var(--text-secondary); font-size: 13px; }
 .provider-license-table { min-width: 0; max-width: 100%; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--surface); }
@@ -1114,10 +1126,10 @@ a {
   text-align: left;
 }
 
-.buyer-orders-table th:nth-child(1) { width: 20%; }
-.buyer-orders-table th:nth-child(3) { width: 180px; text-align: right; }
-.buyer-orders-table th:nth-child(4) { width: 200px; }
-.buyer-orders-table th:nth-child(5) { width: 248px; }
+.buyer-orders-table th:nth-child(1) { width: 175px; }
+.buyer-orders-table th:nth-child(3) { width: 145px; text-align: right; }
+.buyer-orders-table th:nth-child(4) { width: 245px; }
+.buyer-orders-table th:nth-child(5) { width: 270px; }
 
 .buyer-orders-table td {
   height: 52px;
@@ -1126,7 +1138,16 @@ a {
   border-top: 1px solid var(--border);
   border-bottom: 1px solid var(--border);
   background: var(--surface);
-  white-space: nowrap;
+  vertical-align: middle;
+}
+
+.buyer-orders-table .table-status-cell p {
+  margin: 4px 0 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.4;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .buyer-orders-table td:first-child { border-left: 1px solid var(--border); }
@@ -1235,10 +1256,9 @@ a {
   font-family: 'IBM Plex Mono', monospace;
   font-size: 12px;
 }
-.buyer-orders-money { text-align: right; font-family: 'IBM Plex Mono', monospace; }
-.buyer-orders-actions { display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; min-width: 208px; }
+.buyer-orders-money { text-align: right; font-family: 'IBM Plex Mono', monospace; white-space: nowrap; }
+.buyer-orders-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
 .buyer-orders-actions .ant-btn { flex: 0 0 auto; height: 36px; padding: 0 12px; white-space: nowrap; }
-.buyer-orders-actions .ant-btn:first-child { min-width: 112px; }
 
 @media (max-width: 760px) {
   .buyer-orders-header { padding: 0 16px; }
@@ -2466,15 +2486,7 @@ a {
 }
 
 .auth-brand .brand-wordmark {
-  gap: 10px;
   color: var(--text);
-}
-
-.auth-brand .brand-wordmark::before {
-  content: '';
-  width: 34px;
-  height: 34px;
-  background: url('/icons/emukey.svg') center / contain no-repeat;
 }
 
 .auth-card {
@@ -2629,6 +2641,7 @@ a {
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 14px 24px;
+  margin-bottom: 24px;
 }
 
 .catalog-hero h1 {
@@ -3964,12 +3977,12 @@ a {
   padding: 28px;
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 16px;
   align-self: start;
 }
 
 .profile-summary h2 {
-  margin: 0 0 16px;
+  margin: 0;
   font-size: 20px;
   font-weight: 600;
 }
@@ -3978,7 +3991,7 @@ a {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  margin-bottom: 16px;
+  margin-bottom: 14px;
 }
 
 .profile-field-label {
@@ -3998,8 +4011,8 @@ a {
 }
 
 .profile-summary .fact-list {
-  gap: 16px;
-  margin-bottom: 16px;
+  gap: 14px;
+  margin-bottom: 0;
 }
 
 .profile-immutable-hint {
@@ -4807,7 +4820,7 @@ a {
 .buyer-support {
   width: min(100%, 1320px);
   margin-inline: auto;
-  padding: 32px clamp(16px, 4vw, 52px) 48px;
+  padding: 32px clamp(16px, 4vw, 52px) 88px;
 }
 
 .buyer-support .workspace-page-header { margin-bottom: 20px; gap: 12px 20px; }
