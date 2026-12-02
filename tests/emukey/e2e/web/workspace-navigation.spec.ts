@@ -241,8 +241,8 @@ for (const width of [390, 1280]) {
       : { json: [] }));
       await page.goto(path);
       await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
-      // Verification explains the lookup boundary; other pages keep compact headers.
-      await expect(page.locator('h1 + p, .auth-card > p')).toHaveCount(path === '/verify' ? 1 : 0);
+      // The home, catalog and verification pages introduce their purpose.
+      await expect(page.locator('h1 + p, .auth-card > p')).toHaveCount(['/', '/catalog', '/verify'].includes(path) ? 1 : 0);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
   });
   }

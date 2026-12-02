@@ -144,8 +144,8 @@ test('login email and password controls have matching dimensions', async ({ page
     const email = page.getByLabel('Email', { exact: true });
     const password = page.getByLabel('Mật khẩu', { exact: true });
     await expect(email).toBeVisible();
-    const emailBox = await email.boundingBox();
-    const passwordBox = await password.locator('..').boundingBox();
+    const emailBox = await page.locator('.ant-input-affix-wrapper').filter({ has: email }).boundingBox();
+    const passwordBox = await page.locator('.ant-input-affix-wrapper').filter({ has: password }).boundingBox();
     expect(Math.abs(emailBox!.width - passwordBox!.width)).toBeLessThanOrEqual(1);
     expect(Math.abs(emailBox!.height - passwordBox!.height)).toBeLessThanOrEqual(1);
     await expect(page.getByText('Bảo mật phiên đăng nhập và giới hạn thử sai được bật.')).toHaveCount(0);
