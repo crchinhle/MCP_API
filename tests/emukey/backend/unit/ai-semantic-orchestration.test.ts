@@ -49,4 +49,71 @@ describe('Semantic question understanding drives production orchestration', () =
     const { ai } = setup({ requestedFields: ['COMPATIBILITY'] });
     expect(await ai.answer({ question: 'chạy được trên mac không?' })).toMatchObject({ outcome: 'NO_SOURCES', grounded: false });
   });
+  it.each([
+    ['Hướng dẫn tôi sử dụng góiemukey desktop', 'Hướng dẫn tải sử dụng EmuKey Desktop'],
+    ['Hướng dẫn tôi sử dụng gói EmuKey Desktop', 'Hướng dẫn tải sử dụng EmuKey Desktop'],
+    ['Mình mới mua gói EmuKey Desktop, bắt đầu thế nào?', 'Cách bắt đầu cài đặt kích hoạt sử dụng EmuKey Desktop'],
+  ])('cites the published Help setup steps for %s', async (question, searchQuery) => {
+    const { ai, gateway, catalog, knowledge } = setup({
+      intent: 'USAGE_GUIDANCE',
+      searchQuery,
+      productReference: 'EmuKey Desktop',
+    });
+    const content = 'Tải bộ cài đặt chính thức từ trang sản phẩm, tiến hành thiết lập theo trình hướng dẫn và áp dụng License Key được cấp sau khi thanh toán.';
+    const guide = {
+      id: 'setup-chunk',
+      documentId: 'desktop-guide',
+      documentTitle: 'Hướng dẫn cài đặt và sử dụng EmuKey Desktop',
+      documentVersion: 1,
+      chunkIndex: 1,
+      content,
+    };
+    catalog.search.mockResolvedValue([]);
+    knowledge.search.mockResolvedValue([guide]);
+    gateway.answerGrounded.mockImplementation(async ({ sources }) => ({
+      answer: '',
+      grounded: true,
+      citedSourceIds: [guide.id],
+      evidence: [{ sourceId: guide.id, quote: sources[0].content }],
+    }));
+    const result = await ai.answer({ question });
+    expect(result).toMatchObject({
+      outcome: 'ANSWERED',
+      grounded: true,
+      answer: [
+        '1. Tải bộ cài đặt chính thức từ trang sản phẩm.',
+        '2. Tiến hành thiết lập theo trình hướng dẫn.',
+        '3. Áp dụng License Key được cấp sau khi thanh toán.',
+      ].join('\n'),
+      citationDetails: [{ documentId: guide.documentId, excerpt: content }],
+    });
+    expect(await ai.isCurrent(result, question)).toBe(true);
+  });
+  it.each([
+    'Cách sao lưu EmuKey Desktop?',
+    'Cách xử lý lỗi E991 trong EmuKey Desktop?',
+  ])('keeps explicit requirements when the retrieval query omits them: %s', async (question) => {
+    const { ai, gateway, catalog, knowledge } = setup({
+      intent: 'USAGE_GUIDANCE',
+      searchQuery: 'Hướng dẫn sử dụng EmuKey Desktop',
+      productReference: 'EmuKey Desktop',
+    });
+    const guide = {
+      id: 'setup-chunk',
+      documentId: 'desktop-guide',
+      documentTitle: 'Hướng dẫn cài đặt EmuKey Desktop',
+      documentVersion: 1,
+      chunkIndex: 0,
+      content: 'Tải bộ cài đặt EmuKey Desktop từ trang sản phẩm và chạy trình hướng dẫn.',
+    };
+    catalog.search.mockResolvedValue([]);
+    knowledge.search.mockResolvedValue([guide]);
+    gateway.answerGrounded.mockResolvedValue({
+      answer: '',
+      grounded: true,
+      citedSourceIds: [guide.id],
+      evidence: [{ sourceId: guide.id, quote: guide.content }],
+    });
+    expect(await ai.answer({ question })).toMatchObject({ outcome: 'NO_SOURCES', grounded: false });
+  });
 });

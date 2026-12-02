@@ -129,5 +129,7 @@ describe('AI advisor safety and orchestration', () => {
     expect(value).not.toContain('abc123'); expect(value).not.toContain('abc.def.xyz'); expect(value).not.toContain('AAAA-BBBB');
     expect(redactSecrets('password is mySecret123; access token abc.def.ghi')).not.toMatch(/mySecret123|abc\.def\.ghi/);
     expect(redactSecrets('mật khẩu là MatKhau123')).not.toContain('MatKhau123');
+    expect(redactSecrets('License Key là secret123; activation key: demo123')).toBe('License Key [REDACTED]; activation key [REDACTED]');
+    expect(redactSecrets('Áp dụng License Key được cấp sau khi thanh toán.')).toBe('Áp dụng License Key được cấp sau khi thanh toán.');
   });
 });

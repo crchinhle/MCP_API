@@ -132,7 +132,12 @@ export function redactSecrets(value: string): string {
   return value
     .replace(/\bBearer\s+\S+/gi, 'Bearer [REDACTED]')
     .replace(
-      /((?:password|mat khau|mật khẩu|api[_ -]?key|access[_ -]?token|license\s*key|activation\s*key))(?:\s*[:=]\s*|\s+(?:(?:is|là|la)\s+)?)[^\s;,]+/gi,
+      /(password|mat khau|mật khẩu|api[_ -]?key|access[_ -]?token)(?:\s*[:=]\s*|\s+(?:(?:is|là|la)\s+)?)[^\s;,]+/gi,
+      '$1 [REDACTED]',
+    )
+    // Published guides can refer to an issued key without including its value.
+    .replace(
+      /((?:license|activation)\s*key)(?:\s*[:=]\s*|\s+(?!được\s+cấp\b)(?:(?:is|là|la)\s+)?)[^\s;,]+/gi,
       '$1 [REDACTED]',
     )
     .replace(/\b[A-Za-z0-9]{4,}(?:-[A-Za-z0-9]{4,}){3,}\b/g, '[REDACTED]');
@@ -158,6 +163,25 @@ export function boundedHistory(turns: AiTurn[] = []): AiTurn[] {
     });
   }
   return result;
+}
+
+const guideAction = String.raw`(?:tải|tiến hành|áp dụng|mở|chạy|cài đặt|khởi động|nhập|kích hoạt|xác nhận|lưu)\s`;
+const guideActionStart = new RegExp(`^${guideAction}`, 'iu');
+const guideStepSeparator = new RegExp(
+  String.raw`(?:[,;]\s*|\s+và\s+|(?<=[.!?])\s+)(?=${guideAction})`,
+  'iu',
+);
+
+function formatUsageGuidance(quotes: string[]): string {
+  const steps = quotes.flatMap((quote) => quote.trim().split(guideStepSeparator));
+  if (steps.length < 2 || steps.some((step) => !guideActionStart.test(step)))
+    return quotes.join('\n\n');
+  return steps
+    .map((step, index) => {
+      const action = step.charAt(0).toUpperCase() + step.slice(1);
+      return `${index + 1}. ${action}${/[.!?]$/.test(action) ? '' : '.'}`;
+    })
+    .join('\n');
 }
 
 export class AiAdvisorService {
@@ -752,6 +776,14 @@ export class AiAdvisorService {
         ...(scopedProducts.length ? { productIds: scopedProducts } : {}),
         ...(planIds?.length ? { planIds } : {}),
       });
+      // A rewritten query can broaden retrieval but cannot add required topics.
+      const normalizedQuestion = normalize(question);
+      const normalizedRetrievalQuestion = normalize(retrievalQuestion);
+      const exactCodes =
+        `${normalizedQuestion} ${normalizedRetrievalQuestion}`.match(
+          /\b[a-z]{1,5}[-_]?\d{2,}\b/g,
+        ) ?? [];
+      const terms = normalizedRetrievalQuestion.match(/[a-z0-9]{3,}/g) ?? [];
       const verified = evidence.flatMap((e) => {
         const source = sources.find((s) => s.id === e.sourceId);
         if (
@@ -780,9 +812,6 @@ export class AiAdvisorService {
           )
         )
           return [];
-        const normalizedQuestion = normalize(
-          understanding ? retrievalQuestion : question,
-        );
         const normalizedQuote = normalize(e.quote);
         const topicChecks: Array<[RegExp, RegExp]> = [
           [/\bcai dat\b/, /\bcai dat\b|\bbo cai\b|\binstall(?:ation)?\b/],
@@ -798,15 +827,9 @@ export class AiAdvisorService {
           )
         )
           return [];
-        const exactCodes =
-          normalizedQuestion.match(/\b[a-z]{1,5}[-_]?\d{2,}\b/g) ?? [];
         if (exactCodes.some((code) => !normalizedQuote.includes(code)))
           return [];
-        const terms =
-          normalize(understanding ? retrievalQuestion : question).match(
-            /[a-z0-9]{3,}/g,
-          ) ?? [];
-        if (!terms.some((t) => normalize(e.quote).includes(t))) return [];
+        if (!terms.some((t) => normalizedQuote.includes(t))) return [];
         return [{ source, quote: e.quote }];
       });
       if (verified.length !== evidence.length)
@@ -852,7 +875,12 @@ export class AiAdvisorService {
           'NO_SOURCES',
           'Thông tin sản phẩm vừa thay đổi. Vui lòng hỏi lại để nhận thông tin mới nhất.',
         );
-      return respond('ANSWERED', verified.map((e) => e.quote).join('\n\n'), {
+      const quotes = verified.map((e) => e.quote);
+      const answer =
+        intent === 'USAGE_GUIDANCE'
+          ? formatUsageGuidance(quotes)
+          : quotes.join('\n\n');
+      return respond('ANSWERED', answer, {
         grounded: true,
         citedSourceIds: [...new Set(verified.map((e) => e.source.id))],
         citationDetails,
