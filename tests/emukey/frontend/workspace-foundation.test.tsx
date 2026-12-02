@@ -57,7 +57,18 @@ describe('workspace foundation', () => {
   });
 
   it('links customer management back to shopping and keeps only the matching route active', () => {
-    render(<MemoryRouter initialEntries={['/buyer/orders/123/payment']}><Routes><Route path="/buyer" element={<CustomerLayout />}><Route path="orders/:id/payment" element={<p>Payment</p>} /></Route></Routes></MemoryRouter>);
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={['/buyer/orders/123/payment']}>
+          <Routes>
+            <Route path="/buyer" element={<CustomerLayout />}>
+              <Route path="orders/:id/payment" element={<p>Payment</p>} />
+            </Route>
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
     expect(screen.getByRole('link', { name: 'Mua sắm' }).getAttribute('href')).toBe('/catalog');
     expect(screen.getByRole('link', { name: 'Đơn hàng' }).getAttribute('aria-current')).toBe('page');
     expect(screen.getByRole('link', { name: 'Tổng quan' }).getAttribute('aria-current')).toBeNull();

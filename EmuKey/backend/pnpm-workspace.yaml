@@ -14,6 +14,7 @@ overrides:
   body-parser: '2.4.0'
   'cross-spawn@>=7.0.0 <7.1.0': '7.1.0'
   'socket.io>engine.io': '6.6.12'
+  'ws@>=8.0.0 <8.23.0': '8.23.0'
   # Only abitype/zod needs this optional peer; runtime uses core exports.
   # Preserve Hardhat's development Zod 3 API instead of forcing a major upgrade.
   'abitype>zod': '-'

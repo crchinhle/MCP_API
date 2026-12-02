@@ -10,13 +10,16 @@ overrides:
   '@hey-api/json-schema-ref-parser>js-yaml': 4.3.2
   # Security fixes; the decoder's CommonJS export compatibility is patched below.
   'brace-expansion@<2.0.0': 1.1.20
-  'brace-expansion@>=5.0.0 <6.0.0': 5.0.11
+  'brace-expansion@>=5.0.0 <6.0.0': 5.0.12
   node-forge: 1.4.1
   source-map-js: 1.2.2
   compression: 1.8.2
   shell-quote: 1.11.0
   decode-uri-component: 0.5.1
   'cross-spawn@>=7.0.0 <7.1.0': '7.1.0'
+  'minimatch@>=11.0.0 <11.0.7': '11.0.7'
+  'ws@>=7.0.0 <7.5.14': '7.5.14'
+  'ws@>=8.0.0 <8.23.0': '8.23.0'
 minimumReleaseAgeExclude:
   # Explicit Expo SDK patch updates and their required packages, scoped to versions.
   # New releases may be younger than pnpm's default release-age window.

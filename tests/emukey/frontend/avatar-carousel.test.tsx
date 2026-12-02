@@ -17,7 +17,7 @@ const cssText = readFileSync('src/presentation/styles.css', 'utf8');
 const homeScreenText = readFileSync('src/presentation/screens/PublicHomeScreen.tsx', 'utf8');
 
 describe('Avatar and brand separation', () => {
-  it('brand avatar uses the script font and points to public home', () => {
+  it('brand wordmark uses IBM Plex Sans and points to public home', () => {
     render(
       <MemoryRouter initialEntries={['/']}>
         <Brand />
@@ -26,8 +26,7 @@ describe('Avatar and brand separation', () => {
     const link = screen.getByRole('link', { name: 'Về trang chủ EmuKey' });
     expect(link.getAttribute('href')).toBe('/');
     expect(link.textContent).toContain('EmuKey');
-    expect(cssText).toContain('brand-wordmark');
-    expect(cssText).toContain('Great Vibes');
+    expect(cssText.match(/\.brand-wordmark\s*\{([^}]*)\}/)?.[1]).toContain('IBM Plex Sans Variable');
   });
 
   it('user avatar uses sans-serif and not a script font', () => {
@@ -65,7 +64,7 @@ describe('Public Home hero and carousel', () => {
     const heroStart = homeScreenText.indexOf('.public-home-hero {');
     const heroEnd = homeScreenText.indexOf('.public-home-featured {');
     const heroBlock = homeScreenText.slice(heroStart, heroEnd);
-    expect(heroBlock).toContain('padding: 36px 48px');
+    expect(heroBlock).toContain('padding: 28px 36px');
     expect(heroBlock).not.toContain('min-height');
   });
 

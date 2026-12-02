@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { App } from '../../../EmuKey/frontend/src/presentation/app/App';
@@ -41,7 +41,7 @@ const handoffLicenses = [
 ];
 
 describe('Buyer handoff support request (UC4)', () => {
-  it('opens support request form from PROVIDER_HANDOFF license detail without creating conversation until submitted, and clears context on cancel', async () => {
+  it('opens the request from a handoff license and clears its context after submission', async () => {
     const original = vi.mocked(fetch).getMockImplementation()!;
     const postedBodies: Array<Record<string, unknown>> = [];
     const createdConversations: Array<Record<string, unknown>> = [];
@@ -76,13 +76,14 @@ describe('Buyer handoff support request (UC4)', () => {
       fireEvent.click(supportBtn);
 
       // Navigating opens the form modal without creating a conversation
-      expect(await screen.findByRole('dialog', { name: 'Tạo yêu cầu hỗ trợ' })).toBeTruthy();
-      expect(screen.getByText(/lic-handoff-1/)).toBeTruthy();
+      const dialog = await screen.findByRole('dialog');
+      expect(within(dialog).getByText('Tạo yêu cầu hỗ trợ', { selector: '.ant-modal-title' })).toBeTruthy();
+      expect(within(dialog).getByText(/lic-handoff-1/)).toBeTruthy();
       expect(postedBodies).toHaveLength(0);
 
       // Submit for lic-handoff-1
-      fireEvent.change(await screen.findByLabelText('Mô tả vấn đề'), { target: { value: 'Chưa nhận được bàn giao' } });
-      fireEvent.click(screen.getByRole('button', { name: 'Gửi yêu cầu hỗ trợ' }));
+      fireEvent.change(within(dialog).getByLabelText('Mô tả vấn đề'), { target: { value: 'Chưa nhận được bàn giao' } });
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Gửi yêu cầu hỗ trợ' }));
 
       await waitFor(() => expect(postedBodies).toHaveLength(1));
       expect(postedBodies[0]).toMatchObject({
@@ -92,10 +93,12 @@ describe('Buyer handoff support request (UC4)', () => {
       });
 
       // Next general request has GENERAL context, not lic-handoff-1
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
       fireEvent.click(await screen.findByRole('button', { name: 'Tạo yêu cầu mới' }));
-      expect(screen.queryByText(/lic-handoff-1/)).toBeNull();
-      fireEvent.change(await screen.findByLabelText('Mô tả vấn đề'), { target: { value: 'Hỗ trợ chung' } });
-      fireEvent.click(screen.getByRole('button', { name: 'Gửi yêu cầu hỗ trợ' }));
+      const generalDialog = await screen.findByRole('dialog');
+      expect(within(generalDialog).queryByText(/lic-handoff-1/)).toBeNull();
+      fireEvent.change(within(generalDialog).getByLabelText('Mô tả vấn đề'), { target: { value: 'Hỗ trợ chung' } });
+      fireEvent.click(within(generalDialog).getByRole('button', { name: 'Gửi yêu cầu hỗ trợ' }));
 
       await waitFor(() => expect(postedBodies).toHaveLength(2));
       expect(postedBodies[1]).toMatchObject({

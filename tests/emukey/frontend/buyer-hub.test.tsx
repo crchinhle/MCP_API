@@ -268,8 +268,9 @@ describe('Customer hub', () => {
     render(<App initialEntries={['/buyer/profile']} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Đổi mật khẩu' }));
 
-    expect(await screen.findByRole('dialog', { name: 'Đổi mật khẩu' })).toBeTruthy();
-    expect(screen.getByLabelText('Mật khẩu hiện tại')).toBeTruthy();
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText('Đổi mật khẩu', { selector: '.ant-modal-title' })).toBeTruthy();
+    expect(within(dialog).getByLabelText('Mật khẩu hiện tại')).toBeTruthy();
   });
 
   it('appends a support message through the API', async () => {
