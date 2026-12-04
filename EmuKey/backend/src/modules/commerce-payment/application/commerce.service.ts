@@ -20,6 +20,7 @@ import {
 import type { AuthPrincipal } from '../../identity-access/identity.types.js';
 import type { AcceptServiceTermsDto, CreateOrderDto, ReviewPaymentDto } from '../presentation/commerce.dto.js';
 import type { PaymentGatewayPort, VerifiedPaymentEvent } from './ports/payment-gateway.port.js';
+import { isVietQrReference, type SePayVietQrGateway } from '../infrastructure/sepay-viet-qr.gateway.js';
 import { ServiceTermsContent } from '../../../platform/terms/service-terms-content.js';
 import { renewalExpiry } from '../domain/renewal-policy.js';
 import {
@@ -39,6 +40,7 @@ export class CommerceService {
     private readonly envelopeRecovery: ActivationEnvelopeRecoveryService,
     private readonly chain: ChainConfiguration,
     private readonly serviceTerms = new ServiceTermsContent(),
+    private readonly vietQr?: SePayVietQrGateway,
   ) {}
 
   async createOrder(
@@ -167,24 +169,30 @@ export class CommerceService {
     }
   }
 
-  async checkout(actor: AuthPrincipal, id: string) {
+  async checkout(actor: AuthPrincipal, id: string, webCheckout = false) {
     this.requireCustomer(actor);
     const order = await this.repository.findOrder(actor.sub, id);
     if (!order) this.notFound();
     let preparation;
     try {
-      preparation = await this.repository.prepareCheckout(actor.sub, id, this.chain);
+      preparation = await this.repository.prepareCheckout(actor.sub, id, this.chain,
+        webCheckout ? this.vietQr?.reference() : undefined);
     } catch (error) {
       this.translate(error);
       throw error;
     }
     try {
-      const checkout = await this.payment.createCheckout({
+      const input = {
         amountVnd: preparation.amountVnd,
         attemptId: preparation.attemptId,
         checkoutReference: preparation.checkoutReference,
         orderId: preparation.orderId,
-      });
+      };
+      const qrAttempt = isVietQrReference(preparation.checkoutReference);
+      if (qrAttempt && (!webCheckout || !this.vietQr?.supports(preparation.checkoutReference))) {
+        throw new ConflictException({ code: 'VIETQR_CHECKOUT_REQUIRES_WEB' });
+      }
+      const checkout = qrAttempt ? this.vietQr!.createCheckout(input, actor.sub) : await this.payment.createCheckout(input);
       if (checkout.checkoutReference !== preparation.checkoutReference) {
         throw new Error('PAYMENT_CHECKOUT_REFERENCE_MISMATCH');
       }
@@ -203,13 +211,34 @@ export class CommerceService {
     }
   }
 
-  async ingestIpn(payload: unknown, signature?: string) {
+  async simulatePayment(actor: AuthPrincipal, orderId: string, attemptId: string) {
+    this.requireCustomer(actor);
+    if (!this.vietQr?.canSimulate(actor.sub)) this.notFound();
+    const attempt = await this.repository.findActivePaymentAttempt(actor.sub, orderId, attemptId);
+    if (!attempt || !this.vietQr.supports(attempt.checkoutReference) ||
+      !this.vietQr.canSimulate(actor.sub, attempt.amountVnd)) this.notFound();
+    try {
+      await this.vietQr.simulate(attempt, attempt.expiresAt);
+    } catch {
+      throw new ServiceUnavailableException({ code: 'PAYMENT_SIMULATION_UNAVAILABLE' });
+    }
+  }
+
+  async ingestBankWebhook(payload: unknown, signature?: string) {
+    if (!this.vietQr) this.notFound();
+    await this.ingestIpn(payload, signature, true);
+    return { success: true };
+  }
+
+  async ingestIpn(payload: unknown, signature?: string, bankWebhook = false) {
     let event;
     try {
-      event = await this.payment.verifyIpn({
+      const input = {
         payload,
         ...(signature === undefined ? {} : { signature }),
-      });
+      };
+      event = bankWebhook ? this.vietQr!.verifyIpn(input) : await this.payment.verifyIpn(input);
+      if (!bankWebhook && isVietQrReference(event.providerReference)) throw new Error('INVALID_PAYMENT_PAYLOAD');
     } catch (error) {
       if (
         error instanceof Error &&

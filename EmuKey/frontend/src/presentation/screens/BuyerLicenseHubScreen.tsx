@@ -9,8 +9,9 @@ import { licenseStatusLabel as statusLabel, activationKeyErrorLabel, providerHan
 
 import { LicenseRecoveryPanel } from '../components/LicenseRecoveryPanel';
 import { ProviderHandoffNotice } from '../components/ProviderHandoffNotice';
+import { ProviderRegisteredDevices } from '../components/ProviderRegisteredDevices';
 import { LicensingEmailActionPanel } from '../components/LicensingEmailActionPanel';
-import { useRequestLicensingActionVerification } from '../../application/licenses/licenseQueries';
+import { useProviderActivationDetail, useRequestLicensingActionVerification } from '../../application/licenses/licenseQueries';
 import { requestJson } from '../../application/auth/authContext';
 import { ApiRequestError } from '../../application/auth/authContext';
 import type { LicenseProjectionDto, LicenseDeviceDto } from '../../infrastructure/api/generated';
@@ -130,6 +131,7 @@ export function BuyerLicenseHubScreen() {
   const recoveryFocused = Boolean(recoveryCommandId || emailRecoveryToken);
   const providerManaged = selected?.fulfillmentMode==='PROVIDER_HANDOFF';
   const devices = useLicenseDevices(providerManaged ? undefined : selected?.id);
+  const activation = useProviderActivationDetail(providerManaged && tab === 'devices' ? selected : undefined, 'customer');
   const receipt = selected ? activationKeys[selected.id] : undefined;
   const activationKey = receipt && selected?.activationKeyTrustStatus === 'TRUSTED' && receipt.keyVersion === selected.keyVersion ? receipt.value : undefined;
 
@@ -272,12 +274,12 @@ export function BuyerLicenseHubScreen() {
               </div>
               {!recoveryFocused ? <span className={`buyer-license-status buyer-license-status--${selected.status.toLowerCase()}`}>{statusLabel(selected.status)}</span> : null}
             </header>
-            {!recoveryFocused ? <nav aria-label="Chi tiết bản quyền" className="buyer-license-detail-tabs"><button className={tab === 'overview' ? 'active' : ''} onClick={() => setTab('overview')} type="button">Tổng quan</button><button className={tab === 'key' ? 'active' : ''} onClick={() => setTab('key')} type="button">Mã bản quyền</button>{!providerManaged?<button className={tab === 'devices' ? 'active' : ''} onClick={() => setTab('devices')} type="button">Thiết bị</button>:null}</nav> : null}
+            {!recoveryFocused ? <nav aria-label="Chi tiết bản quyền" className="buyer-license-detail-tabs"><button className={tab === 'overview' ? 'active' : ''} onClick={() => setTab('overview')} type="button">Tổng quan</button><button className={tab === 'key' ? 'active' : ''} onClick={() => setTab('key')} type="button">Mã bản quyền</button><button className={tab === 'devices' ? 'active' : ''} onClick={() => setTab('devices')} type="button">Thiết bị</button></nav> : null}
             {!recoveryFocused && tab === 'overview' ? <>
               <ProviderHandoffNotice license={selected} />
               <p>Đơn hàng gốc: <CopyableId copyLabel="Nhấn để sao chép mã đơn" value={selected.originOrderId} /></p>
               {['ACTIVE', 'EXPIRED', 'SUSPENDED'].includes(selected.status) ? <div className="workspace-actions"><Button href={`/buyer/licenses/${encodeURIComponent(selected.id)}/renew`} type="primary">Gia hạn bản quyền</Button></div> : null}
-              {providerManaged?<p>Gói cho phép tối đa {selected.maxActiveDevices} thiết bị. Nhà cung cấp quản lý việc sử dụng trong sản phẩm của họ.</p>:<><div className="buyer-license-summary"><article><span>Phạm vi</span><strong>{selected.maxActiveDevices} thiết bị</strong></article><article><span>Đã kích hoạt</span><strong>{devices.data ? activeDevices : '—'}</strong></article><article><span>Còn lại</span><strong>{devices.data ? remainingDevices : '—'}</strong></article></div>
+              {providerManaged?<p>Gói cho phép tối đa {selected.maxActiveDevices} thiết bị. Mở tab Thiết bị để xem hoặc gỡ thiết bị đã kích hoạt.</p>:<><div className="buyer-license-summary"><article><span>Phạm vi</span><strong>{selected.maxActiveDevices} thiết bị</strong></article><article><span>Đã kích hoạt</span><strong>{devices.data ? activeDevices : '—'}</strong></article><article><span>Còn lại</span><strong>{devices.data ? remainingDevices : '—'}</strong></article></div>
               <section className="buyer-license-devices"><h3>Thiết bị gần đây</h3>{(devices.data ?? []).slice(0, 2).map((device) => <div className="buyer-license-device-row" key={device.id}><span>{device.deviceRef} · {statusLabel(device.status)}</span><Button onClick={() => setTab('devices')}>Xem thiết bị</Button></div>)}</section></>}
             </> : null}
              {tab === 'key' || recoveryFocused ? <>
@@ -315,6 +317,16 @@ export function BuyerLicenseHubScreen() {
                 />
               ) : null}
             </> : null}
+            {!recoveryFocused && tab === 'devices' && providerManaged ? <section aria-label="Thiết bị" className="buyer-license-action-panel">
+              <LoadingOverlay active={activation.isPending} label="Đang tải thiết bị" />
+              {activation.isError || (!activation.isPending && !activation.data?.devices) ? (
+                <Alert type={activation.isError ? 'error' : 'info'} title="Chưa đọc được danh sách thiết bị từ nhà cung cấp"
+                  action={<Button loading={activation.isFetching} onClick={() => void activation.refetch()}>Thử lại</Button>} />
+              ) : null}
+              {activation.data?.devices && !activation.isError
+                ? <ProviderRegisteredDevices key={selected.id} license={selected} activation={activation.data} scope="customer" />
+                : null}
+            </section> : null}
             {!recoveryFocused && tab === 'devices' && !providerManaged ? <section aria-label="Thiết bị" className="buyer-license-action-panel">
               <p>Đang sử dụng {devices.data ? activeDevices : '—'}/{selected.maxActiveDevices} thiết bị.</p>
               {devices.isError ? <Alert type="error" title="Không thể tải thiết bị" action={<Button onClick={() => void devices.refetch()}>Thử lại</Button>} /> : null}

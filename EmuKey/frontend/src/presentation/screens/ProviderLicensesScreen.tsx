@@ -25,6 +25,7 @@ import {
   useLicenseLifecycle,
   usePhase6Command,
   useProviderLicenses,
+  useProviderActivationSummary,
   type ProviderLifecycleAction,
 } from '../../application/licenses/licenseQueries';
 import {
@@ -94,6 +95,8 @@ export function ProviderLicensesScreen() {
   const search = params.get('q') ?? '';
   const debouncedSearch = useDebouncedValue(search);
   const requestedStatus = params.get('status') ?? '';
+  const customer = params.get('customer') ?? '';
+  const product = params.get('product') ?? '';
   const status = Object.hasOwn(providerLicenseLabels, requestedStatus)
     ? requestedStatus
     : '';
@@ -115,17 +118,35 @@ export function ProviderLicensesScreen() {
   const clearFilters = () =>
     setParams((previous) => {
       const next = new URLSearchParams(previous);
-      ['q', 'status', 'finality', 'page'].forEach((key) => next.delete(key));
+      ['q', 'status', 'finality', 'customer', 'product', 'page'].forEach((key) => next.delete(key));
       return next;
     });
   const rows = (licenses.data ?? []).filter(
     (license) =>
       (!status || license.status === status) &&
       (!finality || license.finality === finality) &&
-      `${license.productName} ${license.publicLicenseId} ${license.plan.name}`
+      (!customer || license.customerId === customer) &&
+      (!product || license.productId === product) &&
+      `${license.productName} ${license.publicLicenseId} ${license.plan.name} ${license.customerName ?? ''}`
         .toLocaleLowerCase('vi')
         .includes(debouncedSearch.trim().toLocaleLowerCase('vi')),
   );
+  const { data: activationRows, isFetching: activationLoading } = useProviderActivationSummary(rows);
+  const activationById = new Map((activationRows ?? []).map(row => [row.licenseId, row]));
+  const delivered = rows.filter(license => license.fulfillmentMode === 'PROVIDER_HANDOFF' && license.providerCurrentKeyDelivered);
+  const confirmed = delivered.filter(license => {
+    const activation = activationById.get(license.id);
+    return activation?.keyVersion === license.keyVersion && Boolean(activation?.firstActivatedAt);
+  }).length;
+  const unknown = delivered.filter(license => {
+    const activation = activationById.get(license.id);
+    return activation?.keyVersion !== license.keyVersion || (!activation.firstActivatedAt && !activation.trackingComplete);
+  }).length;
+  const providerFilters = (id: 'customerId' | 'productId', label: 'customerName' | 'productName') =>
+    [...new Map((licenses.data ?? []).flatMap(license => {
+      const value = license[id];
+      return value ? [[value, { value, label: license[label] ?? value }] as const] : [];
+    })).values()];
   const requestedPage = Number(params.get('page') ?? 1);
   const page = Math.min(
     Number.isSafeInteger(requestedPage) && requestedPage > 0
@@ -280,6 +301,7 @@ export function ProviderLicensesScreen() {
       >
         {license.productName}
       </button>
+      {license.customerName && <span className="provider-license-meta">{license.customerName}</span>}
       <ProviderLicenseId value={license.publicLicenseId} />
     </div>
   );
@@ -296,13 +318,19 @@ export function ProviderLicensesScreen() {
       </span>
     </div>
   );
-  const devices = (license: LicenseProjectionDto) => (
-    <Tooltip title={license.fulfillmentMode==='PROVIDER_HANDOFF'?'Nhà cung cấp thực thi giới hạn trong sản phẩm':'Số thiết bị đang kích hoạt / giới hạn thiết bị cho phép'}>
+  const devices = (license: LicenseProjectionDto) => {
+    const activation = activationById.get(license.id);
+    const active = license.fulfillmentMode === 'PROVIDER_HANDOFF'
+      ? activation?.keyVersion === license.keyVersion ? activation.activeDevices : null
+      : license.activeDeviceCount;
+    return (
+    <Tooltip title="Số thiết bị đang sử dụng / hạn mức thiết bị">
       <span className="provider-license-devices">
-        {license.fulfillmentMode==='PROVIDER_HANDOFF'?`Tối đa ${license.maxActiveDevices}`:`${license.activeDeviceCount}/${license.maxActiveDevices}`}
+        {active == null ? 'Chưa xác định' : `${active}/${license.maxActiveDevices}`}
       </span>
     </Tooltip>
-  );
+    );
+  };
   const commandMessage = commandMessages[currentCommandStatus] ?? [
     'Đang kiểm tra yêu cầu',
     'Vui lòng tải lại trạng thái để kiểm tra thông tin mới nhất.',
@@ -343,7 +371,7 @@ export function ProviderLicensesScreen() {
           className="provider-license-advanced"
           open={finality ? true : undefined}
         >
-          <summary>Bộ lọc nâng cao{finality ? ' (1)' : ''}</summary>
+          <summary>Bộ lọc nâng cao</summary>
           <Select
             aria-label="Lọc blockchain"
             value={finality}
@@ -358,6 +386,10 @@ export function ProviderLicensesScreen() {
               ),
             ]}
           />
+          <Select aria-label="Lọc người nhận" value={customer} onChange={value => setFilter('customer', value)}
+            options={[{ value: '', label: 'Tất cả người nhận' }, ...providerFilters('customerId', 'customerName')]} />
+          <Select aria-label="Lọc sản phẩm" value={product} onChange={value => setFilter('product', value)}
+            options={[{ value: '', label: 'Tất cả sản phẩm' }, ...providerFilters('productId', 'productName')]} />
         </details>
       </div>
       {!licenses.isPending && !licenses.isError ? (
@@ -368,6 +400,13 @@ export function ProviderLicensesScreen() {
             : ''}
         </p>
       ) : null}
+      {!licenses.isError && delivered.length > 0 && (
+        <p className="provider-license-results" role="status">
+          {activationLoading && !activationRows ? 'Đang đọc trạng thái kích hoạt'
+            : unknown > 0 ? `${confirmed} khóa đã xác nhận từng kích hoạt · ${unknown} khóa chưa xác định`
+              : `${confirmed}/${delivered.length} khóa đã từng kích hoạt`}
+        </p>
+      )}
       {command ? (
         <Alert
           className="provider-license-command"

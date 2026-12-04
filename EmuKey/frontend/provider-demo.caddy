@@ -26,6 +26,39 @@ handle @providerDemoActivation {
     method POST
     path /provider-demo/verify
 }
+
+@providerDemoProducts {
+    method GET
+    path /provider-demo/products
+}
+handle @providerDemoProducts {
+    rewrite * /products
+    reverse_proxy provider-demo:4123
+}
+
+@providerDemoDevice {
+    method POST
+    path /provider-demo/activations /provider-demo/device-access /provider-demo/remove-device
+}
+handle @providerDemoDevice {
+    request_body {
+        max_size 4KiB
+    }
+    uri strip_prefix /provider-demo
+    reverse_proxy provider-demo:4123
+}
+
+@providerDemoStatus {
+    method POST
+    path /provider-demo/activation-status
+}
+handle @providerDemoStatus {
+    request_body {
+        max_size 16KiB
+    }
+    rewrite * /activation-status
+    reverse_proxy provider-demo:4123
+}
 handle @providerDemoVerify {
     request_body {
         max_size 4KiB

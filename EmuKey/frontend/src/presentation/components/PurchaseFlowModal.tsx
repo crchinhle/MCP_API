@@ -1,6 +1,7 @@
 import { ArrowLeftOutlined, ArrowRightOutlined, FileTextOutlined, LockOutlined } from '@ant-design/icons';
 import { Alert, Button, Checkbox, Modal, Radio, Spin } from 'antd';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 
 import { ApiRequestError, describeApiError, useAuth } from '../../application/auth/authContext';
 import { formatVnd } from '../../application/catalog/catalogQueries';
@@ -95,6 +96,7 @@ export function PurchaseFlowModal({
   onOrderPrepared,
 }: PurchaseFlowModalProps) {
   const { user } = useAuth();
+  const navigate = useNavigate();
   const mutations = useOrderMutations();
   const [stage, setStage] = useState<Stage>('configuration');
   const stageTitleRef = useRef<HTMLHeadingElement>(null);
@@ -269,7 +271,13 @@ export function PurchaseFlowModal({
         return;
       }
       const session = await mutations.checkout.mutateAsync(payable.id);
-      submitSignedCheckout(session);
+      if (session.checkoutMethod === 'VIETQR' && session.vietQr) {
+        void navigate(`/buyer/orders/${encodeURIComponent(payable.id)}/payment`, {
+          state: { orderId: payable.id, payment: session },
+        });
+      } else {
+        submitSignedCheckout(session);
+      }
     } catch (cause) {
       setError(cause instanceof ApiRequestError && cause.status === 409
         ? 'Trạng thái đơn hoặc phiên thanh toán đã thay đổi. Hãy kiểm tra trạng thái đơn hàng trước khi tiếp tục.'

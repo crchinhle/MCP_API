@@ -11,6 +11,7 @@ import { HttpProviderLicenseGateway } from './infrastructure/http-provider-licen
 import { ProviderIntegrationService } from './application/provider-integration.service.js';
 import { ProviderHandoffService } from './application/provider-handoff.service.js';
 import {
+  CustomerProviderDevicesController,
   ProviderIntegrationController,
   ProviderDeliveryOperationsController,
 } from './presentation/provider-integration.controller.js';
@@ -18,6 +19,7 @@ import {
 @Module({
   imports: [IdentityModule, OperationsModule],
   controllers: [
+    CustomerProviderDevicesController,
     ProviderIntegrationController,
     ProviderDeliveryOperationsController,
   ],

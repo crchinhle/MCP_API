@@ -42,13 +42,15 @@ test('provider config survives refresh without revealing its credential',async({
   await page.screenshot({path:testInfo.outputPath('provider-integration.png'),fullPage:true});
 });
 
-for(const width of [390,1440])test(`buyer receives a provider-accepted key without device controls at ${width}px`,async({page},testInfo)=>{
+for(const width of [390,1440])test(`buyer receives a provider-accepted key with a separate device tab at ${width}px`,async({page},testInfo)=>{
   let accepted=false;let acknowledged=false;
   await page.setViewportSize({width,height:900});
   const license=()=>({id:'license-one',originOrderId:'order-one',productName:'Provider App',plan:{name:'Professional',version:1},status:'ACTIVE',keyVersion:1,
     activationKeyTrustStatus:'TRUSTED',finality:'CHAIN_CONFIRMED',maxActiveDevices:3,activeDeviceCount:0,publicLicenseId:'EMU-PROVIDER-TEST',
     expiresAt:'2030-01-01T00:00:00Z',fulfillmentMode:'PROVIDER_HANDOFF',providerDeliveryStatus:accepted?'DELIVERED':'PENDING',activationKeyAvailable:accepted&&!acknowledged});
   const deviceRequests:string[]=[];
+  const deviceId='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  let removed=false;
   await page.route('**/api/v1/**',async(route)=>{
     const path=new URL(route.request().url()).pathname.replace('/api/v1','');let body:unknown=[];
     if(path==='/auth/refresh')body={accessToken:'ui-buyer',user:{id:'buyer',role:'CUSTOMER',status:'ACTIVE',displayName:'Buyer',email:'buyer@test.local'}};
@@ -56,6 +58,15 @@ for(const width of [390,1440])test(`buyer receives a provider-accepted key witho
     if(path==='/licenses/license-one')body=license();
     if(path==='/notifications')body={items:[],nextCursor:null,unreadCount:0};
     if(path.endsWith('/devices'))deviceRequests.push(path);
+    if(path==='/licenses/license-one/provider-devices')body=[{
+      licenseId:'license-one',keyVersion:1,activeDevices:removed?0:1,
+      devices:removed?[]:[{id:deviceId,deviceName:'Pixel 8',registeredAt:'2026-12-03T02:40:00Z',lastSeenAt:'2026-12-03T02:41:00Z'}],
+    }];
+    if(path===`/licenses/license-one/provider-devices/${deviceId}/remove`){
+      expect(route.request().postDataJSON()).toEqual({keyVersion:1});
+      removed=true;
+      body={removed:true};
+    }
     if(path.endsWith('/activation-key/retrieve')){expect(accepted).toBe(true);body={activationKey:key,keyVersion:1,deliveryId:route.request().postDataJSON().deliveryId,retryUntil:'2030-01-01T00:00:00Z'};}
     if(path.endsWith('/activation-key/ack')){acknowledged=true;body={acknowledged:true};}
     await route.fulfill({json:body});
@@ -72,7 +83,17 @@ for(const width of [390,1440])test(`buyer receives a provider-accepted key witho
   await expect(page.getByRole('alert').getByText('Nhà cung cấp đã nhận bản quyền',{exact:true})).toHaveCount(0);
   await page.getByRole('button',{name:'Tổng quan',exact:true}).click();
   await expect(page.getByRole('alert').getByText('Nhà cung cấp đã nhận bản quyền',{exact:true})).toBeVisible();
-  await expect(page.getByRole('button',{name:'Thiết bị',exact:true})).toHaveCount(0);
+  const detail=page.getByRole('dialog');
+  await expect(detail.getByRole('button',{name:'Thiết bị',exact:true})).toBeVisible();
+  expect(deviceRequests).toEqual([]);
+  await detail.getByRole('button',{name:'Thiết bị',exact:true}).click();
+  await expect(detail.getByText('Pixel 8 · aaaaaaaa')).toBeVisible();
+  await expect(detail.getByText(/Kích hoạt lúc/)).toBeVisible();
+  await expect(detail.getByText(/Kiểm tra gần nhất/)).toBeVisible();
+  await detail.getByRole('button',{name:'Gỡ thiết bị',exact:true}).click();
+  await page.getByRole('button',{name:'Gỡ thiết bị',exact:true}).last().click();
+  await expect(detail.getByText('0/3 thiết bị đang sử dụng')).toBeVisible();
+  await expect(detail.getByText('Pixel 8 · aaaaaaaa')).toHaveCount(0);
   await page.getByRole('button',{name:'Mã bản quyền',exact:true}).click();
   await page.getByRole('button',{name:'Nhận mã bản quyền một lần'}).click();
   await expect(page.getByLabel('Mã bản quyền đã cấp')).toHaveValue(key);
@@ -115,7 +136,7 @@ for(const width of [320,768,1024,1440])test(`payment activates automatically and
   await expect(page.getByRole('alert').getByText('Đã thanh toán – đang bàn giao',{exact:true})).toBeVisible();
   await expect(page.getByRole('button',{name:'Sao chép mã',exact:true})).toHaveCount(0);
   accepted=true;
-  await expect(page.getByRole('alert').getByText('Đã kích hoạt',{exact:true})).toBeVisible();
+  await expect(page.getByRole('alert').getByText('Đã bàn giao khóa',{exact:true})).toBeVisible();
   expect(retrievals).toBe(0);
   expect(verificationRequests).toEqual([]);
   await page.getByRole('button',{name:'Sao chép mã',exact:true}).click();

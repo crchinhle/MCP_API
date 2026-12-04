@@ -1,10 +1,11 @@
 import { Alert, Button, Descriptions, Drawer } from 'antd';
-import { ProviderHandoffNotice } from './ProviderHandoffNotice';
+import { Link } from 'react-router-dom';
 import type { LicenseProjectionDto } from '../../infrastructure/api/generated';
 import {
   providerFinalityLabel,
   providerLicenseDate,
   providerLicenseLabels,
+  useProviderActivationDetail,
   type ProviderLifecycleAction,
 } from '../../application/licenses/licenseQueries';
 import {
@@ -12,6 +13,7 @@ import {
   ProviderLicenseId,
   ProviderLicenseStatus,
 } from './ProviderLicenseSummary';
+import { ProviderRegisteredDevices } from './ProviderRegisteredDevices';
 
 const currentSituation: Record<
   LicenseProjectionDto['status'],
@@ -67,6 +69,9 @@ export function ProviderLicenseDetailsDrawer({
   const situation = license ? currentSituation[license.status] : undefined;
   const needsSupport =
     license && ['REORGED', 'UNTRUSTED_REORG'].includes(license.finality);
+  const activation = useProviderActivationDetail(license);
+  const first = activation.data?.firstActivatedAt;
+  const tracking = activation.data?.trackingComplete;
   return (
     <Drawer
       rootClassName="provider-license-drawer"
@@ -99,6 +104,7 @@ export function ProviderLicenseDetailsDrawer({
         <>
           <header className="provider-license-drawer-header">
             <h2>{license.productName}</h2>
+            <p>{license.plan.name}{license.customerName ? ` · ${license.customerName}` : ''}</p>
             <ProviderLicenseId value={license.publicLicenseId} />
             <ProviderLicenseStatus license={license} secondary={false} />
           </header>
@@ -140,7 +146,10 @@ export function ProviderLicenseDetailsDrawer({
                 title="Không thể tải lại trạng thái. Thông tin đang hiển thị có thể chưa cập nhật."
               />
             ) : null}
-            <Button loading={refreshing} onClick={onRefresh}>
+            <Button loading={refreshing} onClick={() => {
+              onRefresh();
+              if (license.providerCurrentKeyDelivered) void activation.refetch();
+            }}>
               Tải lại trạng thái
             </Button>
           </section>
@@ -188,20 +197,28 @@ export function ProviderLicenseDetailsDrawer({
             />
           </section>
           <section className="provider-license-section">
-            <h3>{license.fulfillmentMode==='PROVIDER_HANDOFF'?'Phạm vi do nhà cung cấp quản lý':'Thiết bị đang kích hoạt'}</h3>
-            <ProviderHandoffNotice license={license}/>
-            <p>
-              <strong>
-                {license.fulfillmentMode==='PROVIDER_HANDOFF'?'Tối đa':`${license.activeDeviceCount} /`} {license.maxActiveDevices} thiết
-                bị
-              </strong>
-            </p>
-            <p className="provider-license-meta">
-              Giới hạn kích hoạt của gói bản quyền này.
-            </p>
+            <h3>{license.fulfillmentMode === 'PROVIDER_HANDOFF' ? 'Bàn giao và sử dụng khóa' : 'Thiết bị đang kích hoạt'}</h3>
+            {license.fulfillmentMode === 'PROVIDER_HANDOFF' ? (
+              <>
+                <p><strong>Bàn giao</strong> · {
+                  license.providerDeliveryStatus === 'DELIVERED' ? 'Đã bàn giao khóa'
+                    : license.providerDeliveryStatus === 'FAILED' ? 'Bàn giao cần xử lý'
+                      : (license.providerRevision ?? 0) > 1 ? 'Đang chờ bàn giao thay đổi' : 'Chờ bàn giao'
+                }</p>
+                <p><strong>Kích hoạt khóa hiện hành</strong> · {
+                  first ? `${tracking ? 'Đã từng kích hoạt' : 'Lần đầu ghi nhận'} lúc ${new Date(first).toLocaleString('vi-VN')}`
+                    : tracking === false ? 'Chưa có dữ liệu kích hoạt trước khi bắt đầu theo dõi'
+                      : tracking ? 'Chưa kích hoạt'
+                        : license.providerCurrentKeyDelivered && activation.isLoading ? 'Đang tải' : 'Chưa xác định'
+                }</p>
+                <p>Gói cho phép tối đa {license.maxActiveDevices} thiết bị</p>
+                <ProviderRegisteredDevices key={license.id} license={license} activation={activation.data} scope="provider" />
+              </>
+            ) : <p><strong>{license.activeDeviceCount} / {license.maxActiveDevices} thiết bị</strong></p>}
           </section>
           <section className="provider-license-section">
             <h3>Ghi nhận blockchain</h3>
+            <Link to={`/verify?publicLicenseId=${encodeURIComponent(license.publicLicenseId)}`}>Xem lịch sử giấy phép</Link>
             <Descriptions
               column={1}
               items={[

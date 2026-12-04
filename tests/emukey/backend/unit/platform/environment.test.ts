@@ -29,6 +29,21 @@ const validEnvironment = {
 };
 
 describe('validateEnvironment', () => {
+  it('enables QR simulation only for an explicitly configured sandbox deployment', () => {
+    const id = '832529c1-0000-4000-8000-fa163e2f7c98';
+    const testConfig = { ...validEnvironment, WEB_APP_URL: 'http://localhost:5173', SEPAY_QR_ENV: 'sandbox',
+      SEPAY_QR_BANK: 'ACB', SEPAY_QR_WEBHOOK_GATEWAY: 'ACB', SEPAY_QR_ACCOUNT_NUMBER: '0000123456',
+      SEPAY_QR_WEBHOOK_KEY: 's'.repeat(32), SEPAY_QR_SANDBOX_BANK_XID: id, SEPAY_QR_SIMULATION_BUYER_IDS: id };
+    expect(validateEnvironment(validEnvironment).SEPAY_QR).toBeUndefined();
+    expect(validateEnvironment(testConfig).SEPAY_QR?.simulation).toEqual({ bankAccountXid: id, buyerIds: [id] });
+    expect(() => validateEnvironment({ ...testConfig, NODE_ENV: 'production' })).toThrow('SEPAY_QR_ENV');
+    expect(() => validateEnvironment({ ...testConfig, NODE_ENV: 'production', SEPAY_QR_ENV: 'production' })).toThrow('SePay simulation');
+    expect(() => validateEnvironment({ ...testConfig, NODE_ENV: 'production', SEPAY_QR_ENV: 'production',
+      SEPAY_QR_SANDBOX_BANK_XID: '', SEPAY_QR_SIMULATION_BUYER_IDS: '', PAYMENT_ADAPTER: 'sepay',
+      SEPAY_ENV: 'sandbox', SEPAY_MERCHANT_ID: 'sandbox', SEPAY_SECRET_KEY: 'test' })).toThrow('Live VietQR requires');
+    expect(() => validateEnvironment({ ...testConfig, SEPAY_QR_SIMULATION_BUYER_IDS: 'anyone' })).toThrow('SePay simulation');
+  });
+
   it('trusts only explicitly configured ingress addresses, never every forwarded hop', () => {
     expect(validateEnvironment(validEnvironment).TRUST_PROXY_CIDRS).toEqual([]);
     expect(validateEnvironment({ ...validEnvironment, TRUST_PROXY_CIDRS: '127.0.0.1/32,10.42.0.0/24,::1' }).TRUST_PROXY_CIDRS).toEqual(['127.0.0.1/32', '10.42.0.0/24', '::1']);

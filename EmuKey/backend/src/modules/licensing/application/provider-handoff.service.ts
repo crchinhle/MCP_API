@@ -6,6 +6,7 @@ import {
   GoneException,
   Logger,
   NotFoundException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import type { AuthPrincipal } from '../../identity-access/identity.types.js';
 import type { PoolClient } from 'pg';
@@ -24,6 +25,7 @@ import {
   deliveryRetryDelay,
   validProviderReceipt,
   type ProviderLicenseMessage,
+  type ProviderKeyActivation,
 } from '../domain/provider-delivery-policy.js';
 
 /** Published application boundary used by commerce and blockchain in their transaction. */
@@ -59,6 +61,80 @@ export class ProviderHandoffService {
 
   async isProviderManaged(licenseId: string): Promise<boolean> {
     return (await this.deliveries.mode(licenseId)) === 'PROVIDER_HANDOFF';
+  }
+
+  private async providerForCustomerDeviceManagement(customerId: string, licenseId: string) {
+    const license = await this.deliveries.customerBasis(customerId, licenseId);
+    if (license?.fulfillment_mode !== 'PROVIDER_HANDOFF') throw new NotFoundException();
+    return license.provider_user_id;
+  }
+
+  async customerActivationDetail(customerId: string, licenseId: string) {
+    const providerId = await this.providerForCustomerDeviceManagement(customerId, licenseId);
+    return this.activationStatus(providerId, [licenseId], true);
+  }
+
+  async removeCustomerDevice(customerId: string, licenseId: string, keyVersion: number, deviceId: string) {
+    const providerId = await this.providerForCustomerDeviceManagement(customerId, licenseId);
+    return this.removeProviderDevice(providerId, licenseId, keyVersion, deviceId);
+  }
+
+  async activationStatus(providerId: string, licenseIds: string[], includeDevices = false) {
+    const keys = await this.deliveries.managedKeys(providerId, licenseIds);
+    const items: ProviderKeyActivation[] = keys.map(key => ({
+      ...key, firstActivatedAt: null, trackingComplete: null, activeDevices: null, revision: null,
+    }));
+    if (!items.length) return items;
+    try {
+      const connection = await this.config.managementConnection(providerId);
+      if (!connection) return items;
+      connection.endpoint.pathname = connection.endpoint.pathname.replace(/receive$/, 'activation-status');
+      const response = await this.gateway.send(
+        connection.endpoint.href, connection.token, { items: keys, includeDevices }, randomUUID(),
+      ) as { items?: ProviderKeyActivation[] } | null;
+      const results = Array.isArray(response?.items) ? response.items : [];
+      return items.map(item => {
+        const match = results.find(row => row?.licenseId === item.licenseId && row.keyVersion === item.keyVersion);
+        if (!match || typeof match.trackingComplete !== 'boolean' ||
+          typeof match.revision !== 'number' || !Number.isSafeInteger(match.revision) || match.revision < 1 ||
+          (match.firstActivatedAt !== null && (typeof match.firstActivatedAt !== 'string' || !Number.isFinite(Date.parse(match.firstActivatedAt)))) ||
+          (match.activeDevices !== null && (typeof match.activeDevices !== 'number' || !Number.isSafeInteger(match.activeDevices) || match.activeDevices < 0))) {
+          return item;
+        }
+        const devices = includeDevices && Array.isArray(match.devices) ? match.devices
+          .filter(device => device && typeof device.id === 'string' && /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(device.id) &&
+            typeof device.registeredAt === 'string' && Number.isFinite(Date.parse(device.registeredAt)))
+          .map(({ id, registeredAt, deviceName, lastSeenAt }) => ({
+            id,
+            registeredAt,
+            deviceName: typeof deviceName === 'string' ? deviceName.trim().slice(0, 80) || null : null,
+            lastSeenAt: typeof lastSeenAt === 'string' && Number.isFinite(Date.parse(lastSeenAt)) ? lastSeenAt : null,
+          })) : undefined;
+        return {
+          ...item, firstActivatedAt: match.firstActivatedAt, trackingComplete: match.trackingComplete,
+          activeDevices: match.activeDevices, revision: match.revision,
+          ...(devices ? { devices } : {}),
+        };
+      });
+    } catch {
+      return items;
+    }
+  }
+
+  async removeProviderDevice(providerId: string, licenseId: string, keyVersion: number, deviceId: string) {
+    const [key] = await this.deliveries.managedKeys(providerId, [licenseId]);
+    if (!key || key.keyVersion !== keyVersion) throw new NotFoundException();
+    try {
+      const connection = await this.config.managementConnection(providerId);
+      if (!connection) throw new Error('Unsupported provider integration');
+      connection.endpoint.pathname = connection.endpoint.pathname.replace(/receive$/, 'remove-device');
+      const result = await this.gateway.send(connection.endpoint.href, connection.token, { ...key, deviceId }, randomUUID()) as { removed?: boolean };
+      if (result?.removed !== true) throw new Error('Missing result');
+      return { removed: true };
+    } catch (error) {
+      if (error instanceof ProviderTransportError && error.code === 'PROVIDER_HTTP_404') throw new NotFoundException();
+      throw new ServiceUnavailableException({ code: 'PROVIDER_DEVICE_MANAGEMENT_UNAVAILABLE' });
+    }
   }
 
   listDeliveries(actor: AuthPrincipal, status?: string, offset = 0) {
@@ -181,6 +257,9 @@ export class ProviderHandoffService {
       plan: {
         id: String(row.plan_id),
         version: Number(row.plan_version_snapshot),
+        ...(typeof row.plan_name_snapshot === 'string' && row.plan_name_snapshot
+          ? { name: row.plan_name_snapshot }
+          : {}),
         entitlements: row.entitlements_snapshot as Record<string, unknown>,
         maxDevices: Number(row.max_active_devices),
       },

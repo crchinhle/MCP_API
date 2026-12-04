@@ -1,13 +1,13 @@
 import { ArrowLeftOutlined, ArrowRightOutlined, CreditCardOutlined, SafetyCertificateOutlined } from '@ant-design/icons';
 import { OrderSummary } from '../components/OrderSummary';
 import { LoadingOverlay } from '../components/WorkspacePrimitives';
-import { Alert, Button, Input, Modal, Spin } from 'antd';
+import { Alert, Button, Input, Modal, QRCode, Spin } from 'antd';
 import { useEffect, useState } from 'react';
 import { providerHandoffStatus, providerLicenseReady } from '../../application/licenses/licenseQueries';
 import { ProviderHandoffNotice } from '../components/ProviderHandoffNotice';
 import { OrderProviderLicense } from '../components/OrderProviderLicense';
 import { submitSignedCheckout } from '../components/PurchaseFlowModal';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../application/auth/authContext';
 
 import {
@@ -18,6 +18,7 @@ import {
 } from '../../application/licenses/licenseQueries';
 import {
   orderStatusLabel,
+  type PaymentAttempt,
   usePaymentHistory,
   usePaymentRetryDecision,
   useOrder,
@@ -39,8 +40,19 @@ export function PaymentStatusScreen() {
   const { user } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
+  const location = useLocation();
   const order = useOrder(id);
-  const checkout = useOrderMutations().checkout;
+  const { checkout, simulatePayment } = useOrderMutations();
+  const navigationCheckout = location.state as { orderId?: string; payment?: PaymentAttempt } | null;
+  const payment = checkout.variables === id && checkout.data ? checkout.data
+    : navigationCheckout?.orderId === id ? navigationCheckout.payment : undefined;
+  const vietQr = payment?.checkoutMethod === 'VIETQR' ? payment.vietQr : undefined;
+  const [expiredAttemptId, setExpiredAttemptId] = useState<string>();
+  useEffect(() => {
+    if (!vietQr || !payment || Date.parse(payment.expiresAt) <= Date.now()) return;
+    const timer = window.setTimeout(() => setExpiredAttemptId(payment.attemptId), Date.parse(payment.expiresAt) - Date.now());
+    return () => window.clearTimeout(timer);
+  }, [payment, vietQr]);
   const waitingPayment = order.data?.orderStatus === 'WAITING_PAYMENT';
   const history = usePaymentHistory(waitingPayment, waitingPayment);
   const retryDecision = usePaymentRetryDecision(id, waitingPayment);
@@ -145,8 +157,7 @@ export function PaymentStatusScreen() {
   if (!order.data)
     return <div className="workspace-screen"><PageHeader title="Thanh toán đơn hàng" />{processingModal}<Alert type="error" message="Không thể tải đơn hàng." action={<Button disabled={order.isFetching} onClick={() => void order.refetch()}>Thử lại</Button>} /></div>;
   const current = order.data;
-  const payment = checkout.data;
-  const checkoutAttemptExpired = Boolean(payment && Date.parse(payment.expiresAt) <= Date.now());
+  const checkoutAttemptExpired = Boolean(payment && (expiredAttemptId === payment.attemptId || Date.parse(payment.expiresAt) <= Date.now()));
   const paymentStatus = current.orderStatus === 'PAYMENT_ACCEPTED'
     ? license.data
       ? 'LICENSE_ISSUING'
@@ -207,7 +218,10 @@ export function PaymentStatusScreen() {
       await checkStatus();
       return;
     }
-    checkout.mutate(id, { onSuccess: submitSignedCheckout });
+    simulatePayment.reset();
+    checkout.mutate(id, { onSuccess: (session) => {
+      if (session.checkoutMethod === 'POST') submitSignedCheckout(session);
+    } });
   };
 
   const prepareRetry = async () => {
@@ -283,7 +297,38 @@ export function PaymentStatusScreen() {
             />
           ) : current.orderStatus === 'PAYMENT_ACCEPTED' ? null : current.orderStatus !== 'WAITING_PAYMENT' ? (
             <Alert type="warning" title="Đơn hàng chưa thể thanh toán" description={<a href="/buyer/orders">Mở đơn hàng để kiểm tra điều khoản hoặc trạng thái hủy/hết hạn.</a>} />
-          ) : reviewClosedNeedsSupport ? <Alert showIcon type="info" title="Đã có kết quả kiểm tra giao dịch" description={<>Giao dịch này chưa cấp quyền sử dụng và đơn chưa được mở thanh toán lại. <Link to={`/buyer/support?orderId=${encodeURIComponent(id)}`}>Liên hệ hỗ trợ theo đơn hàng</Link> để xem kết quả và bước tiếp theo.</>} /> : paymentNeedsReview ? null : retryDecision.data?.canResume && !retryDecision.isError && (!providerReturned || unsuccessfulReturn) ? (
+          ) : reviewClosedNeedsSupport ? <Alert showIcon type="info" title="Đã có kết quả kiểm tra giao dịch" description={<>Giao dịch này chưa cấp quyền sử dụng và đơn chưa được mở thanh toán lại. <Link to={`/buyer/support?orderId=${encodeURIComponent(id)}`}>Liên hệ hỗ trợ theo đơn hàng</Link> để xem kết quả và bước tiếp theo.</>} /> : paymentNeedsReview ? null : payment && vietQr ? (
+            checkoutAttemptExpired ? (
+              <Alert showIcon type="warning" title="Mã QR đã hết hạn" description="Hãy kiểm tra trạng thái giao dịch trước khi tạo yêu cầu mới." action={<Button onClick={() => {
+                checkout.reset();
+                void navigate(location.pathname, { replace: true, state: null });
+                void retryDecision.refetch();
+              }}>Kiểm tra lại</Button>} />
+            ) : (
+              <div className="payment-vietqr">
+                {vietQr.mode === 'sandbox' ? <Alert showIcon type="info" title="Thanh toán thử nghiệm" description="Dùng nút giả lập để kiểm tra giao dịch." /> : null}
+                <div className="payment-vietqr__details">
+                  {vietQr.imageUrl ? <img width={184} height={184} src={vietQr.imageUrl} alt="Mã VietQR chuyển khoản cho đơn hàng" referrerPolicy="no-referrer" />
+                    : <div role="img" aria-label="Mã QR thử nghiệm"><QRCode type="svg" size={184} value={`EmuKey Sandbox ${payment.checkoutReference}`} /></div>}
+                  <FactList facts={[
+                    { label: 'Số tiền', value: formatMoney(payment.amountVnd) },
+                    ...(vietQr.accountNumber ? [{ label: 'Tài khoản nhận', value: `${vietQr.bank} · ${vietQr.accountNumber}` }] : []),
+                    { label: 'Nội dung chuyển khoản', value: payment.checkoutReference },
+                    { label: 'Hạn thanh toán', value: new Date(payment.expiresAt).toLocaleString('vi-VN') },
+                  ]} />
+                </div>
+                {vietQr.mode === 'sandbox' && vietQr.canSimulate ? <Button loading={simulatePayment.isPending} disabled={simulatePayment.isSuccess || order.isError}
+                  onClick={() => simulatePayment.mutate({ orderId: id, attemptId: payment.attemptId }, { onSuccess: () => void order.refetch() })}>
+                  Giả lập thanh toán
+                </Button> : null}
+                {simulatePayment.isError ? <Alert showIcon type="error" title="Chưa thể xác nhận đã gửi yêu cầu giả lập." description="Bạn vẫn có thể kiểm tra trạng thái giao dịch trên trang này." /> : null}
+                <p className="payment-card__intro" role="status">{simulatePayment.isSuccess
+                  ? 'Đang chờ xác nhận giao dịch giả lập từ SePay.'
+                  : vietQr.mode === 'sandbox' ? 'Trạng thái tự cập nhật khi SePay gửi xác nhận.'
+                    : 'Quét mã bằng ứng dụng ngân hàng. Trạng thái tự cập nhật sau khi hệ thống nhận được xác nhận.'}</p>
+              </div>
+            )
+          ) : retryDecision.data?.canResume && !retryDecision.isError && (!providerReturned || unsuccessfulReturn) ? (
             <><Alert type="info" title="Phiên thanh toán trước vẫn còn hiệu lực" description="Bạn có thể tiếp tục đúng phiên này. Nếu đã chuyển tiền, hãy chờ xác nhận và không thanh toán thêm." /><Button type="primary" disabled={checkout.isPending || retryDecision.isFetching || order.isError} onClick={() => void startCheckout()}>Tiếp tục phiên thanh toán</Button></>
           ) : unsuccessfulReturn ? (
             retryDecision.isPending || retryDecision.isFetching ? <Spin aria-label="Đang xác minh giao dịch trước khi thanh toán lại" />
@@ -297,7 +342,7 @@ export function PaymentStatusScreen() {
               <LoadingOverlay label="Đang tạo yêu cầu thanh toán" />
             ) : (
               <>
-                <p className="payment-card__intro">Bạn sẽ được chuyển sang SePay để hoàn tất giao dịch. Trạng thái đơn hàng tự cập nhật sau khi hệ thống nhận được xác nhận thanh toán.</p>
+                <p className="payment-card__intro">Trạng thái đơn hàng tự cập nhật khi hệ thống nhận được xác nhận thanh toán từ SePay.</p>
                 {checkout.error ? <Alert showIcon type="error" title="Không thể chuẩn bị thanh toán. Đơn hàng vẫn được giữ để bạn thử lại." /> : null}
                 <Button type="primary" icon={<ArrowRightOutlined aria-hidden="true" />} iconPlacement="end" loading={checkout.isPending || retryDecision.isFetching} disabled={checkout.isPending || retryDecision.isPending || retryDecision.isFetching || order.isError} onClick={() => void startCheckout()}>
                   Thanh toán qua SePay

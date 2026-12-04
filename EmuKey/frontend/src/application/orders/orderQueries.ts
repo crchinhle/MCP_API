@@ -156,8 +156,13 @@ export function useOrderMutations() {
           `/orders/${encodeURIComponent(id)}/checkout`,
           {
             method: 'POST',
+            headers: { 'X-Checkout-Presentation': 'web' },
           },
         ),
+    }),
+    simulatePayment: useMutation({
+      mutationFn: ({ orderId, attemptId }: { orderId: string; attemptId: string }) =>
+        requestJson<void>(`/orders/${encodeURIComponent(orderId)}/payment-attempts/${encodeURIComponent(attemptId)}/simulate`, { method: 'POST' }),
     }),
     cancel: useMutation({
       mutationFn: (id: string) =>

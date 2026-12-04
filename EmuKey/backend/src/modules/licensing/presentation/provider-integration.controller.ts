@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  Header,
   Param,
   ParseUUIDPipe,
   Post,
@@ -32,6 +33,9 @@ import {
   SaveProviderIntegrationDto,
   ProviderIntegrationViewDto,
   ProviderDeliveryViewDto,
+  ProviderActivationQueryDto,
+  ProviderKeyActivationDto,
+  RemoveProviderDeviceDto,
 } from './provider-integration.dto.js';
 
 function pageOffset(value?: string) {
@@ -51,6 +55,28 @@ export class ProviderIntegrationController {
     private readonly service: ProviderIntegrationService,
     private readonly handoff: ProviderHandoffService,
   ) {}
+  @Post('license-activations')
+  @Header('Cache-Control', 'no-store')
+  @ApiCreatedResponse({ type: ProviderKeyActivationDto, isArray: true })
+  activationStatus(@CurrentUser() actor: AuthPrincipal, @Body() body: ProviderActivationQueryDto) {
+    return this.handoff.activationStatus(actor.sub, body.licenseIds);
+  }
+  @Get('license-activations/:id')
+  @Header('Cache-Control', 'no-store')
+  @ApiOkResponse({ type: ProviderKeyActivationDto, isArray: true })
+  activationDetail(@CurrentUser() actor: AuthPrincipal, @Param('id', ParseUUIDPipe) id: string) {
+    return this.handoff.activationStatus(actor.sub, [id], true);
+  }
+  @Post('license-activations/:id/devices/:deviceId/remove')
+  @Header('Cache-Control', 'no-store')
+  removeDevice(
+    @CurrentUser() actor: AuthPrincipal,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('deviceId', ParseUUIDPipe) deviceId: string,
+    @Body() body: RemoveProviderDeviceDto,
+  ) {
+    return this.handoff.removeProviderDevice(actor.sub, id, body.keyVersion, deviceId);
+  }
   @Get('integration')
   @ApiOkResponse({
     type: ProviderIntegrationViewDto,
@@ -97,6 +123,33 @@ export class ProviderIntegrationController {
     @Body() body: RetryProviderDeliveryDto,
   ) {
     return this.handoff.retryDelivery(actor, id, body.reason);
+  }
+}
+
+@ApiTags('licenses')
+@ApiBearerAuth()
+@Controller('licenses/:id/provider-devices')
+@UseGuards(AuthGuard, RolesGuard)
+@Roles('CUSTOMER')
+export class CustomerProviderDevicesController {
+  constructor(private readonly handoff: ProviderHandoffService) {}
+
+  @Get()
+  @Header('Cache-Control', 'no-store')
+  @ApiOkResponse({ type: ProviderKeyActivationDto, isArray: true })
+  list(@CurrentUser() actor: AuthPrincipal, @Param('id', ParseUUIDPipe) id: string) {
+    return this.handoff.customerActivationDetail(actor.sub, id);
+  }
+
+  @Post(':deviceId/remove')
+  @Header('Cache-Control', 'no-store')
+  remove(
+    @CurrentUser() actor: AuthPrincipal,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('deviceId', ParseUUIDPipe) deviceId: string,
+    @Body() body: RemoveProviderDeviceDto,
+  ) {
+    return this.handoff.removeCustomerDevice(actor.sub, id, body.keyVersion, deviceId);
   }
 }
 

@@ -16,6 +16,7 @@ import {
   ApiCreatedResponse,
   ApiForbiddenResponse,
   ApiNotFoundResponse,
+  ApiNoContentResponse,
   ApiOkResponse,
   ApiOperation,
   ApiTags,
@@ -115,12 +116,27 @@ export class CommerceController {
 
   @Post(':id/checkout')
   @HttpCode(HttpStatus.OK)
+  @ApiHeader({ name: 'X-Checkout-Presentation', required: false, schema: { enum: ['web'] } })
   @ApiOkResponse({ type: CheckoutSessionDto })
   checkout(
     @CurrentUser() actor: AuthPrincipal,
     @Param('id', ParseUUIDPipe) id: string,
+    @Headers('x-checkout-presentation') presentation?: string,
   ) {
-    return this.service.checkout(actor, id);
+    return this.service.checkout(actor, id, presentation === 'web');
+  }
+
+  @Post(':id/payment-attempts/:attemptId/simulate')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({ summary: 'Request a sandbox bank transfer for an eligible checkout' })
+  @ApiNoContentResponse()
+  @ApiNotFoundResponse()
+  simulatePayment(
+    @CurrentUser() actor: AuthPrincipal,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('attemptId', ParseUUIDPipe) attemptId: string,
+  ) {
+    return this.service.simulatePayment(actor, id, attemptId);
   }
 
   @Post(':id/cancel')
@@ -138,6 +154,14 @@ export class CommerceController {
 @Controller('payments')
 export class PaymentController {
   constructor(private readonly service: CommerceService) {}
+
+  @Post('sepay-bank/webhook')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Receive an authenticated SePay bank transfer webhook' })
+  @ApiOkResponse({ schema: { type: 'object', required: ['success'], properties: { success: { type: 'boolean' } } } })
+  bankWebhook(@Body() payload: unknown, @Headers('authorization') signature?: string) {
+    return this.service.ingestBankWebhook(payload, signature);
+  }
 
   @Post('ipn')
   @HttpCode(HttpStatus.OK)

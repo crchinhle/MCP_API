@@ -160,16 +160,25 @@ export class PaymentRetryDecisionDto {
   reason!: 'READY' | 'ATTEMPT_PENDING' | 'PAYMENT_REVIEW' | 'ORDER_NOT_PAYABLE';
 }
 
+export class VietQrCheckoutDto {
+  @ApiProperty({ enum: ['sandbox', 'production'] }) mode!: 'sandbox' | 'production';
+  @ApiProperty() canSimulate!: boolean;
+  @ApiPropertyOptional({ format: 'uri' }) imageUrl?: string;
+  @ApiPropertyOptional() bank?: string;
+  @ApiPropertyOptional() accountNumber?: string;
+}
+
 export class CheckoutSessionDto {
   @ApiProperty() amountVnd!: number;
   @ApiProperty({ format: 'uuid' }) attemptId!: string;
   @ApiProperty({ additionalProperties: { type: 'string' }, type: 'object' })
   checkoutFields!: Record<string, string>;
-  @ApiProperty({ enum: ['POST'] }) checkoutMethod!: 'POST';
+  @ApiProperty({ enum: ['POST', 'VIETQR'] }) checkoutMethod!: 'POST' | 'VIETQR';
   @ApiProperty() checkoutReference!: string;
   @ApiProperty({ format: 'uri' }) checkoutUrl!: string;
   @ApiProperty({ format: 'date-time' }) expiresAt!: string;
   @ApiProperty() expiresWithOrder!: boolean;
+  @ApiPropertyOptional({ type: VietQrCheckoutDto }) vietQr?: VietQrCheckoutDto;
 }
 
 export class PaymentIngestResultDto {

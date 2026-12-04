@@ -25,6 +25,7 @@ interface KeyMaterialRow {
   encryption_key_id: string;
 }
 interface CustomerHandoffBasis {
+  provider_user_id: string;
   status: string;
   expires_at: Date;
   activation_key_trust_status: string;
@@ -38,6 +39,21 @@ interface CustomerHandoffBasis {
 
 export class ProviderDeliveryRepository {
   constructor(private readonly pool: Pool) {}
+
+  async managedKeys(providerId: string, licenseIds: string[]) {
+    const result = await this.pool.query<{ licenseId: string; keyVersion: number }>(
+      `SELECT l.id AS "licenseId", l.activation_key_version AS "keyVersion"
+       FROM licenses l WHERE l.provider_user_id=$1 AND l.id=ANY($2::uuid[])
+       AND l.fulfillment_mode='PROVIDER_HANDOFF'
+       AND EXISTS (
+         SELECT 1 FROM provider_license_deliveries d WHERE d.license_id=l.id
+         AND d.provider_user_id=l.provider_user_id AND d.key_version=l.activation_key_version
+         AND d.accepted_at IS NOT NULL AND d.receipt_id IS NOT NULL
+       )`,
+      [providerId, licenseIds],
+    );
+    return result.rows;
+  }
 
   async requireReady(client: PoolClient, providerId: string) {
     const result = await client.query<ProviderIntegrationRow>(
@@ -80,7 +96,7 @@ export class ProviderDeliveryRepository {
     return (
       (
         await client.query<Record<string, unknown>>(
-          `SELECT l.*,o.plan_version_snapshot,o.entitlements_snapshot,
+          `SELECT l.*,o.plan_version_snapshot,o.plan_name_snapshot,o.entitlements_snapshot,
       i.id AS integration_id,i.config_version FROM licenses l JOIN orders o ON o.id=l.origin_order_id
       JOIN provider_integrations i ON i.provider_user_id=l.provider_user_id
       WHERE l.id=$1 AND l.fulfillment_mode='PROVIDER_HANDOFF' FOR UPDATE OF l`,
@@ -158,7 +174,7 @@ export class ProviderDeliveryRepository {
     return (
       (
         await this.pool.query<CustomerHandoffBasis>(
-          `SELECT l.status,l.expires_at,l.activation_key_trust_status,l.provider_revision,
+          `SELECT l.provider_user_id,l.status,l.expires_at,l.activation_key_trust_status,l.provider_revision,
       l.activation_key_version,l.activation_commitment,l.fulfillment_mode,
       d.status AS delivery_status,d.accepted_at,d.revision AS accepted_revision
       FROM licenses l LEFT JOIN provider_license_deliveries d ON d.license_id=l.id AND d.revision=l.provider_revision

@@ -7,13 +7,45 @@ import { renderActivationPage } from './activation-page.mjs';
 const MAX_BODY_BYTES = 128 * 1024;
 const uuid = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
 const hash = (value) => createHash('sha256').update(value).digest('hex');
+const validVersion = (value) => Number.isSafeInteger(value) && value > 0;
+const validInstallation = (value) => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+const validKey = (value) => typeof value === 'string' && value.length <= 256 && Boolean(value.trim());
+const normalizeDeviceName = (value) =>
+  typeof value === 'string' ? value.replace(/\p{Cc}/gu, '').trim().slice(0, 80) || null : null;
+const sameLicenseLock = (client, providerId, licenseId) =>
+  client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [`${providerId}:${licenseId}`]);
+
+function licenseStatus(snapshot, now) {
+  if (!snapshot) return 'INVALID';
+  if (snapshot.status === 'REVOKED' || snapshot.status === 'SUSPENDED') return snapshot.status;
+  if (snapshot.status === 'EXPIRED' || Date.parse(snapshot.expiresAt) <= now) return 'EXPIRED';
+  return snapshot.usable === true && snapshot.status === 'ACTIVE' && Date.parse(snapshot.expiresAt) > now
+    ? 'ACTIVE' : 'NOT_READY';
+}
+
+async function transaction(pool, work) {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const result = await work(client);
+    await client.query('COMMIT');
+    return result;
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+}
 
 export async function createProviderLicenseReceiver({
-  pool, credentials, port = 0, host = '127.0.0.1', allowVerification = false, products = [],
+  pool, credentials, port = 0, host = '127.0.0.1', allowVerification = false, products = [], visibleProductIds = [],
   afterCommit = (_request, sendReceipt) => sendReceipt(),
 }) {
   const tokenHashes = new Map(Object.entries(credentials).map(([id, token]) => [id, hash(`Bearer ${token}`)]));
   const demoProducts = new Map(products.map(product => [product.id, product]));
+  const visible = new Set(visibleProductIds);
+  const publicProducts = products.filter(product => visible.has(product.id)).map(({id, name}) => ({id, name}));
   if (!tokenHashes.size) throw new Error('At least one demo provider is required');
   await pool.query(`CREATE TABLE IF NOT EXISTS provider_licenses (
     provider_id UUID NOT NULL, license_id UUID NOT NULL, product_id UUID NOT NULL,
@@ -23,10 +55,27 @@ export async function createProviderLicenseReceiver({
       provider_id UUID NOT NULL, delivery_id UUID NOT NULL, payload_hash TEXT NOT NULL,
       receipt JSONB NOT NULL, PRIMARY KEY (provider_id, delivery_id));
     CREATE INDEX IF NOT EXISTS provider_licenses_lookup
-      ON provider_licenses (product_id, key_hash, provider_id)`);
+      ON provider_licenses (product_id, key_hash, provider_id);
+    CREATE TABLE IF NOT EXISTS provider_key_activations (
+      provider_id UUID NOT NULL, license_id UUID NOT NULL, key_version BIGINT NOT NULL,
+      tracking_complete BOOLEAN NOT NULL, first_activated_at TIMESTAMPTZ,
+      PRIMARY KEY (provider_id, license_id, key_version));
+    CREATE TABLE IF NOT EXISTS provider_devices (
+      id UUID PRIMARY KEY, provider_id UUID NOT NULL, license_id UUID NOT NULL, key_version BIGINT NOT NULL,
+      installation_hash TEXT NOT NULL, registered_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+      FOREIGN KEY (provider_id, license_id, key_version)
+        REFERENCES provider_key_activations(provider_id, license_id, key_version),
+      UNIQUE (provider_id, license_id, key_version, installation_hash));
+    ALTER TABLE provider_devices
+      ADD COLUMN IF NOT EXISTS device_name VARCHAR(80),
+      ADD COLUMN IF NOT EXISTS last_seen_at TIMESTAMPTZ;
+    INSERT INTO provider_key_activations (provider_id, license_id, key_version, tracking_complete)
+    SELECT provider_id, license_id, (snapshot->>'keyVersion')::bigint, false
+    FROM provider_licenses WHERE snapshot->>'keyVersion' ~ '^[1-9][0-9]{0,15}$'
+    ON CONFLICT DO NOTHING`);
 
   async function verifyKey(licenseKey, productId) {
-    if (typeof licenseKey !== 'string' || !licenseKey.trim() || licenseKey.length > 256 ||
+    if (!validKey(licenseKey) ||
         typeof productId !== 'string' || !uuid.test(productId)) return {valid: false};
     const product = demoProducts.get(productId);
     if (demoProducts.size && !product) return {valid: false};
@@ -36,9 +85,132 @@ export async function createProviderLicenseReceiver({
       [hash(licenseKey.trim()), productId, product?.providerId ?? null],
     );
     const license = result.rows[0]?.snapshot;
-    return license?.usable === true && license.status === 'ACTIVE' && Date.parse(license.expiresAt) > Date.now()
+    return licenseStatus(license, Date.now()) === 'ACTIVE'
       ? {valid: true, expiresAt: license.expiresAt, rights: license.plan.entitlements}
       : {valid: false};
+  }
+
+  function activeResult(snapshot, product, activation, deviceId) {
+    return {
+      status: 'ACTIVE', productName: product.name, planName: snapshot.plan.name,
+      maxDevices: snapshot.plan.maxDevices, periodStart: snapshot.periodStart,
+      expiresAt: snapshot.expiresAt, firstActivatedAt: activation.first_activated_at,
+      trackingComplete: activation.tracking_complete, deviceId,
+    };
+  }
+
+  function markDeviceSeen(database, deviceId, deviceName) {
+    return database.query(
+      `UPDATE provider_devices SET last_seen_at=clock_timestamp(),
+         device_name=COALESCE($2,device_name) WHERE id=$1`,
+      [deviceId, normalizeDeviceName(deviceName)],
+    );
+  }
+
+  async function activateDevice({productId, licenseKey, installationSecret, deviceName}) {
+    const product = demoProducts.get(productId);
+    if (!product || !validKey(licenseKey) || !validInstallation(installationSecret)) return {status: 'INVALID'};
+    const keyHash = hash(licenseKey.trim());
+    const candidate = (await pool.query(
+      'SELECT license_id FROM provider_licenses WHERE provider_id=$1 AND product_id=$2 AND key_hash=$3 LIMIT 2',
+      [product.providerId, productId, keyHash],
+    )).rows;
+    if (candidate.length !== 1) return {status: 'INVALID'};
+    const licenseId = candidate[0].license_id;
+    return transaction(pool, async client => {
+      await sameLicenseLock(client, product.providerId, licenseId);
+      const row = (await client.query(
+        'SELECT snapshot, clock_timestamp() AS now FROM provider_licenses WHERE provider_id=$1 AND license_id=$2 AND product_id=$3 AND key_hash=$4',
+        [product.providerId, licenseId, productId, keyHash],
+      )).rows[0];
+      const snapshot = row?.snapshot;
+      const status = licenseStatus(snapshot, row?.now.getTime());
+      if (status !== 'ACTIVE') return {status};
+      if (!validVersion(snapshot.keyVersion) || !validVersion(snapshot.plan.maxDevices)) return {status: 'NOT_READY'};
+      const scope = [product.providerId, licenseId, snapshot.keyVersion];
+      const deviceArgs = [...scope, hash(installationSecret)];
+      const existing = (await client.query(
+        'SELECT id FROM provider_devices WHERE provider_id=$1 AND license_id=$2 AND key_version=$3 AND installation_hash=$4',
+        deviceArgs,
+      )).rows[0];
+      let deviceId = existing?.id;
+      if (!deviceId) {
+        const {rows: [usage]} = await client.query(
+          'SELECT count(*) AS total FROM provider_devices WHERE provider_id=$1 AND license_id=$2 AND key_version=$3', scope,
+        );
+        if (Number(usage.total) >= snapshot.plan.maxDevices) return {status: 'DEVICE_LIMIT'};
+        deviceId = randomUUID();
+        await client.query(
+          `INSERT INTO provider_devices (provider_id, license_id, key_version, installation_hash, id, device_name, last_seen_at)
+           VALUES ($1,$2,$3,$4,$5,$6,clock_timestamp())`,
+          [...deviceArgs, deviceId, normalizeDeviceName(deviceName)],
+        );
+      } else {
+        await markDeviceSeen(client, deviceId, deviceName);
+      }
+      const {rows: [activation]} = await client.query(
+        `UPDATE provider_key_activations SET first_activated_at=COALESCE(first_activated_at,clock_timestamp())
+         WHERE provider_id=$1 AND license_id=$2 AND key_version=$3 RETURNING first_activated_at, tracking_complete`, scope,
+      );
+      return activeResult(snapshot, product, activation, deviceId);
+    });
+  }
+
+  async function deviceAccess({productId, deviceId, installationSecret, deviceName}) {
+    const product = demoProducts.get(productId);
+    if (!product || !uuid.test(deviceId) || !validInstallation(installationSecret)) return {status: 'DEVICE_REMOVED'};
+    const {rows: [row]} = await pool.query(
+      `SELECT l.snapshot, a.first_activated_at, a.tracking_complete, clock_timestamp() AS now
+       FROM provider_devices d JOIN provider_licenses l USING (provider_id, license_id)
+       JOIN provider_key_activations a ON (a.provider_id, a.license_id, a.key_version)=(d.provider_id,d.license_id,d.key_version)
+       WHERE d.id=$1 AND d.installation_hash=$2 AND d.provider_id=$3 AND l.product_id=$4
+       AND l.snapshot->>'keyVersion'=d.key_version::text`,
+      [deviceId, hash(installationSecret), product.providerId, productId],
+    );
+    if (!row) return {status: 'DEVICE_REMOVED'};
+    const status = licenseStatus(row.snapshot, row.now.getTime());
+    if (status !== 'ACTIVE') return {status};
+    const seen = await markDeviceSeen(pool, deviceId, deviceName);
+    return seen.rowCount ? activeResult(row.snapshot, product, row, deviceId) : {status: 'DEVICE_REMOVED'};
+  }
+
+  async function activationStatus(providerId, items, includeDevices) {
+    const {rows} = await pool.query(
+      `SELECT a.license_id, a.key_version, a.first_activated_at, a.tracking_complete, l.revision,
+        (SELECT count(*) FROM provider_devices d WHERE
+          (d.provider_id,d.license_id,d.key_version)=(a.provider_id,a.license_id,a.key_version)) AS active_devices,
+        CASE WHEN $3 THEN (SELECT COALESCE(jsonb_agg(jsonb_build_object('id',d.id,'registeredAt',d.registered_at,
+          'deviceName',d.device_name,'lastSeenAt',d.last_seen_at)
+          ORDER BY d.registered_at, d.id), '[]') FROM provider_devices d WHERE
+          (d.provider_id,d.license_id,d.key_version)=(a.provider_id,a.license_id,a.key_version)) END AS devices
+       FROM jsonb_to_recordset($2::jsonb) AS wanted("licenseId" uuid, "keyVersion" bigint)
+       JOIN provider_key_activations a ON a.provider_id=$1 AND a.license_id=wanted."licenseId" AND a.key_version=wanted."keyVersion"
+       JOIN provider_licenses l ON (l.provider_id,l.license_id)=(a.provider_id,a.license_id)
+         AND l.snapshot->>'keyVersion'=a.key_version::text`,
+      [providerId, JSON.stringify(items), includeDevices],
+    );
+    return {items: rows.map(row => ({
+      licenseId: row.license_id, keyVersion: Number(row.key_version), revision: Number(row.revision),
+      firstActivatedAt: row.first_activated_at, trackingComplete: row.tracking_complete,
+      activeDevices: row.tracking_complete || row.first_activated_at ? Number(row.active_devices) : null,
+      ...(includeDevices ? {devices: row.devices} : {}),
+    }))};
+  }
+
+  async function removeDevice(providerId, {licenseId, keyVersion, deviceId}) {
+    return transaction(pool, async client => {
+      await sameLicenseLock(client, providerId, licenseId);
+      const current = await client.query(
+        "SELECT 1 FROM provider_licenses WHERE provider_id=$1 AND license_id=$2 AND snapshot->>'keyVersion'=$3",
+        [providerId, licenseId, String(keyVersion)],
+      );
+      if (!current.rowCount) return false;
+      await client.query(
+        'DELETE FROM provider_devices WHERE provider_id=$1 AND license_id=$2 AND key_version=$3 AND id=$4',
+        [providerId, licenseId, keyVersion, deviceId],
+      );
+      return true;
+    });
   }
 
   const server = createServer(async (request, response) => {
@@ -70,8 +242,16 @@ export async function createProviderLicenseReceiver({
       }
       return;
     }
+    if (request.method === 'GET' && request.url === '/products') {
+      reply(200, {products: publicProducts});
+      return;
+    }
     const verify = (allowVerification || demoProducts.size > 0) && request.url === '/verify';
-    if (request.method !== 'POST' || (!activate && !verify && request.url !== '/receive')) {
+    const deviceActivation = request.url === '/activations';
+    const access = request.url === '/device-access';
+    const readStatus = request.url === '/activation-status';
+    const remove = request.url === '/remove-device';
+    if (request.method !== 'POST' || ![activate, verify, deviceActivation, access, readStatus, remove, request.url === '/receive'].some(Boolean)) {
       reply(404, {code: 'NOT_FOUND'});
       return;
     }
@@ -85,7 +265,7 @@ export async function createProviderLicenseReceiver({
       let size = 0;
       for await (const chunk of request) {
         size += chunk.length;
-        if (size > (activate || verify ? 4096 : MAX_BODY_BYTES)) {
+        if (size > (activate || verify || deviceActivation || access || remove ? 4096 : readStatus ? 16_384 : MAX_BODY_BYTES)) {
           reply(413, {code: 'BODY_TOO_LARGE'});
           return;
         }
@@ -115,6 +295,33 @@ export async function createProviderLicenseReceiver({
         reply(200, await verifyKey(body.licenseKey, body.productId));
         return;
       }
+      if (deviceActivation || access) {
+        reply(200, await (deviceActivation ? activateDevice(body) : deviceAccess(body)));
+        return;
+      }
+
+      if (readStatus || remove) {
+        const provided = Buffer.from(hash(request.headers.authorization ?? ''), 'hex');
+        const providerId = [...tokenHashes].find(([, expected]) =>
+          timingSafeEqual(provided, Buffer.from(expected, 'hex')))?.[0];
+        if (!providerId) {
+          reply(401, {code: 'UNAUTHORIZED'});
+          return;
+        }
+        const validItem = item => item && typeof item.licenseId === 'string' && uuid.test(item.licenseId) && validVersion(item.keyVersion);
+        if (readStatus && Array.isArray(body.items) && body.items.length <= 100 &&
+            body.items.every(validItem) && (!body.includeDevices || body.items.length === 1)) {
+          reply(200, await activationStatus(providerId, body.items, body.includeDevices === true));
+          return;
+        }
+        if (remove && validItem(body) && typeof body.deviceId === 'string' && uuid.test(body.deviceId)) {
+          const removed = await removeDevice(providerId, body);
+          reply(removed ? 200 : 404, {removed});
+          return;
+        }
+        reply(422, {code: 'INVALID_REQUEST'});
+        return;
+      }
 
       const expected = tokenHashes.get(body.providerId);
       const provided = hash(request.headers.authorization ?? '');
@@ -128,7 +335,8 @@ export async function createProviderLicenseReceiver({
       }
       if (body.type === 'CONNECTION_TEST' && uuid.test(body.nonce) && request.headers['idempotency-key'] === body.nonce) {
         await pool.query('SELECT 1');
-        reply(200, {schemaVersion: 1, type: 'CONNECTION_TEST_ACK', providerId: body.providerId, nonce: body.nonce});
+        reply(200, {schemaVersion: 1, type: 'CONNECTION_TEST_ACK', providerId: body.providerId, nonce: body.nonce,
+          capabilities: ['activation-management-v1']});
         return;
       }
       if (!uuid.test(body.licenseId) || !uuid.test(body.productId) || !uuid.test(body.deliveryId) ||
@@ -146,7 +354,7 @@ export async function createProviderLicenseReceiver({
       let receipt;
       try {
         await client.query('BEGIN');
-        await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [`${body.providerId}:${body.licenseId}`]);
+        await sameLicenseLock(client, body.providerId, body.licenseId);
         const digest = hash(JSON.stringify(body));
         const existing = (await client.query(
           'SELECT payload_hash,receipt FROM provider_receipts WHERE provider_id=$1 AND delivery_id=$2',
@@ -174,6 +382,13 @@ export async function createProviderLicenseReceiver({
             await client.query('ROLLBACK');
             reply(409, {code: 'STALE_REVISION'});
             return;
+          }
+          if (validVersion(keyVersion)) {
+            await client.query(
+              `INSERT INTO provider_key_activations (provider_id, license_id, key_version, tracking_complete)
+               VALUES ($1,$2,$3,true) ON CONFLICT DO NOTHING`,
+              [providerId, licenseId, keyVersion],
+            );
           }
           receipt = {deliveryId: body.deliveryId, licenseId: body.licenseId, revision: body.revision, receiptId: randomUUID(), result: 'ACCEPTED'};
           await client.query('INSERT INTO provider_receipts (provider_id,delivery_id,payload_hash,receipt) VALUES ($1,$2,$3,$4)',

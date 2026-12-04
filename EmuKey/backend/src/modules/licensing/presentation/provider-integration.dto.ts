@@ -1,14 +1,45 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
+  ArrayMaxSize,
+  ArrayNotEmpty,
+  IsArray,
   IsBoolean,
   IsIn,
   IsInt,
   IsOptional,
   IsString,
+  IsUUID,
   MaxLength,
   Min,
   MinLength,
 } from 'class-validator';
+
+export class ProviderActivationQueryDto {
+  @ApiProperty({ type: [String], maxItems: 100 })
+  @IsArray() @ArrayNotEmpty() @ArrayMaxSize(100) @IsUUID(undefined, { each: true })
+  licenseIds!: string[];
+}
+
+export class RemoveProviderDeviceDto {
+  @ApiProperty() @IsInt() @Min(1) keyVersion!: number;
+}
+
+export class ProviderRegisteredDeviceDto {
+  @ApiProperty() id!: string;
+  @ApiProperty() registeredAt!: string;
+  @ApiPropertyOptional({ nullable: true, type: String }) deviceName?: string | null;
+  @ApiPropertyOptional({ nullable: true, type: String, format: 'date-time' }) lastSeenAt?: string | null;
+}
+
+export class ProviderKeyActivationDto {
+  @ApiProperty() licenseId!: string;
+  @ApiProperty() keyVersion!: number;
+  @ApiProperty({ nullable: true, type: String }) firstActivatedAt!: string | null;
+  @ApiProperty({ nullable: true, type: Boolean }) trackingComplete!: boolean | null;
+  @ApiProperty({ nullable: true, type: Number }) activeDevices!: number | null;
+  @ApiProperty({ nullable: true, type: Number }) revision!: number | null;
+  @ApiPropertyOptional({ type: [ProviderRegisteredDeviceDto] }) devices?: ProviderRegisteredDeviceDto[];
+}
 
 export class SaveProviderIntegrationDto {
   @ApiProperty() @IsString() @MaxLength(2048) endpointUrl!: string;

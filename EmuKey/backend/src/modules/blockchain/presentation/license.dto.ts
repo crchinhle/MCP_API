@@ -21,6 +21,10 @@ export class LicenseProviderDto {
 }
 
 export class LicenseProjectionDto {
+  @ApiPropertyOptional() customerName?: string;
+  @ApiPropertyOptional() customerId?: string;
+  @ApiPropertyOptional() productId?: string;
+  @ApiPropertyOptional() providerCurrentKeyDelivered?: boolean;
   @ApiPropertyOptional({enum:['LEGACY_DEVICE','PROVIDER_HANDOFF']}) fulfillmentMode?:string;
   @ApiPropertyOptional({nullable:true,type:String}) providerDeliveryStatus?:string|null;
   @ApiPropertyOptional({nullable:true,type:String}) providerAcceptedAt?:string|null;

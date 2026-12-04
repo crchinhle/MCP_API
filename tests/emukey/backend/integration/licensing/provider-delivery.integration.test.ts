@@ -21,7 +21,7 @@ import { ActivationEnvelopeRecoveryService } from '../../../../../EmuKey/backend
 import { createProviderLicenseServer } from '../../../../../tooling/emukey/fixtures/provider-license-server.mjs';
 import { createProviderLicenseReceiver } from '../../../../../EmuKey/backend/provider-demo/receiver.mjs';
 import { prepareDemoSettings, configureDemoIntegrations } from '../../../../../EmuKey/backend/provider-demo/check-integrations.mjs';
-import { randomUUID, randomBytes } from 'node:crypto';
+import { createHash, randomUUID, randomBytes } from 'node:crypto';
 import { LicensingRepository } from '../../../../../EmuKey/backend/src/modules/licensing/infrastructure/licensing.repository.js';
 import { activationCommitment } from '../../../../../EmuKey/backend/src/platform/crypto/license-crypto.js';
 import type {ChainEventType} from '../../../../../EmuKey/backend/src/modules/blockchain/infrastructure/chain-event.repository.js';
@@ -33,7 +33,7 @@ import { ValidationPipe, UnauthorizedException } from '@nestjs/common';
 import request from 'supertest';
 import type { Server } from 'node:http';
 import { IdentityService } from '../../../../../EmuKey/backend/src/modules/identity-access/identity.service.js';
-import { ProviderIntegrationController, ProviderDeliveryOperationsController } from '../../../../../EmuKey/backend/src/modules/licensing/presentation/provider-integration.controller.js';
+import { CustomerProviderDevicesController, ProviderIntegrationController, ProviderDeliveryOperationsController } from '../../../../../EmuKey/backend/src/modules/licensing/presentation/provider-integration.controller.js';
 import { RedisContainer, type StartedRedisContainer } from '@testcontainers/redis';
 import { Redis } from 'ioredis';
 import { spawn } from 'node:child_process';
@@ -91,6 +91,202 @@ describe('durable provider handoff storage', () => {
       const stored = await receiverPool.query('SELECT provider_id, key_hash, snapshot FROM provider_licenses');
       expect(stored.rows.map(row => row.provider_id).sort()).toEqual([...providerIds].sort());
       expect(JSON.stringify(stored.rows)).not.toContain(snapshot.licenseKey);
+    } finally { await receiver.close(); await receiverPool.end(); }
+  });
+
+  it('tracks first activation and enforces per-installation access over HTTP', async () => {
+    const providerId = randomUUID();
+    const secondProvider = randomUUID();
+    const token = randomUUID();
+    const secondToken = randomUUID();
+    const productId = randomUUID();
+    const otherProduct = randomUUID();
+    await pool.query('CREATE DATABASE provider_activation_fixture');
+    const url = new URL(container.getConnectionUri());
+    url.pathname = '/provider_activation_fixture';
+    const receiverPool = new Pool({connectionString: url.toString()});
+    const options = {
+      pool: receiverPool, credentials: {[providerId]: token, [secondProvider]: secondToken},
+      products: [{id: productId, providerId, name: 'Ứng dụng A'}, {id: otherProduct, providerId, name: 'Ứng dụng B'}],
+      visibleProductIds: [productId],
+    };
+    let receiver = await createProviderLicenseReceiver(options);
+    const snapshot = {
+      deliveryId: randomUUID(), licenseId: randomUUID(), providerId, productId,
+      schemaVersion: 1, revision: 1, keyVersion: 1, licenseKey: randomUUID(),
+      status: 'ACTIVE', usable: true, periodStart: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 600_000).toISOString(),
+      plan: {name: 'Gói thử', maxDevices: 2, entitlements: {}},
+    };
+    const post = (path: string, body: object, headers: Record<string, string> = {}) =>
+      fetch(receiver.origin + path, {
+        method: 'POST', headers: {'Content-Type': 'application/json', ...headers}, body: JSON.stringify(body),
+      });
+    const send = (message = snapshot) => post('/receive', message,
+      {Authorization: `Bearer ${token}`, 'Idempotency-Key': message.deliveryId});
+    const query = {licenseId: snapshot.licenseId, keyVersion: 1};
+    const installations = Array.from({length: 3}, () => randomBytes(32).toString('hex'));
+    const activate = (index: number, id = productId, licenseKey = snapshot.licenseKey) =>
+      post('/activations', {productId: id, licenseKey, installationSecret: installations[index], deviceName: `Pixel ${index}`}).then(res => res.json());
+    const access = (deviceId: string, index: number) =>
+      post('/device-access', {productId, deviceId, installationSecret: installations[index]}).then(res => res.json());
+    const status = (credential = token) =>
+      post('/activation-status', {items: [query]}, {Authorization: `Bearer ${credential}`}).then(res => res.json());
+    const remove = (deviceId: string, credential = token) =>
+      post('/remove-device', {...query, deviceId}, {Authorization: `Bearer ${credential}`});
+    try {
+      expect(await (await fetch(receiver.origin + '/products')).json()).toEqual({
+        products: [{id: productId, name: 'Ứng dụng A'}],
+      });
+      expect((await send()).status).toBe(200);
+      expect(await (await post('/verify', {productId, licenseKey: snapshot.licenseKey})).json()).toMatchObject({valid: true});
+      expect(await status()).toMatchObject({items: [{firstActivatedAt: null, activeDevices: 0}]});
+      expect(await activate(0, otherProduct)).toEqual({status: 'INVALID'});
+      const [first, retry] = await Promise.all([activate(0), activate(0)]);
+      expect(first).toMatchObject({status: 'ACTIVE', planName: 'Gói thử', firstActivatedAt: expect.any(String)});
+      expect(retry).toEqual(first);
+      const candidates = await Promise.all([activate(1), activate(2)]);
+      expect(candidates.map(item => item.status).sort()).toEqual(['ACTIVE', 'DEVICE_LIMIT']);
+      const winner = candidates.findIndex(item => item.status === 'ACTIVE');
+      expect(await status()).toMatchObject({items: [{activeDevices: 2, firstActivatedAt: first.firstActivatedAt}]});
+      const detail = async () => (await post('/activation-status', {items: [query], includeDevices: true},
+        {Authorization: `Bearer ${token}`}).then(res => res.json())).items[0];
+      const initialDevice = (await detail()).devices.find((item: {id: string}) => item.id === first.deviceId);
+      expect(initialDevice).toMatchObject({deviceName: 'Pixel 0', registeredAt: expect.any(String), lastSeenAt: expect.any(String)});
+      await receiverPool.query('UPDATE provider_devices SET last_seen_at=NULL WHERE id=$1', [first.deviceId]);
+      expect(await access(first.deviceId, 1)).toEqual({status: 'DEVICE_REMOVED'});
+      expect((await detail()).devices.find((item: {id: string}) => item.id === first.deviceId).lastSeenAt).toBeNull();
+      expect(await access(first.deviceId, 0)).toMatchObject({status: 'ACTIVE'});
+      const checked = (await detail()).devices.find((item: {id: string}) => item.id === first.deviceId);
+      expect(checked.registeredAt).toBe(initialDevice.registeredAt);
+      expect(Date.parse(checked.lastSeenAt)).toBeGreaterThan(Date.parse(initialDevice.lastSeenAt));
+      expect(await status(secondToken)).toEqual({items: []});
+      expect((await remove(first.deviceId, secondToken)).status).toBe(404);
+      expect((await remove(first.deviceId)).status).toBe(200);
+      expect(await access(first.deviceId, 0)).toEqual({status: 'DEVICE_REMOVED'});
+      expect(await access(candidates[winner].deviceId, winner + 1)).toMatchObject({status: 'ACTIVE'});
+      expect(await status()).toMatchObject({items: [{activeDevices: 1}]});
+      await receiver.close();
+      receiver = await createProviderLicenseReceiver(options);
+      const resumed = await activate(0);
+      expect(resumed.firstActivatedAt).toBe(first.firstActivatedAt);
+      expect(resumed.deviceId).not.toBe(first.deviceId);
+      const suspended = {...snapshot, deliveryId: randomUUID(), revision: 2, status: 'SUSPENDED', usable: false};
+      expect((await send(suspended)).status).toBe(200);
+      expect(await access(resumed.deviceId, 0)).toEqual({status: 'SUSPENDED'});
+      const restored = {...snapshot, deliveryId: randomUUID(), revision: 3};
+      expect((await send(restored)).status).toBe(200);
+      expect(await access(resumed.deviceId, 0)).toMatchObject({status: 'ACTIVE', firstActivatedAt: first.firstActivatedAt});
+      const renewed = {...snapshot, deliveryId: randomUUID(), revision: 4,
+        expiresAt: new Date(Date.now() + 1_200_000).toISOString()};
+      expect((await send(renewed)).status).toBe(200);
+      expect(await access(resumed.deviceId, 0)).toMatchObject({expiresAt: renewed.expiresAt, firstActivatedAt: first.firstActivatedAt});
+      const revoked = {...snapshot, deliveryId: randomUUID(), revision: 5, status: 'REVOKED', usable: false};
+      const waitForLock = (total: number) => vi.waitFor(async () => {
+        const {rows: [row]} = await receiverPool.query("SELECT count(*)::int AS total FROM pg_locks WHERE locktype='advisory' AND NOT granted AND database=(SELECT oid FROM pg_database WHERE datname=current_database())");
+        expect(row.total).toBe(total);
+      }, {timeout: 3000});
+      const blocker = await receiverPool.connect();
+      await blocker.query('BEGIN');
+      let revokeResponse: Promise<Response> | undefined;
+      let competingActivation: ReturnType<typeof activate> | undefined;
+      try {
+        await blocker.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [`${providerId}:${snapshot.licenseId}`]);
+        revokeResponse = send(revoked);
+        await waitForLock(1);
+        competingActivation = activate(0);
+        await waitForLock(2);
+      } finally {
+        await blocker.query('ROLLBACK');
+        blocker.release();
+      }
+      expect((await revokeResponse)?.status).toBe(200);
+      expect(await competingActivation).toEqual({status: 'REVOKED'});
+      expect(await activate(0)).toEqual({status: 'REVOKED'});
+      expect(await access(resumed.deviceId, 0)).toEqual({status: 'REVOKED'});
+      expect(await status()).toMatchObject({items: [{firstActivatedAt: first.firstActivatedAt}]});
+      const secondSnapshot = {...snapshot, deliveryId: randomUUID(), licenseId: randomUUID(),
+        productId: otherProduct, licenseKey: randomUUID(), expiresAt: new Date(Date.now() - 1000).toISOString()};
+      expect((await send(secondSnapshot)).status).toBe(200);
+      expect(await activate(0, otherProduct, secondSnapshot.licenseKey)).toEqual({status: 'EXPIRED'});
+
+      const rotated = {...snapshot, deliveryId: randomUUID(), revision: 6, keyVersion: 2, licenseKey: randomUUID()};
+      expect((await send(rotated)).status).toBe(200);
+      expect(await activate(0)).toEqual({status: 'INVALID'});
+      expect(await access(resumed.deviceId, 0)).toEqual({status: 'DEVICE_REMOVED'});
+      const nextVersion = await activate(0, productId, rotated.licenseKey);
+      expect(nextVersion.status).toBe('ACTIVE');
+      expect(nextVersion.deviceId).not.toBe(resumed.deviceId);
+      expect((await receiverPool.query(
+        'SELECT key_version, first_activated_at FROM provider_key_activations WHERE license_id=$1 ORDER BY key_version',
+        [snapshot.licenseId],
+      )).rows.map(row => row.first_activated_at.toISOString())).toEqual([first.firstActivatedAt, nextVersion.firstActivatedAt]);
+
+      const set = Array.from({length: 20}, () => ({
+        ...snapshot, deliveryId: randomUUID(), licenseId: randomUUID(), licenseKey: randomUUID(),
+        plan: {...snapshot.plan, maxDevices: 20},
+      }));
+      for (const [index, item] of set.entries()) {
+        expect((await send(item)).status).toBe(200);
+        if (index < 10) {
+          const first = await activate(0, productId, item.licenseKey);
+          expect(first.status).toBe('ACTIVE');
+          expect(await activate(0, productId, item.licenseKey)).toEqual(first);
+        }
+      }
+      const result = await post('/activation-status', {
+        items: set.map(({licenseId, keyVersion}) => ({licenseId, keyVersion})),
+      }, {Authorization: `Bearer ${token}`}).then(res => res.json());
+      expect(result.items).toHaveLength(20);
+      expect(result.items.filter((item: { firstActivatedAt: string | null }) => item.firstActivatedAt)).toHaveLength(10);
+
+      const awaitingResponse = set[19]!;
+      const disconnected = new AbortController();
+      const hold = await receiverPool.connect();
+      await hold.query('BEGIN');
+      try {
+        await hold.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [`${providerId}:${awaitingResponse.licenseId}`]);
+        const responseLost = fetch(receiver.origin + '/activations', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({productId, licenseKey: awaitingResponse.licenseKey, installationSecret: installations[0]}),
+          signal: disconnected.signal,
+        }).catch(error => error.name);
+        await waitForLock(1);
+        disconnected.abort();
+        expect(await responseLost).toBe('AbortError');
+      } finally {
+        await hold.query('ROLLBACK');
+        hold.release();
+      }
+      const firstWithoutResponse = await vi.waitFor(async () => {
+        const {rows: [row]} = await receiverPool.query(
+          'SELECT first_activated_at FROM provider_key_activations WHERE license_id=$1', [awaitingResponse.licenseId],
+        );
+        expect(row.first_activated_at).toBeInstanceOf(Date);
+        return row.first_activated_at.toISOString();
+      });
+      expect(await activate(0, productId, awaitingResponse.licenseKey)).toMatchObject({
+        status: 'ACTIVE', firstActivatedAt: firstWithoutResponse,
+      });
+
+      const legacyId = randomUUID();
+      const legacyKey = randomUUID();
+      const { licenseKey: _, ...legacySnapshot } = snapshot;
+      await receiverPool.query(
+        'INSERT INTO provider_licenses (provider_id,license_id,product_id,key_hash,revision,snapshot) VALUES ($1,$2,$3,$4,$5,$6)',
+        [providerId, legacyId, productId, createHash('sha256').update(legacyKey).digest('hex'), 1,
+          {...legacySnapshot, licenseId: legacyId, plan: {maxDevices: 2, entitlements: {}}}],
+      );
+      await receiver.close();
+      receiver = await createProviderLicenseReceiver(options);
+      const legacyStatus = await post('/activation-status', {
+        items: [{licenseId: legacyId, keyVersion: 1}],
+      }, {Authorization: `Bearer ${token}`}).then(res => res.json());
+      expect(legacyStatus.items).toMatchObject([{firstActivatedAt: null, trackingComplete: false, activeDevices: null}]);
+      const legacyActivation = await activate(0, productId, legacyKey);
+      expect(legacyActivation).toMatchObject({status: 'ACTIVE', expiresAt: snapshot.expiresAt, trackingComplete: false});
+      expect(legacyActivation).not.toHaveProperty('planName');
     } finally { await receiver.close(); await receiverPool.end(); }
   });
 
@@ -167,7 +363,7 @@ describe('durable provider handoff storage', () => {
       await integration.test(providerId); await integration.state(providerId,1,true);
       expect(await integration.get(providerId)).not.toHaveProperty('token');
       const actors={provider:{...customer,sub:providerId,role:'PROVIDER_ADMIN'},other:{...customer,sub:randomUUID(),role:'PROVIDER_ADMIN'},customer,support:{...customer,role:'SUPPORT_STAFF'}};
-      const module=await Test.createTestingModule({controllers:[ProviderIntegrationController,ProviderDeliveryOperationsController],providers:[
+      const module=await Test.createTestingModule({controllers:[ProviderIntegrationController,ProviderDeliveryOperationsController,CustomerProviderDevicesController],providers:[
         {provide:ProviderIntegrationService,useValue:integration},{provide:ProviderDeliveryRepository,useValue:repo},
         {provide:ProviderHandoffService,useValue:handoff},
         {provide:IdentityService,useValue:{authenticate:async(value:keyof typeof actors)=>{if(!actors[value]) throw new UnauthorizedException();return actors[value];}}},
@@ -175,6 +371,11 @@ describe('durable provider handoff storage', () => {
       const app=module.createNestApplication();app.useGlobalPipes(new ValidationPipe({transform:true,whitelist:true,forbidNonWhitelisted:true}));await app.init();
       try {
         const http=request(app.getHttpServer() as Server);
+        const customerDevices = `/licenses/${randomUUID()}/provider-devices`;
+        await http.get(customerDevices).expect(401);
+        await http.get(customerDevices).auth('provider',{type:'bearer'}).expect(403);
+        await http.get(customerDevices).auth('customer',{type:'bearer'}).expect(404);
+        await http.post(`${customerDevices}/${randomUUID()}/remove`).auth('customer',{type:'bearer'}).send({keyVersion:1}).expect(404);
         await http.get('/provider/integration').expect(401);
         await http.get('/provider/integration').auth('customer',{type:'bearer'}).expect(403);
         const view=await http.get('/provider/integration').auth('provider',{type:'bearer'}).expect(200);
@@ -232,6 +433,9 @@ describe('durable provider handoff storage', () => {
       receiver.setFault(null);
       await handoff.runOne();
       const key=await handoff.readCustomerKey(customer.sub,issued.licenseId!);
+      await expect(handoff.customerActivationDetail(customer.sub, issued.licenseId!)).resolves.toMatchObject([
+        { licenseId: issued.licenseId, keyVersion: 1, activeDevices: 0, devices: [] },
+      ]);
       const projections=new LicenseProjectionRepository(pool);
       const publicLicense=(await projections.findCustomer(customer.sub,issued.licenseId!))!;
       const publicView=await projections.findPublic(publicLicense.publicLicenseId);
@@ -306,15 +510,18 @@ describe('durable provider handoff storage', () => {
       const savedSnapshot=(await pool.query('SELECT snapshot FROM provider_license_deliveries WHERE license_id=$1',[issued.licenseId])).rows[0].snapshot;
       expect(savedSnapshot).not.toHaveProperty('licenseKey');
       await expect(handoff.rejectProductUse(issued.licenseId!)).rejects.toMatchObject({response:{code:'LICENSE_USE_MANAGED_BY_PROVIDER'}});
+      // The fixture's pending nonce advances after each confirmed transaction.
+      let pendingNonce = 1;
       const confirm=async(commandId:string,eventType:ChainEventType)=>{
         const row=(await pool.query('SELECT * FROM chain_commands WHERE id=$1',[commandId])).rows[0];
         const transactionHash=`0x${randomBytes(32).toString('hex')}`,nextBlockHash=`0x${randomBytes(32).toString('hex')}`;
-        const nextNonce=await commands.reserveNonce(row.id,relayer,0);
+        const nextNonce=await commands.reserveNonce(row.id,relayer,pendingNonce);
         await commands.markPrepared(row.id,{network:chain.network,nonce:nextNonce,relayerAddress:relayer,rawTransaction:'0x01',transactionHash});
         await commands.markSubmitted(row.id);
         const next=await events.ingest({blockHash:nextBlockHash,blockNumber:100+Number(row.license_command_sequence),chainCommandId:row.id,chainId:chain.chainId,confirmationCount:2,
           contractAddress:chain.contractAddress,eventType,licenseId:issued.licenseId!,logIndex:0,network:chain.network,payload:row.payload,providerUserId:providerId,transactionHash});
         await events.confirm(next.id,2,nextBlockHash);
+        pendingNonce = nextNonce + 1;
         return next;
       };
       const licensing=new LicensingRepository(pool,handoff);
@@ -512,6 +719,55 @@ describe('durable provider handoff storage', () => {
       expect(await verify(key)).toMatchObject({valid:true});
       expect(await verify(key,otherProductId)).toEqual({valid:false});
       expect(await verify('key-never-delivered')).toEqual({valid:false});
+
+      const installationSecret = randomBytes(32).toString('hex');
+      const postToReceiver = async (path: string, body: object) => {
+        const response = await fetch(origin + path, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+        });
+        expect(response.status).toBe(200);
+        return response.json();
+      };
+      const device = await postToReceiver('/activations', {
+        productId, installationSecret, licenseKey: key, deviceName: 'Pixel 8',
+      });
+      expect(device.status).toBe('ACTIVE');
+      const devicePath = `/licenses/${issued.licenseId}/provider-devices`;
+      const buyerToken = { type: 'bearer' } as const;
+      const module = await Test.createTestingModule({
+        controllers: [CustomerProviderDevicesController],
+        providers: [
+          { provide: ProviderHandoffService, useValue: handoff },
+          { provide: IdentityService, useValue: { authenticate: async (token: string) => {
+            if (token === 'buyer') return customer;
+            if (token === 'different-buyer') return { ...customer, sub: randomUUID() };
+            throw new UnauthorizedException();
+          } } },
+        ],
+      }).compile();
+      const app = module.createNestApplication();
+      app.useGlobalPipes(new ValidationPipe({ transform: true, whitelist: true, forbidNonWhitelisted: true }));
+      await app.init();
+      try {
+        const http = request(app.getHttpServer() as Server);
+        await http.get(devicePath).auth('different-buyer', buyerToken).expect(404);
+        const list = await http.get(devicePath).auth('buyer', buyerToken).expect(200);
+        expect(list.body).toMatchObject([{
+          keyVersion: 1, activeDevices: 1,
+          devices: [{ id: device.deviceId, deviceName: 'Pixel 8', registeredAt: expect.any(String), lastSeenAt: expect.any(String) }],
+        }]);
+        const removePath = `${devicePath}/${device.deviceId}/remove`;
+        await http.post(removePath).auth('different-buyer', buyerToken).send({ keyVersion: 1 }).expect(404);
+        await http.post(removePath).auth('buyer', buyerToken).send({ keyVersion: 2 }).expect(404);
+        await http.post(removePath).auth('buyer', buyerToken).send({ keyVersion: 1 }).expect(201, { removed: true });
+        expect(await postToReceiver('/device-access', { productId, installationSecret, deviceId: device.deviceId })).toEqual({
+          status: 'DEVICE_REMOVED',
+        });
+        const after = await http.get(devicePath).auth('buyer', buyerToken).expect(200);
+        expect(after.body).toMatchObject([{ activeDevices: 0, devices: [] }]);
+      } finally {
+        await app.close();
+      }
     } finally {
       await buyerBrowser?.close();
       if (receiverOpen) await receiver.close();

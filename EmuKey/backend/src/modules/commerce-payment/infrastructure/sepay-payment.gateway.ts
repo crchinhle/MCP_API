@@ -20,7 +20,7 @@ export interface SePayPaymentGatewayOptions {
   sandboxReceiptTiming?: boolean;
 }
 
-function record(value: unknown): Record<string, unknown> {
+export function record(value: unknown): Record<string, unknown> {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
     throw new Error('INVALID_PAYMENT_PAYLOAD');
   }
@@ -45,7 +45,7 @@ function positiveVnd(value: unknown): number {
   return amount;
 }
 
-function parseTransactionDate(value: unknown): Date {
+export function parseTransactionDate(value: unknown): Date {
   const match = typeof value === 'string'
     ? value.match(/^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})$/)
     : null;
@@ -62,11 +62,14 @@ function parseTransactionDate(value: unknown): Date {
   // SePay transaction_date is Vietnam local time, not a JavaScript host-local
   // timestamp. Convert explicitly to UTC for timestamptz/window comparisons.
   const occurredAt = new Date(Date.UTC(year, month - 1, day, hour - 7, minute, second));
-  if (Number.isNaN(occurredAt.getTime())) throw new Error('INVALID_PAYMENT_PAYLOAD');
+  const vietnamTime = new Date(occurredAt.getTime() + 7 * 60 * 60 * 1_000);
+  if (Number.isNaN(vietnamTime.getTime()) || vietnamTime.toISOString().slice(0, 19).replace('T', ' ') !== value) {
+    throw new Error('INVALID_PAYMENT_PAYLOAD');
+  }
   return occurredAt;
 }
 
-function equalSecret(provided: string | undefined, expected: string): boolean {
+export function equalSecret(provided: string | undefined, expected: string): boolean {
   if (provided === undefined) return false;
   const actualBuffer = Buffer.from(provided);
   const expectedBuffer = Buffer.from(expected);

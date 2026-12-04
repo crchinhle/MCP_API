@@ -87,6 +87,11 @@ export function ProviderLicenseActions({
 }) {
   const actions = providerLicenseActions(license);
   if (!actions.length) return null;
+  const handoffActionLabels: Record<ProviderLifecycleAction, string> = {
+    SUSPEND_LICENSE: 'Tạm ngưng khóa',
+    RESUME_LICENSE: 'Khôi phục khóa',
+    REVOKE_LICENSE: 'Thu hồi giấy phép',
+  };
   if (inline)
     return (
       <div className="provider-license-drawer-actions">
@@ -98,7 +103,7 @@ export function ProviderLicenseActions({
             loading={pending}
             onClick={() => onAction(action)}
           >
-            {providerActionLabels[action]}
+            {license.fulfillmentMode === 'PROVIDER_HANDOFF' ? handoffActionLabels[action] : providerActionLabels[action]}
           </Button>
         ))}
       </div>
@@ -113,7 +118,7 @@ export function ProviderLicenseActions({
             : []),
           {
             key: action,
-            label: `${providerActionLabels[action]} bản quyền`,
+            label: license.fulfillmentMode === 'PROVIDER_HANDOFF' ? handoffActionLabels[action] : `${providerActionLabels[action]} bản quyền`,
             danger: action === 'REVOKE_LICENSE',
             onClick: () => onAction(action),
           },

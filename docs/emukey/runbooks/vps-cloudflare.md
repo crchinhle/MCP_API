@@ -296,6 +296,13 @@ Nếu đã sửa biến môi trường sau khi container chạy, tạo lại con
 dc up -d --wait --force-recreate api worker web
 ```
 
+### Checkout VietQR ngay trên EmuKey
+
+1. Giữ cấu hình Cổng thanh toán/IPN cho các phiên đã khởi tạo qua Cổng thanh toán. Để bật QR cho phiên mới trên web, thiết lập `SEPAY_QR_ENV` và nhóm `SEPAY_QR_*` theo [file môi trường mẫu](../../../EmuKey/backend/.env.example). `SEPAY_QR_BANK` là mã ngân hàng dùng khi tạo ảnh. `SEPAY_QR_WEBHOOK_GATEWAY` là tên ngân hàng trong trường `gateway` của webhook. Đặt `SEPAY_QR_ACCOUNT_NUMBER` trùng trường `accountNumber` của đúng tài khoản nhận. [Tài liệu payload webhook](https://developer.sepay.vn/vi/sepay-webhooks/tich-hop-webhook)
+2. Trong SePay Webhooks, đăng ký `POST https://example.com/api/v1/payments/sepay-bank/webhook` cho tài khoản nhận và loại **Tiền vào**. Chọn xác thực **API Key**, dùng cùng giá trị với `SEPAY_QR_WEBHOOK_KEY`. Lọc theo mã thanh toán EmuKey. Với Live, cấu hình tiền tố `EMU`, hậu tố 16 ký tự, loại số và chữ. Dùng tiền tố `ET`, hậu tố 8 ký tự, loại số và chữ trong Test mode. [Cấu hình mã thanh toán](https://developer.sepay.vn/vi/sepay-webhooks/cau-hinh-ma-thanh-toan)
+3. Để thử nút **Giả lập thanh toán**, chạy backend demo riêng với `NODE_ENV=development` hoặc `test` và `SEPAY_QR_ENV=sandbox`. Dùng PostgreSQL, Redis và tài khoản ngân hàng SePay Test mode riêng. Cài SePay CLI và đăng nhập bằng tài khoản chạy tiến trình API. Đặt `SEPAY_QR_SANDBOX_BANK_XID` theo XID tài khoản thử và `SEPAY_QR_SIMULATION_BUYER_IDS` theo danh sách UUID khách thử, phân cách bằng dấu phẩy. Image backend chuẩn dùng `NODE_ENV=production`. Chạy demo từ backend local có CLI đã đăng nhập. [SePay CLI Sandbox](https://developer.sepay.vn/vi/agents/cli/sandbox)
+4. Tạo đơn, chấp nhận điều khoản và mở trang thanh toán. Bấm **Giả lập thanh toán**, kiểm tra webhook SePay trả HTTP `200` với `success: true`, rồi đối chiếu đơn `PAYMENT_ACCEPTED` và trạng thái cấp bản quyền. QR trong demo chỉ dùng để xem giao diện. Khi bật Live, dùng `SEPAY_QR_ENV=production` cùng `SEPAY_ENV=production` và tài khoản nhận hỗ trợ nội dung chuyển khoản theo mẫu `EMU`. [Mô phỏng giao dịch ngân hàng](https://developer.sepay.vn/vi/tien-ich-khac/test-mode/mo-phong-giao-dich)
+
 ## 7. Kiểm thử IPN và đối soát trên web
 
 ### 7.1. Kiểm tra tuyến công khai không dùng bí mật

@@ -13,7 +13,10 @@ export async function prepareDemoSettings(pool, repository, integrations, endpoi
     throw new Error('Expected distinct demo provider IDs from the VPS allowlist');
   }
   const {rows} = await pool.query(
-    `SELECT p.id, p.provider_user_id AS "providerId", p.name
+    `SELECT p.id, p.provider_user_id AS "providerId", p.name,
+       (p.status='PUBLISHED' AND EXISTS (
+         SELECT 1 FROM plans pl WHERE pl.product_id=p.id AND pl.status='PUBLISHED'
+       )) AS sellable
      FROM products p JOIN users u ON u.id=p.provider_user_id
      WHERE p.provider_user_id=ANY($1::uuid[]) AND u.role='PROVIDER_ADMIN' AND u.status='ACTIVE'
      ORDER BY p.name, p.id`, [providerIds],
@@ -29,9 +32,12 @@ export async function prepareDemoSettings(pool, repository, integrations, endpoi
       ? integrations.connection(row)
       : randomBytes(32).toString('hex');
   }
-  const products = rows.filter(product => Object.hasOwn(credentials, product.providerId));
+  const eligible = rows.filter(product => Object.hasOwn(credentials, product.providerId));
+  const products = eligible.map(({id, providerId, name}) => ({id, providerId, name}));
   if (!products.length) throw new Error('No demo integrations eligible for provisioning');
-  return {credentials, products};
+  const candidates = providerIds.map(id => eligible.filter(product => product.providerId === id && product.sellable));
+  const visibleProductIds = (candidates.find(group => group.length >= 2) ?? []).slice(0, 3).map(product => product.id);
+  return {credentials, products, visibleProductIds};
 }
 
 export async function configureDemoIntegrations(repository, integrations, endpoint, credentials) {

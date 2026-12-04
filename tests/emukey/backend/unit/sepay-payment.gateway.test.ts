@@ -1,6 +1,70 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { SePayPaymentGateway } from '../../../../EmuKey/backend/src/modules/commerce-payment/infrastructure/sepay-payment.gateway.js';
+import { SePayVietQrGateway } from '../../../../EmuKey/backend/src/modules/commerce-payment/infrastructure/sepay-viet-qr.gateway.js';
+
+describe('SePayVietQrGateway', () => {
+  const options = {
+    environment: 'sandbox' as const, accountNumber: '1234567890', bank: 'ACB',
+    webhookKey: 'test-only-webhook-key', webAppUrl: 'https://demo.emukey.test',
+    simulation: { bankAccountXid: '832529c1-0000-4000-8000-fa163e2f7c98', buyerIds: ['test-buyer'] },
+  };
+  const payload = { id: 9234, gateway: 'ACB', transactionDate: '2026-12-03 09:30:04',
+    accountNumber: options.accountNumber, transferType: 'in', transferAmount: 199_000,
+    code: 'ET00000001', referenceCode: 'BANK-1' };
+
+  it('accepts only authenticated incoming transfers to the configured account and mode', async () => {
+    const gateway = new SePayVietQrGateway(options, { set: vi.fn(), get: vi.fn() });
+    const signature = `Apikey ${options.webhookKey}`;
+    expect(gateway.verifyIpn({ payload, signature })).toMatchObject({
+      eventId: 'sepay-bank:sandbox:9234', amountVnd: 199_000, providerReference: 'ET00000001',
+      occurredAt: new Date('2026-12-03T02:30:04Z'), timingBasis: 'SANDBOX_RECEIPT',
+    });
+    expect(() => gateway.verifyIpn({ payload, signature: 'wrong' })).toThrow('INVALID_PAYMENT_SIGNATURE');
+    for (const patch of [{ accountNumber: '5555555555' }, { transferType: 'out' }, { gateway: 'VCB' },
+      { code: 'EMU0123456789ABCDEF' }, { transferAmount: 0 }, { transactionDate: '2026-02-30 09:30:04' }]) {
+      expect(() => gateway.verifyIpn({ payload: { ...payload, ...patch }, signature })).toThrow('INVALID_PAYMENT_PAYLOAD');
+    }
+  });
+
+  it('shows a test QR without bank-payment credentials and submits the CLI once per attempt', async () => {
+    const set = vi.fn().mockResolvedValueOnce('OK').mockResolvedValueOnce(null);
+    const run = vi.fn().mockResolvedValue(undefined);
+    const gateway = new SePayVietQrGateway(options, { set, get: vi.fn() }, run);
+    const input = { amountVnd: 199_000, attemptId: 'attempt', checkoutReference: 'ET00000001', orderId: 'order' };
+    expect(gateway.createCheckout(input, 'test-buyer')).toMatchObject({
+      checkoutMethod: 'VIETQR', vietQr: { mode: 'sandbox', canSimulate: true },
+    });
+    expect(gateway.createCheckout(input, 'other-buyer').vietQr.canSimulate).toBe(false);
+    await gateway.simulate(input, new Date(Date.now() + 60_000));
+    await gateway.simulate(input, new Date(Date.now() + 60_000));
+    expect(run).toHaveBeenCalledExactlyOnceWith(['sandbox', 'simulate', 'payment_in', '--env', 'sandbox',
+      '--bank-account', options.simulation.bankAccountXid, '--amount', '199000', '--code', 'ET00000001', '--yes']);
+  });
+
+  it('builds the live image using persisted amount and reference and disables simulation', () => {
+    const gateway = new SePayVietQrGateway({ ...options, environment: 'production', simulation: undefined }, { set: vi.fn(), get: vi.fn() });
+    const result = gateway.createCheckout({ amountVnd: 199_000, attemptId: 'attempt',
+      checkoutReference: 'EMU0123456789ABCDEF', orderId: 'order' }, 'test-buyer');
+    const url = new URL(result.vietQr.imageUrl!);
+    expect(url.origin).toBe('https://vietqr.app');
+    expect(Object.fromEntries(url.searchParams)).toMatchObject({
+      acc: options.accountNumber, bank: options.bank, amount: '199000', des: 'EMU0123456789ABCDEF',
+    });
+    expect(result.vietQr.canSimulate).toBe(false);
+  });
+
+  it('does not dispatch another transfer after an uncertain CLI result', async () => {
+    const set = vi.fn().mockResolvedValueOnce('OK').mockResolvedValueOnce('OK').mockResolvedValueOnce(null);
+    const run = vi.fn().mockRejectedValue(new Error('network timeout'));
+    const gateway = new SePayVietQrGateway(options, { set, get: vi.fn().mockResolvedValue('uncertain') }, run);
+    const input = { amountVnd: 199_000, attemptId: 'attempt', checkoutReference: 'ET00000001', orderId: 'order' };
+    const expires = new Date(Date.now() + 60_000);
+    await expect(gateway.simulate(input, expires)).rejects.toThrow('PAYMENT_SIMULATION_UNAVAILABLE');
+    await expect(gateway.simulate(input, expires)).rejects.toThrow('PAYMENT_SIMULATION_UNAVAILABLE');
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+});
 
 const gateway = new SePayPaymentGateway({
   environment: 'sandbox',

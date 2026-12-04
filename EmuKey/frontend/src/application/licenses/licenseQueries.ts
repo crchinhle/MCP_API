@@ -13,6 +13,7 @@ import type {
   Phase6CommandDto,
   Phase6CommandStatusDto,
   PublicLicenseVerificationDto,
+  ProviderKeyActivationDto,
   RevokeDeviceDto,
   RotateActivationKeyDto,
 } from '../../infrastructure/api/generated';
@@ -208,6 +209,67 @@ export function useProviderLicenses() {
     queryKey: ['licenses', 'provider'],
     queryFn: () => requestJson<LicenseProjectionDto[]>('/licenses'),
     refetchInterval:(query)=>query.state.data?.some((license)=>license.fulfillmentMode==='PROVIDER_HANDOFF' && !['DELIVERED','FAILED'].includes(license.providerDeliveryStatus ?? ''))?5000:false,
+  });
+}
+
+export function useProviderActivationSummary(licenses: LicenseProjectionDto[]) {
+  const { user } = useAuth();
+  const keys = licenses.filter(license => license.fulfillmentMode === 'PROVIDER_HANDOFF'
+    && license.providerCurrentKeyDelivered)
+    .map(license => ({ id: license.id, version: license.keyVersion, revision: license.providerRevision }));
+  return useQuery({
+    queryKey: ['provider-activation', user?.id, 'summary', keys],
+    enabled: keys.length > 0,
+    refetchInterval: 15_000,
+    queryFn: async ({ signal }) => {
+      const rows: ProviderKeyActivationDto[] = [];
+      for (let offset = 0; offset < keys.length; offset += 100) {
+        if (signal.aborted) break;
+        const licenseIds = keys.slice(offset, offset + 100).map(key => key.id);
+        const result = await requestJson<ProviderKeyActivationDto[]>('/provider/license-activations', {
+          method: 'POST', body: JSON.stringify({ licenseIds }), signal,
+        }).catch(() => []);
+        rows.push(...result);
+      }
+      return rows;
+    },
+  });
+}
+
+export function useProviderActivationDetail(
+  license: LicenseProjectionDto | undefined,
+  scope: 'provider' | 'customer' = 'provider',
+) {
+  const { user } = useAuth();
+  return useQuery({
+    queryKey: ['provider-activation', user?.id, 'detail', scope, license?.id, license?.keyVersion, license?.providerRevision],
+    enabled: license?.fulfillmentMode === 'PROVIDER_HANDOFF' && (scope === 'customer' || Boolean(license.providerCurrentKeyDelivered)),
+    queryFn: async ({ signal }) => {
+      const id = encodeURIComponent(license!.id);
+      const items = await requestJson<ProviderKeyActivationDto[]>(
+        scope === 'customer' ? `/licenses/${id}/provider-devices` : `/provider/license-activations/${id}`,
+        { signal },
+      );
+      return items.find(item => item.licenseId === license!.id && item.keyVersion === license!.keyVersion) ?? null;
+    },
+    refetchInterval: 10_000,
+    retry: false,
+  });
+}
+
+export function useRemoveProviderDevice(scope: 'provider' | 'customer' = 'provider') {
+  const { user } = useAuth();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ licenseId, keyVersion, deviceId }: { licenseId: string; keyVersion: number; deviceId: string }) => {
+      const id = encodeURIComponent(licenseId);
+      const path = scope === 'customer' ? `/licenses/${id}/provider-devices` : `/provider/license-activations/${id}/devices`;
+      return requestJson<{ removed: boolean }>(
+        `${path}/${encodeURIComponent(deviceId)}/remove`,
+        { method: 'POST', body: JSON.stringify({ keyVersion }) },
+      );
+    },
+    onSuccess: () => client.invalidateQueries({ queryKey: ['provider-activation', user?.id] }),
   });
 }
 

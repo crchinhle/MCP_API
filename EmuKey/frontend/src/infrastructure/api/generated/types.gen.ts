@@ -659,6 +659,10 @@ export type LicenseProviderDto = {
 };
 
 export type LicenseProjectionDto = {
+  customerName?: string;
+  customerId?: string;
+  productId?: string;
+  providerCurrentKeyDelivered?: boolean;
   fulfillmentMode?: 'LEGACY_DEVICE' | 'PROVIDER_HANDOFF';
   providerDeliveryStatus?: string | null;
   providerAcceptedAt?: string | null;
@@ -799,6 +803,31 @@ export type PublicLicenseVerificationDto = {
   transactionHash?: string | null;
 };
 
+export type ProviderRegisteredDeviceDto = {
+  id: string;
+  registeredAt: string;
+  deviceName?: string | null;
+  lastSeenAt?: string | null;
+};
+
+export type ProviderKeyActivationDto = {
+  licenseId: string;
+  keyVersion: number;
+  firstActivatedAt: string | null;
+  trackingComplete: boolean | null;
+  activeDevices: number | null;
+  revision: number | null;
+  devices?: Array<ProviderRegisteredDeviceDto>;
+};
+
+export type RemoveProviderDeviceDto = {
+  keyVersion: number;
+};
+
+export type ProviderActivationQueryDto = {
+  licenseIds: Array<string>;
+};
+
 export type ProviderIntegrationViewDto = {
   endpointUrl: string;
   configVersion: number;
@@ -936,17 +965,26 @@ export type PaymentRetryDecisionDto = {
   reason: 'READY' | 'ATTEMPT_PENDING' | 'PAYMENT_REVIEW' | 'ORDER_NOT_PAYABLE';
 };
 
+export type VietQrCheckoutDto = {
+  mode: 'sandbox' | 'production';
+  canSimulate: boolean;
+  imageUrl?: string;
+  bank?: string;
+  accountNumber?: string;
+};
+
 export type CheckoutSessionDto = {
   amountVnd: number;
   attemptId: string;
   checkoutFields: {
     [key: string]: string;
   };
-  checkoutMethod: 'POST';
+  checkoutMethod: 'POST' | 'VIETQR';
   checkoutReference: string;
   checkoutUrl: string;
   expiresAt: string;
   expiresWithOrder: boolean;
+  vietQr?: VietQrCheckoutDto;
 };
 
 export type PaymentIngestResultDto = {
@@ -2474,6 +2512,80 @@ export type PublicLicenseControllerVerifyResponses = {
 export type PublicLicenseControllerVerifyResponse =
   PublicLicenseControllerVerifyResponses[keyof PublicLicenseControllerVerifyResponses];
 
+export type CustomerProviderDevicesControllerListData = {
+  body?: never;
+  path: {
+    id: string;
+  };
+  query?: never;
+  url: '/api/v1/licenses/{id}/provider-devices';
+};
+
+export type CustomerProviderDevicesControllerListResponses = {
+  200: Array<ProviderKeyActivationDto>;
+};
+
+export type CustomerProviderDevicesControllerListResponse =
+  CustomerProviderDevicesControllerListResponses[keyof CustomerProviderDevicesControllerListResponses];
+
+export type CustomerProviderDevicesControllerRemoveData = {
+  body: RemoveProviderDeviceDto;
+  path: {
+    id: string;
+    deviceId: string;
+  };
+  query?: never;
+  url: '/api/v1/licenses/{id}/provider-devices/{deviceId}/remove';
+};
+
+export type CustomerProviderDevicesControllerRemoveResponses = {
+  201: unknown;
+};
+
+export type ProviderIntegrationControllerActivationStatusData = {
+  body: ProviderActivationQueryDto;
+  path?: never;
+  query?: never;
+  url: '/api/v1/provider/license-activations';
+};
+
+export type ProviderIntegrationControllerActivationStatusResponses = {
+  201: Array<ProviderKeyActivationDto>;
+};
+
+export type ProviderIntegrationControllerActivationStatusResponse =
+  ProviderIntegrationControllerActivationStatusResponses[keyof ProviderIntegrationControllerActivationStatusResponses];
+
+export type ProviderIntegrationControllerActivationDetailData = {
+  body?: never;
+  path: {
+    id: string;
+  };
+  query?: never;
+  url: '/api/v1/provider/license-activations/{id}';
+};
+
+export type ProviderIntegrationControllerActivationDetailResponses = {
+  200: Array<ProviderKeyActivationDto>;
+};
+
+export type ProviderIntegrationControllerActivationDetailResponse =
+  ProviderIntegrationControllerActivationDetailResponses[keyof ProviderIntegrationControllerActivationDetailResponses];
+
+export type ProviderIntegrationControllerRemoveDeviceData = {
+  body: RemoveProviderDeviceDto;
+  path: {
+    id: string;
+    deviceId: string;
+  };
+  query?: never;
+  url: '/api/v1/provider/license-activations/{id}/devices/{deviceId}/remove';
+};
+
+export type ProviderIntegrationControllerRemoveDeviceResponses = {
+  201: unknown;
+};
+
 export type ProviderIntegrationControllerGetData = {
   body?: never;
   path?: never;
@@ -2722,6 +2834,9 @@ export type CommerceControllerPaymentRetryDecisionResponse =
 
 export type CommerceControllerCheckoutData = {
   body?: never;
+  headers?: {
+    'X-Checkout-Presentation'?: 'web';
+  };
   path: {
     id: string;
   };
@@ -2735,6 +2850,27 @@ export type CommerceControllerCheckoutResponses = {
 
 export type CommerceControllerCheckoutResponse =
   CommerceControllerCheckoutResponses[keyof CommerceControllerCheckoutResponses];
+
+export type CommerceControllerSimulatePaymentData = {
+  body?: never;
+  path: {
+    id: string;
+    attemptId: string;
+  };
+  query?: never;
+  url: '/api/v1/orders/{id}/payment-attempts/{attemptId}/simulate';
+};
+
+export type CommerceControllerSimulatePaymentErrors = {
+  404: unknown;
+};
+
+export type CommerceControllerSimulatePaymentResponses = {
+  204: void;
+};
+
+export type CommerceControllerSimulatePaymentResponse =
+  CommerceControllerSimulatePaymentResponses[keyof CommerceControllerSimulatePaymentResponses];
 
 export type CommerceControllerCancelData = {
   body?: never;
@@ -2751,6 +2887,25 @@ export type CommerceControllerCancelResponses = {
 
 export type CommerceControllerCancelResponse =
   CommerceControllerCancelResponses[keyof CommerceControllerCancelResponses];
+
+export type PaymentControllerBankWebhookData = {
+  body?: never;
+  headers: {
+    authorization: string;
+  };
+  path?: never;
+  query?: never;
+  url: '/api/v1/payments/sepay-bank/webhook';
+};
+
+export type PaymentControllerBankWebhookResponses = {
+  200: {
+    success: boolean;
+  };
+};
+
+export type PaymentControllerBankWebhookResponse =
+  PaymentControllerBankWebhookResponses[keyof PaymentControllerBankWebhookResponses];
 
 export type PaymentControllerIngestData = {
   body?: never;

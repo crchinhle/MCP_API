@@ -60,7 +60,7 @@ export function OrderProviderLicense({ license }: { readonly license: LicensePro
           <div className="order-key__ready" role="alert">
             <span className="order-key__seal"><CheckCircleFilled aria-hidden="true" /></span>
             <div>
-              <h2>Đã kích hoạt</h2>
+              <h2>Đã bàn giao khóa</h2>
               <p>{keyAvailable
                 ? 'Nhà cung cấp đã ghi nhận bản quyền. Bạn có thể sao chép mã ngay tại đây.'
                 : 'Mã bản quyền đã được nhận'}</p>

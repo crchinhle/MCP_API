@@ -8,6 +8,23 @@ export interface ProviderReceipt {
   result: 'ACCEPTED';
 }
 
+export interface ProviderRegisteredDevice {
+  id: string;
+  registeredAt: string;
+  deviceName?: string | null;
+  lastSeenAt?: string | null;
+}
+
+export interface ProviderKeyActivation {
+  licenseId: string;
+  keyVersion: number;
+  firstActivatedAt: string | null;
+  trackingComplete: boolean | null;
+  activeDevices: number | null;
+  revision: number | null;
+  devices?: ProviderRegisteredDevice[];
+}
+
 export interface ProviderLicenseMessage {
   schemaVersion: 1;
   deliveryId: string;
@@ -22,6 +39,7 @@ export interface ProviderLicenseMessage {
   plan: {
     id: string;
     version: number;
+    name?: string;
     entitlements: Record<string, unknown>;
     maxDevices: number;
   };

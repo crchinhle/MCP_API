@@ -553,6 +553,7 @@ export class CommerceRepository {
     customerUserId: string,
     id: string,
     chain?: ChainConfiguration,
+    newReference?: string,
   ): Promise<CheckoutPreparation> {
     return this.withTransaction(async (client) => {
       const orderResult = await client.query<Record<string, unknown>>(
@@ -601,7 +602,7 @@ export class CommerceRepository {
       }
       if (!decision.allowed) throw new Error('PAYMENT_ATTEMPT_NOT_RETRYABLE');
       const attemptId = randomUUID();
-      const checkoutReference = attemptId;
+      const checkoutReference = newReference ?? attemptId;
       const created = await client.query<Record<string, unknown>>(
         `INSERT INTO payment_attempts
           (id, order_id, attempt_no, provider_reference, amount_vnd, expires_at)
@@ -626,6 +627,22 @@ export class CommerceRepository {
         orderId: id,
       };
     });
+  }
+
+  async findActivePaymentAttempt(customerId: string, orderId: string, attemptId: string) {
+    const { rows: [attempt] } = await this.pool.query<{
+      id: string; provider_reference: string; amount_vnd: string; expires_at: Date;
+    }>(`SELECT pa.id, pa.provider_reference, pa.amount_vnd, pa.expires_at
+        FROM payment_attempts pa JOIN orders o ON o.id = pa.order_id
+        WHERE pa.id = $1 AND o.id = $2 AND o.customer_user_id = $3
+          AND o.order_status = 'WAITING_PAYMENT' AND o.service_terms_accepted_at IS NOT NULL
+          AND pa.status = 'PENDING' AND LEAST(pa.expires_at, o.payment_due_at) > statement_timestamp()`,
+    [attemptId, orderId, customerId]);
+    if (!attempt) return null;
+    return {
+      orderId, attemptId: attempt.id, checkoutReference: attempt.provider_reference,
+      amountVnd: Number(attempt.amount_vnd), expiresAt: attempt.expires_at,
+    };
   }
 
   async failCheckout(attemptId: string): Promise<void> {

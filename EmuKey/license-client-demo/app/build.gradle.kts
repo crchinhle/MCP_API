@@ -13,6 +13,11 @@ android {
         versionName = "1.0"
     }
     buildFeatures { compose = true; buildConfig = true }
+    val receiverUrl = providers.gradleProperty("emukeyReceiverUrl").orNull
+    buildTypes {
+        debug { buildConfigField("String", "RECEIVER_URL", "\"${receiverUrl ?: "http://10.0.2.2:4123"}\"") }
+        release { buildConfigField("String", "RECEIVER_URL", "\"${receiverUrl ?: "https://emukey.app/provider-demo"}\"") }
+    }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     packaging { resources.excludes += setOf("META-INF/DEPENDENCIES", "META-INF/LICENSE*", "META-INF/NOTICE*") }
     providers.gradleProperty("emukeyTestSources").orNull?.let { sourceSets.getByName("test").kotlin.directories.add(it) }

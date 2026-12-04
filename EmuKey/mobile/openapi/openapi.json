@@ -2740,6 +2740,213 @@
         ]
       }
     },
+    "/api/v1/licenses/{id}/provider-devices": {
+      "get": {
+        "operationId": "CustomerProviderDevicesController_list",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ProviderKeyActivationDto"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "licenses"
+        ]
+      }
+    },
+    "/api/v1/licenses/{id}/provider-devices/{deviceId}/remove": {
+      "post": {
+        "operationId": "CustomerProviderDevicesController_remove",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "deviceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemoveProviderDeviceDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "licenses"
+        ]
+      }
+    },
+    "/api/v1/provider/license-activations": {
+      "post": {
+        "operationId": "ProviderIntegrationController_activationStatus",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProviderActivationQueryDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ProviderKeyActivationDto"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "provider-integration"
+        ]
+      }
+    },
+    "/api/v1/provider/license-activations/{id}": {
+      "get": {
+        "operationId": "ProviderIntegrationController_activationDetail",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ProviderKeyActivationDto"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "provider-integration"
+        ]
+      }
+    },
+    "/api/v1/provider/license-activations/{id}/devices/{deviceId}/remove": {
+      "post": {
+        "operationId": "ProviderIntegrationController_removeDevice",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "deviceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemoveProviderDeviceDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "provider-integration"
+        ]
+      }
+    },
     "/api/v1/provider/integration": {
       "get": {
         "operationId": "ProviderIntegrationController_get",
@@ -3313,6 +3520,25 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "x-checkout-presentation",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Checkout-Presentation",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "web"
+              ]
+            }
           }
         ],
         "responses": {
@@ -3332,6 +3558,46 @@
             "bearer": []
           }
         ],
+        "tags": [
+          "commerce"
+        ]
+      }
+    },
+    "/api/v1/orders/{id}/payment-attempts/{attemptId}/simulate": {
+      "post": {
+        "operationId": "CommerceController_simulatePayment",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "attemptId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Request a sandbox bank transfer for an eligible checkout",
         "tags": [
           "commerce"
         ]
@@ -3369,6 +3635,45 @@
         ],
         "tags": [
           "commerce"
+        ]
+      }
+    },
+    "/api/v1/payments/sepay-bank/webhook": {
+      "post": {
+        "operationId": "PaymentController_bankWebhook",
+        "parameters": [
+          {
+            "name": "authorization",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success"
+                  ],
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "Receive an authenticated SePay bank transfer webhook",
+        "tags": [
+          "payments"
         ]
       }
     },
@@ -6492,6 +6797,18 @@
       "LicenseProjectionDto": {
         "type": "object",
         "properties": {
+          "customerName": {
+            "type": "string"
+          },
+          "customerId": {
+            "type": "string"
+          },
+          "productId": {
+            "type": "string"
+          },
+          "providerCurrentKeyDelivered": {
+            "type": "boolean"
+          },
           "fulfillmentMode": {
             "type": "string",
             "enum": [
@@ -6990,6 +7307,97 @@
           "state"
         ]
       },
+      "ProviderRegisteredDeviceDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "registeredAt": {
+            "type": "string"
+          },
+          "deviceName": {
+            "type": "string",
+            "nullable": true
+          },
+          "lastSeenAt": {
+            "type": "string",
+            "nullable": true,
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "registeredAt"
+        ]
+      },
+      "ProviderKeyActivationDto": {
+        "type": "object",
+        "properties": {
+          "licenseId": {
+            "type": "string"
+          },
+          "keyVersion": {
+            "type": "number"
+          },
+          "firstActivatedAt": {
+            "type": "string",
+            "nullable": true
+          },
+          "trackingComplete": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "activeDevices": {
+            "type": "number",
+            "nullable": true
+          },
+          "revision": {
+            "type": "number",
+            "nullable": true
+          },
+          "devices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProviderRegisteredDeviceDto"
+            }
+          }
+        },
+        "required": [
+          "licenseId",
+          "keyVersion",
+          "firstActivatedAt",
+          "trackingComplete",
+          "activeDevices",
+          "revision"
+        ]
+      },
+      "RemoveProviderDeviceDto": {
+        "type": "object",
+        "properties": {
+          "keyVersion": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "keyVersion"
+        ]
+      },
+      "ProviderActivationQueryDto": {
+        "type": "object",
+        "properties": {
+          "licenseIds": {
+            "maxItems": 100,
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "licenseIds"
+        ]
+      },
       "ProviderIntegrationViewDto": {
         "type": "object",
         "properties": {
@@ -7480,6 +7888,35 @@
           "reason"
         ]
       },
+      "VietQrCheckoutDto": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "sandbox",
+              "production"
+            ]
+          },
+          "canSimulate": {
+            "type": "boolean"
+          },
+          "imageUrl": {
+            "type": "string",
+            "format": "uri"
+          },
+          "bank": {
+            "type": "string"
+          },
+          "accountNumber": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "mode",
+          "canSimulate"
+        ]
+      },
       "CheckoutSessionDto": {
         "type": "object",
         "properties": {
@@ -7499,7 +7936,8 @@
           "checkoutMethod": {
             "type": "string",
             "enum": [
-              "POST"
+              "POST",
+              "VIETQR"
             ]
           },
           "checkoutReference": {
@@ -7515,6 +7953,9 @@
           },
           "expiresWithOrder": {
             "type": "boolean"
+          },
+          "vietQr": {
+            "$ref": "#/components/schemas/VietQrCheckoutDto"
           }
         },
         "required": [

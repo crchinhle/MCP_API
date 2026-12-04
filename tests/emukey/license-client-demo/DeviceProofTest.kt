@@ -24,3 +24,23 @@ class DeviceProofTest {
         assertFalse(DemoAccess(true, true, now.minusSeconds(1)).canExport(now))
     }
 }
+class DemoActivationTest {
+    @org.junit.Test fun ignoresResponsesFromPreviousProductOrInput() {
+        val requests = DemoRequestGeneration()
+        val productA = requests.next()
+        val productB = requests.next()
+        assertFalse(requests.accepts(productA))
+        assertTrue(requests.accepts(productB))
+        requests.next()
+        assertFalse(requests.accepts(productB))
+    }
+
+    @org.junit.Test fun keepsReceiptTimestampAndLabelsMissingPlan() {
+        val first = Instant.parse("2026-12-01T00:00:00Z")
+        val license = ActivatedLicense("demo", "A", null, first, first.plusSeconds(60), first, false, 2)
+        org.junit.Assert.assertEquals("Chưa có tên gói", license.planLabel)
+        org.junit.Assert.assertEquals(first, license.firstActivatedAt)
+        org.junit.Assert.assertEquals("Đã thu hồi", ActivationStatus.REVOKED.message)
+        org.junit.Assert.assertEquals("Tạm ngưng", ActivationStatus.SUSPENDED.message)
+    }
+}

@@ -1,15 +1,16 @@
-# Công cụ demo ngoài phạm vi đồ án
+# Ứng dụng demo kích hoạt bản quyền
 
-Không đưa ứng dụng này vào sơ đồ hoặc thuyết minh sản phẩm EmuKey. Màn hình hiện tại kiểm tra key trực tiếp qua máy chủ nhà cung cấp; không kích hoạt thiết bị hoặc xin entitlement tại EmuKey.
+APK minh họa cách ứng dụng của nhà cung cấp nhận và sử dụng giấy phép đã mua trên EmuKey. Receiver dùng PostgreSQL riêng để kiểm tra khóa, ghi nhận lần kích hoạt đầu tiên và quản lý suất của từng bản cài.
 
-## Luồng demo hiện tại
+## Luồng demo
 
-1. Chạy receiver độc lập theo `tooling/emukey/fixtures/provider-license-server.md` trong workspace kiểm thử, dùng database riêng.
-2. Cấu hình provider trên EmuKey, mua/phát hành và chờ bàn giao thành công.
-3. Trong app debug emulator, nhập URL `http://10.0.2.2:4123`, product UUID và key đã nhận. Nhấn **Kiểm tra key**. App gọi `POST /verify` của receiver, không có token máy chủ trong client.
-4. Thử key tự bịa, sai sản phẩm và key sau thu hồi. Mỗi lần kiểm tra cần mạng; key chỉ ở memory và được xóa khi app dừng.
+1. Chạy `backend/provider-demo/main.mjs` với DB riêng tên `emukey_provider_demo`. Cấu hình `PROVIDER_DEMO_VISIBLE_PRODUCT_IDS` là mảng JSON gồm 2–3 UUID thuộc danh mục receiver, gồm hai sản phẩm đang bán của cùng nhà cung cấp. Chọn một gói A cho phép ít nhất hai thiết bị. Với cấu hình quản lý trên VPS, bước chuẩn bị danh mục chọn từ các sản phẩm và gói đã công bố.
+2. Đăng nhập với vai trò nhà cung cấp. Vào **Thanh toán & đối soát → Tích hợp → Kết nối hệ thống nhận bản quyền** tại `/provider/operations?tab=integration`. Lưu endpoint `/receive` và token ở đây, kiểm tra kết nối rồi bật.
+3. Trong APK, chọn tên A. Mua đúng A trên EmuKey bằng tài khoản khách. Từ đơn gốc, chờ **Đã bàn giao khóa**, lấy mã và dán vào APK. Bấm **Kích hoạt**, đối chiếu sản phẩm, gói, thời hạn, mốc đầu và mã thiết bị.
+4. Trên bản cài thứ hai, kích hoạt cùng mã. Trong Web của khách, mở **Bản quyền → Chi tiết → Thiết bị** của giấy phép A. Có thể xem và gỡ cùng thiết bị trong chi tiết giấy phép với vai trò nhà cung cấp. Đối chiếu mã, tên model, thời điểm đăng ký và lần kiểm tra quyền thành công gần nhất trước khi gỡ. Bấm **Kiểm tra quyền sử dụng** trên cả hai APK. Muốn đăng ký lại thiết bị vừa gỡ, khách chủ động nhập khóa còn hiệu lực rồi bấm **Kích hoạt**.
+5. Tạm ngưng, khôi phục và thu hồi A từ cùng chi tiết giấy phép. Sau mỗi lần receiver nhận revision mới, kiểm tra lại quyền trên APK. Dùng **Xem lịch sử giấy phép** để đối chiếu theo mã công khai.
 
-Trên VPS demo đã cấu hình receiver, đơn tự hiện **Đã kích hoạt** khi bên nhận lưu bản quyền và trả biên nhận. Trang **Kiểm tra bản quyền** tại `https://emukey.app/provider-demo/activate` dùng để đối chiếu mã đã có hiệu lực. Nếu dùng app Android, nhập URL gốc `https://emukey.app/provider-demo` và UUID sản phẩm. Cả hai giao diện tra cùng database của receiver.
+Debug emulator dùng `http://10.0.2.2:4123`. Khi thử qua Caddy, đặt `-PemukeyReceiverUrl=https://<tên-miền-thử>/provider-demo` lúc build. Trang HTML `/provider-demo/activate` tra cứu mã qua cùng receiver. APK giữ khóa trong bộ nhớ của lần nhập, lưu định danh bản cài và mã đăng ký trong dữ liệu riêng của app để truy vấn quyền khi mở lại.
 
 Build/test bằng JDK 17 và Android SDK 36:
 

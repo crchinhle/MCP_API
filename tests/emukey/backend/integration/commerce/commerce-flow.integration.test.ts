@@ -25,6 +25,7 @@ import { CommerceService } from '../../../../../EmuKey/backend/src/modules/comme
 import { CommerceRepository } from '../../../../../EmuKey/backend/src/modules/commerce-payment/infrastructure/commerce.repository.js';
 import { FakePaymentGateway } from '../../../../../EmuKey/backend/src/modules/commerce-payment/infrastructure/fake-payment.gateway.js';
 import { SePayPaymentGateway } from '../../../../../EmuKey/backend/src/modules/commerce-payment/infrastructure/sepay-payment.gateway.js';
+import { SePayVietQrGateway } from '../../../../../EmuKey/backend/src/modules/commerce-payment/infrastructure/sepay-viet-qr.gateway.js';
 import { seedBaseline } from '../../../../../EmuKey/backend/src/platform/database/seed-baseline.js';
 import { CatalogAdminService } from '../../../../../EmuKey/backend/src/modules/catalog/application/catalog-admin.service.js';
 import { CatalogAdminRepository } from '../../../../../EmuKey/backend/src/modules/catalog/infrastructure/catalog-admin.repository.js';
@@ -34,6 +35,63 @@ import { providerNamespaceDigest } from '../../../../../EmuKey/backend/src/platf
 import { randomUUID } from 'node:crypto';
 
 describe('customer commerce and payment flow', () => {
+  it('keeps test checkout pending until the authenticated bank webhook and fulfills exactly once', async () => {
+    const commands: string[][] = [];
+    const qr = new SePayVietQrGateway({ environment: 'sandbox', accountNumber: '1234567890', bank: 'ACB',
+      webhookKey: 'isolated-test-bank-webhook-key', webAppUrl: 'https://demo.test', simulation: {
+        bankAccountXid: randomUUID(), buyerIds: [customer.sub, otherCustomer.sub],
+      } }, redis, async args => { commands.push(args); });
+    const envelopes = new RedisActivationEnvelope(redis, '00'.repeat(32));
+    const checkoutService = new CommerceService(new CommerceRepository(pool, 86_400, new NotificationRepository(pool)),
+      new FakePaymentGateway(webhookSecret), envelopes, new ActivationEnvelopeRecoveryService(new ChainCommandRepository(pool), envelopes),
+      { chainId: 11155111, contractAddress: '0x5FbDB2315678afecb367f032d93F642f64180aa3', network: 'sepolia' }, undefined, qr);
+    const module = await Test.createTestingModule({ controllers: [CommerceController, PaymentController], providers: [
+      { provide: CommerceService, useValue: checkoutService },
+      { provide: IdentityService, useValue: { authenticate: (token: string) => token === 'owner' ? customer : otherCustomer } },
+    ] }).compile();
+    const app = module.createNestApplication();
+    await app.init();
+    const http = request(app.getHttpServer() as Server);
+    try {
+      const order = await service.createOrder(customer, randomUUID(), undefined, { planId });
+      await acceptTerms(order.id);
+      const checkout = () => http.post(`/orders/${order.id}/checkout`).auth('owner', { type: 'bearer' })
+        .set('X-Checkout-Presentation', 'web').expect(200);
+      const { body: session } = await checkout();
+      expect(session).toMatchObject({ checkoutMethod: 'VIETQR', vietQr: { mode: 'sandbox', canSimulate: true } });
+      expect((await checkout()).body).toEqual(session);
+      await http.post(`/orders/${order.id}/checkout`).auth('owner', { type: 'bearer' }).expect(409);
+      const simulationUrl = `/orders/${order.id}/payment-attempts/${session.attemptId}/simulate`;
+      await http.post(simulationUrl).expect(401);
+      await http.post(simulationUrl).auth('other', { type: 'bearer' }).expect(404);
+      await Promise.all([1, 2].map(() => http.post(simulationUrl).auth('owner', { type: 'bearer' }).expect(204)));
+      expect(commands).toHaveLength(1);
+      expect(commands[0]).toContain(session.checkoutReference);
+      expect(commands[0]).toContain(String(order.priceVndSnapshot));
+      expect((await service.findOrder(customer, order.id)).orderStatus).toBe('WAITING_PAYMENT');
+
+      const payload = { id: 98888, gateway: 'ACB', transactionDate: '2026-12-03 09:30:04',
+        accountNumber: '1234567890', transferType: 'in', transferAmount: order.priceVndSnapshot,
+        code: session.checkoutReference, referenceCode: 'BANK-1' };
+      await http.post('/payments/sepay-bank/webhook').send(payload).expect(401);
+      await http.post('/payments/ipn').set('x-secret-key', webhookSecret).send({
+        amountVnd: order.priceVndSnapshot, occurredAt: new Date().toISOString(), eventId: randomUUID(), providerReference: session.checkoutReference,
+      }).expect(400);
+      for (const _ of [1, 2]) {
+        const result = await http.post('/payments/sepay-bank/webhook').set('Authorization', 'Apikey isolated-test-bank-webhook-key').send(payload).expect(200);
+        expect(result.body).toEqual({ success: true });
+      }
+      expect((await service.findOrder(customer, order.id)).orderStatus).toBe('PAYMENT_ACCEPTED');
+      const { rows: [counts] } = await pool.query(`SELECT
+        (SELECT count(*)::int FROM licenses WHERE origin_order_id = $1) AS licenses,
+        (SELECT count(*)::int FROM chain_commands WHERE order_id = $1) AS commands`, [order.id]);
+      expect(counts).toEqual({ licenses: 1, commands: 1 });
+      await http.post(simulationUrl).auth('owner', { type: 'bearer' }).expect(404);
+    } finally {
+      await app.close();
+    }
+  });
+
   it('snapshots custom quantity, term and buyer; preserves them through payment and renewal', async () => {
     const key = randomUUID();
     const selection = { planId, deviceQuantity: 4, durationMonths: 3 };

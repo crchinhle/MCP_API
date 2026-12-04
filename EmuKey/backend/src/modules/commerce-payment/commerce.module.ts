@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { ProviderHandoffModule } from '../licensing/provider-handoff.module.js';
 import { ProviderHandoffService } from '../licensing/application/provider-handoff.service.js';
 import { ConfigService } from '@nestjs/config';
+import { Redis } from 'ioredis';
 import { Pool } from 'pg';
 import { ServiceTermsContent } from '../../platform/terms/service-terms-content.js';
 import {
@@ -24,6 +25,7 @@ import {
 } from './infrastructure/commerce.repository.js';
 import { FakePaymentGateway } from './infrastructure/fake-payment.gateway.js';
 import { SePayPaymentGateway } from './infrastructure/sepay-payment.gateway.js';
+import { SePayVietQrGateway, type SePayVietQrOptions } from './infrastructure/sepay-viet-qr.gateway.js';
 import {
   CommerceController,
   PaymentController,
@@ -95,6 +97,8 @@ const CHAIN_CONFIGURATION = Symbol('CHAIN_CONFIGURATION');
         ActivationEnvelopeRecoveryService,
         CHAIN_CONFIGURATION,
         ServiceTermsContent,
+        ConfigService,
+        Redis,
       ],
       useFactory: (
         repository: CommerceRepository,
@@ -102,16 +106,21 @@ const CHAIN_CONFIGURATION = Symbol('CHAIN_CONFIGURATION');
         envelopes: ActivationEnvelopePort,
         recovery: ActivationEnvelopeRecoveryService,
         chain: ChainConfiguration,
-         serviceTerms: ServiceTermsContent,
-      ) =>
-        new CommerceService(
+        serviceTerms: ServiceTermsContent,
+        config: ConfigService,
+        redis: Redis,
+      ) => {
+        const qr = config.get<SePayVietQrOptions>('SEPAY_QR');
+        return new CommerceService(
           repository,
           payment,
           envelopes,
           recovery,
           chain,
-           serviceTerms,
-        ),
+          serviceTerms,
+          qr ? new SePayVietQrGateway(qr, redis) : undefined,
+        );
+      },
     },
   ],
   exports: [CommerceService],

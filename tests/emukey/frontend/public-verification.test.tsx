@@ -6,6 +6,23 @@ import { App } from '../../../EmuKey/frontend/src/presentation/app/App';
 afterEach(cleanup);
 
 describe('public verification', () => {
+  it('loads the linked public ID and labels the indexed fallback', async () => {
+    const publicId = 'EMU-0123456789ABCDEF0123';
+    const original = vi.mocked(fetch).getMockImplementation()!;
+    const fetchMock = vi.mocked(fetch).mockImplementation((input, init) => {
+      if (!String(input).endsWith(`/public/licenses/${publicId}/verify`)) return original(input, init);
+      return Promise.resolve(Response.json({
+        state: 'CHAIN_CONFIRMED', status: 'REVOKED', productName: 'Giấy phép A',
+        rpcStatus: 'INDEXED_FALLBACK', historyNote: 'Tạm thời không kết nối được RPC.',
+      }));
+    });
+    try {
+      render(<App initialEntries={[`/verify?publicLicenseId=${publicId}`]} />);
+      expect(await screen.findByText('Nguồn dữ liệu đã lập chỉ mục')).toBeTruthy();
+      expect(screen.getByLabelText('Mã xác thực')).toHaveProperty('value', publicId);
+    } finally { fetchMock.mockImplementation(original); }
+  });
+
   it.each(['PENDING_ONCHAIN', 'PROJECTION_STALE', 'REORGED'])('does not claim validity for %s', async (state) => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json({ state, status: 'ACTIVE', productName: 'Unconfirmed Product' }));
     try {

@@ -80,9 +80,14 @@ export class LicenseProjectionRepository implements LicenseProjectionReader {
 
   async listProvider(providerUserId: string) {
     const result = await this.pool.query<Record<string, unknown>>(
-      `SELECT ${PRIVATE_COLUMNS}
+      `SELECT ${PRIVATE_COLUMNS}, customer.display_name AS customer_name, l.customer_user_id, l.product_id,
+       EXISTS (SELECT 1 FROM provider_license_deliveries d WHERE d.license_id=l.id
+         AND d.key_version=l.activation_key_version AND d.accepted_at IS NOT NULL AND d.receipt_id IS NOT NULL)
+         AS current_key_delivered,
+       o.plan_name_snapshot AS purchased_plan_name
        FROM licenses l JOIN products p ON p.id=l.product_id
        JOIN plans pl ON pl.id=l.plan_id JOIN users provider ON provider.id=l.provider_user_id
+       JOIN users customer ON customer.id=l.customer_user_id JOIN orders o ON o.id=l.origin_order_id
        LEFT JOIN chain_events ce ON ce.id=l.last_applied_chain_event_id
        WHERE l.provider_user_id=$1
        ORDER BY l.created_at DESC`,
@@ -865,6 +870,12 @@ export class LicenseProjectionRepository implements LicenseProjectionReader {
 
   private map(row: Record<string, unknown>) {
     return {
+      ...(typeof row.customer_name === 'string' ? {
+        customerName: row.customer_name,
+        customerId: String(row.customer_user_id),
+        productId: String(row.product_id),
+        providerCurrentKeyDelivered: Boolean(row.current_key_delivered),
+      } : {}),
       fulfillmentMode: typeof row.fulfillment_mode==='string' ? row.fulfillment_mode : 'LEGACY_DEVICE',
       providerRevision: Number(row.provider_revision ?? 0),
       providerDeliveryStatus: typeof row.provider_delivery_status==='string' ? row.provider_delivery_status : null,
@@ -892,7 +903,7 @@ export class LicenseProjectionRepository implements LicenseProjectionReader {
       periodStart: row.period_start,
       plan: {
         commitment: `0x${String(row.plan_commitment)}`,
-        name: String(row.plan_name),
+        name: String(row.purchased_plan_name ?? row.plan_name),
         version: Number(row.plan_version),
       },
       productName: String(row.product_name),

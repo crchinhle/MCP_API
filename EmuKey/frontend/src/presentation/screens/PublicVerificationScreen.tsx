@@ -11,7 +11,8 @@ import {
   UpOutlined,
 } from '@ant-design/icons';
 import { Alert, Button, Input } from 'antd';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 
 import type {
   PublicLicenseHistoryChangeDto,
@@ -219,9 +220,19 @@ function fallbackHistoryFromSummary(
 }
 
 export function PublicVerificationScreen() {
-  const [code, setCode] = useState('');
+  const [params] = useSearchParams();
+  const publicId = params.get('publicLicenseId') ?? '';
+  const linkedId = /^EMU-[\dA-F]{20}$/i.test(publicId) ? publicId : '';
+  const [code, setCode] = useState(linkedId);
   const [expandedEventId, setExpandedEventId] = useState<string | null>(null);
   const verification = usePublicLicenseVerification();
+  const { mutate: verifyCode } = verification;
+  useEffect(() => {
+    if (linkedId) {
+      setCode(linkedId);
+      verifyCode(linkedId);
+    }
+  }, [linkedId, verifyCode]);
   const result = verification.data;
   const found = result && result.state !== 'NOT_FOUND';
 
@@ -347,6 +358,15 @@ export function PublicVerificationScreen() {
 
           {found ? (
             <>
+              {result.state === 'REORGED' ? (
+                <Alert type="warning" showIcon title="Dữ liệu blockchain cần đối soát" description="Hash block hiện tại khác với dữ liệu đã ghi nhận." />
+              ) : null}
+              {result.rpcStatus === 'INDEXED_FALLBACK' ? (
+                <Alert type="info" showIcon title="Nguồn dữ liệu đã lập chỉ mục" description={result.historyNote} />
+              ) : null}
+              {result.historySource === 'ONCHAIN_VERIFIED' && result.state !== 'REORGED' ? (
+                <p>Block gần nhất đã được đối chiếu trực tiếp qua RPC.</p>
+              ) : null}
               {/* 1. Thông báo xác minh */}
               <Alert
                 showIcon

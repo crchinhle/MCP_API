@@ -94,11 +94,11 @@ export class ProviderIntegrationService {
     }
   }
 
-  async probe(row: ProviderIntegrationRow): Promise<void> {
-    await this.probeEndpoint(row.provider_user_id, row.endpoint_url, this.connection(row));
+  probe(row: ProviderIntegrationRow) {
+    return this.probeEndpoint(row.provider_user_id, row.endpoint_url, this.connection(row));
   }
 
-  async probeEndpoint(providerId: string, endpointUrl: string, credential: string): Promise<void> {
+  async probeEndpoint(providerId: string, endpointUrl: string, credential: string): Promise<boolean> {
     const nonce = randomUUID();
     const reply = await this.gateway.send(
       endpointUrl,
@@ -115,6 +115,17 @@ export class ProviderIntegrationService {
       result.nonce !== nonce
     )
       throw new ProviderTransportError('PROVIDER_PROBE_INVALID');
+    return Array.isArray(result.capabilities) && result.capabilities.includes('activation-management-v1');
+  }
+
+  async managementConnection(providerId: string) {
+    const row = await this.repository.find(providerId);
+    if (!row || row.status !== 'ENABLED' || row.verified_config_version !== row.config_version) return null;
+    const token = this.connection(row);
+    const endpoint = new URL(row.endpoint_url);
+    if (!endpoint.pathname.endsWith('/receive')) return null;
+    if (!await this.probeEndpoint(providerId, row.endpoint_url, token)) return null;
+    return { endpoint, token };
   }
 
   async test(providerId: string, expectedVersion?: number) {

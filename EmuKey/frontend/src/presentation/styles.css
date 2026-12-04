@@ -4263,6 +4263,25 @@ a {
   font-size: 19px;
 }
 .payment-card .payment-card__intro { margin: 0; max-width: 54ch; color: var(--text-secondary); line-height: 1.6; }
+
+.payment-vietqr {
+  display: grid;
+  justify-items: start;
+  gap: 16px;
+}
+
+.payment-vietqr__details {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px 24px;
+}
+
+.payment-vietqr__details img {
+  object-fit: contain;
+  background: white;
+  max-width: 100%;
+}
 .payment-card > .ant-btn { align-self: flex-start; max-width: 100%; white-space: normal; }
 .payment-card .fact-list {
   width: 100%;

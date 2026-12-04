@@ -324,6 +324,60 @@ try {
     }
   });
 
+  it.each(['sandbox', 'production'])('shows %s QR in the checkout page and waits for backend confirmation', async mode => {
+    const order = '11111111-1111-4111-8111-111111111111';
+    const attemptId = '11111111-1111-4111-8111-111111111112';
+    const checkoutRef = mode === 'sandbox' ? 'ET00000001' : 'EMU0123456789ABCDEF';
+    const original = vi.mocked(fetch).getMockImplementation()!;
+    const submit = vi.spyOn(HTMLFormElement.prototype, 'requestSubmit').mockImplementation(() => undefined);
+    const simulation = vi.fn();
+    let paid = false;
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.endsWith(`/orders/${order}/checkout`)) {
+        expect(new Headers(init?.headers).get('X-Checkout-Presentation')).toBe('web');
+        return Response.json({ checkoutMethod: 'VIETQR', checkoutFields: {}, checkoutReference: checkoutRef,
+          checkoutUrl: 'https://emukey.test/checkout', amountVnd: 1_000_000, attemptId,
+          expiresAt: new Date(Date.now() + 600_000).toISOString(), expiresWithOrder: false,
+          vietQr: { mode, canSimulate: mode === 'sandbox', ...(mode === 'production'
+            ? { imageUrl: 'https://vietqr.app/img?test', accountNumber: '12345678', bank: 'ACB' } : {}) },
+        });
+      }
+      if (url.endsWith(`/orders/${order}/payment-attempts/${attemptId}/simulate`)) {
+        simulation(init?.method);
+        return new Response(null, { status: 204 });
+      }
+      const response = await original(input, init);
+      return paid && url.endsWith(`/orders/${order}`) && response.ok
+        ? Response.json({ ...await response.json(), orderStatus: 'PAYMENT_ACCEPTED' }) : response;
+    });
+    try {
+      render(<App initialEntries={[`/buyer/orders/${order}/payment`]} />);
+      const start = await screen.findByRole('button', { name: 'Thanh toán qua SePay' });
+      await waitFor(() => expect((start as HTMLButtonElement).disabled).toBe(false));
+      fireEvent.click(start);
+      expect(await screen.findByRole('img', { name: mode === 'sandbox' ? 'Mã QR thử nghiệm' : 'Mã VietQR chuyển khoản cho đơn hàng' })).toBeTruthy();
+      expect(screen.getByText(checkoutRef)).toBeTruthy();
+      expect(submit).not.toHaveBeenCalled();
+      if (mode === 'sandbox') {
+        const button = screen.getByRole('button', { name: 'Giả lập thanh toán' });
+        fireEvent.click(button);
+        expect(await screen.findByText('Đang chờ xác nhận giao dịch giả lập từ SePay.')).toBeTruthy();
+        expect(simulation).toHaveBeenCalledExactlyOnceWith('POST');
+        expect((button as HTMLButtonElement).disabled).toBe(true);
+      } else {
+        expect(screen.queryByRole('button', { name: 'Giả lập thanh toán' })).toBeNull();
+      }
+      paid = true;
+      fireEvent.click(screen.getByRole('button', { name: 'Kiểm tra lại trạng thái' }));
+      expect(await screen.findByRole('heading', { name: 'Thanh toán đã được xác nhận' })).toBeTruthy();
+      expect(screen.queryByRole('button', { name: 'Giả lập thanh toán' })).toBeNull();
+    } finally {
+      vi.mocked(fetch).mockImplementation(original);
+      submit.mockRestore();
+    }
+  });
+
   it.each(['cancel', 'error'])('offers an explicit retry after server approval following SePay %s without auto checkout', async (status) => {
     vi.mocked(fetch).mockClear();
     render(<App initialEntries={['/buyer/orders/11111111-1111-4111-8111-111111111111/payment?sepay=' + status]} />);

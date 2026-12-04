@@ -7,11 +7,12 @@ async function start() {
   const connectionString = process.env.PROVIDER_DEMO_DATABASE_URL;
   const database = new URL(connectionString ?? '');
   const managed = process.env.PROVIDER_DEMO_CATALOG_BASE64;
-  const {credentials, products} = managed
+  const {credentials, products, visibleProductIds = []} = managed
     ? JSON.parse(Buffer.from(managed, 'base64').toString('utf8'))
     : {
       credentials: JSON.parse(process.env.PROVIDER_DEMO_CREDENTIALS ?? '{}'),
       products: JSON.parse(process.env.PROVIDER_DEMO_PRODUCTS ?? '[]'),
+      visibleProductIds: JSON.parse(process.env.PROVIDER_DEMO_VISIBLE_PRODUCT_IDS ?? '[]'),
     };
   const entries = credentials && typeof credentials === 'object' && !Array.isArray(credentials)
     ? Object.entries(credentials) : [];
@@ -25,13 +26,16 @@ async function start() {
         !product || typeof product.id !== 'string' || !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(product.id) ||
         !Object.hasOwn(credentials, product.providerId) ||
         typeof product.name !== 'string' || !product.name.trim() || product.name.length > 255) ||
-      new Set(products.map(product => product.id)).size !== products.length) {
+      new Set(products.map(product => product.id)).size !== products.length ||
+      !Array.isArray(visibleProductIds) || visibleProductIds.length > 3 ||
+      new Set(visibleProductIds).size !== visibleProductIds.length ||
+      visibleProductIds.some(id => !products.some(product => product.id === id))) {
     throw new Error('Invalid receiver configuration');
   }
   const pool = new Pool({connectionString, connectionTimeoutMillis: 3_000, statement_timeout: 5_000, max: 5});
   pool.on('error', () => process.stderr.write('Provider demo database connection lost\n'));
   try {
-    const receiver = await createProviderLicenseReceiver({pool, credentials, products, host: '0.0.0.0', port: 4123});
+    const receiver = await createProviderLicenseReceiver({pool, credentials, products, visibleProductIds, host: '0.0.0.0', port: 4123});
     process.stdout.write('Provider demo receiver listening on port 4123\n');
     const stop = async () => {
       await receiver.close();

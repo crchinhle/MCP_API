@@ -35,6 +35,16 @@ type StorageAdapter = (typeof STORAGE_ADAPTERS)[number];
 type PaymentAdapter = (typeof PAYMENT_ADAPTERS)[number];
 type SePayEnvironment = (typeof SEPAY_ENVIRONMENTS)[number];
 
+interface SePayQrConfig {
+  environment: SePayEnvironment;
+  accountNumber: string;
+  bank: string;
+  webhookGateway: string;
+  webhookKey: string;
+  webAppUrl: string;
+  simulation?: { bankAccountXid: string; buyerIds: string[] };
+}
+
 export interface PlatformEnvironment {
   NODE_ENV: NodeEnvironment;
   PORT: number;
@@ -56,6 +66,7 @@ export interface PlatformEnvironment {
   SEPAY_ENV?: SePayEnvironment;
   SEPAY_MERCHANT_ID?: string;
   SEPAY_SECRET_KEY?: string;
+  SEPAY_QR?: SePayQrConfig;
   AI_ADAPTER: AiAdapter;
   GEMINI_API_KEY?: string;
   GEMINI_MODEL?: string;
@@ -174,6 +185,42 @@ function assertHttpUrl(value: string, name: string): void {
   if (!['http:', 'https:'].includes(url.protocol)) {
     throw new Error(`${name} must use http or https`);
   }
+}
+
+function configureSePayQr(environment: Record<string, unknown>, config: PlatformEnvironment) {
+  if (typeof environment.SEPAY_QR_ENV !== 'string' || !environment.SEPAY_QR_ENV.trim()) return;
+  const mode = oneOf(environment.SEPAY_QR_ENV.trim(), 'SEPAY_QR_ENV', SEPAY_ENVIRONMENTS);
+  if ((mode === 'sandbox' && config.NODE_ENV === 'production') ||
+    (mode === 'production' && config.NODE_ENV !== 'production')) {
+    throw new Error('SEPAY_QR_ENV must match the deployment environment');
+  }
+  const bank = requiredString(environment, 'SEPAY_QR_BANK');
+  const webhookGateway = requiredString(environment, 'SEPAY_QR_WEBHOOK_GATEWAY');
+  const accountNumber = requiredString(environment, 'SEPAY_QR_ACCOUNT_NUMBER');
+  const webhookKey = requiredString(environment, 'SEPAY_QR_WEBHOOK_KEY');
+  const webAppUrl = requiredString(environment, 'WEB_APP_URL');
+  assertHttpUrl(webAppUrl, 'WEB_APP_URL');
+  if (!/^[a-z\d]{2,32}$/i.test(bank) || !/^[a-z\d]{4,34}$/i.test(accountNumber)) {
+    throw new Error('Invalid SEPAY_QR_BANK or SEPAY_QR_ACCOUNT_NUMBER');
+  }
+  if (webhookKey.length < 32 || [config.SEPAY_SECRET_KEY, config.PAYMENT_WEBHOOK_SECRET].includes(webhookKey)) {
+    throw new Error('SEPAY_QR_WEBHOOK_KEY requires a separate key of at least 32 characters');
+  }
+  const qr: SePayQrConfig = { environment: mode, bank, webhookGateway, accountNumber, webhookKey, webAppUrl };
+  const xid = typeof environment.SEPAY_QR_SANDBOX_BANK_XID === 'string' ? environment.SEPAY_QR_SANDBOX_BANK_XID.trim() : '';
+  const allowlist = typeof environment.SEPAY_QR_SIMULATION_BUYER_IDS === 'string' ? environment.SEPAY_QR_SIMULATION_BUYER_IDS.trim() : '';
+  if (xid || allowlist) {
+    const uuid = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
+    const buyerIds = allowlist.toLowerCase().split(',').map(id => id.trim());
+    if (mode !== 'sandbox' || !uuid.test(xid) || !buyerIds.every(id => uuid.test(id))) {
+      throw new Error('SePay simulation requires a sandbox bank XID and valid test buyer IDs');
+    }
+    qr.simulation = { bankAccountXid: xid, buyerIds };
+  }
+  if (mode === 'production' && config.SEPAY_ENV !== 'production') {
+    throw new Error('Live VietQR requires the hosted SePay checkout to use Production');
+  }
+  config.SEPAY_QR = qr;
 }
 
 function assertSepoliaRuntime(network: string, chainId: number): void {
@@ -338,6 +385,7 @@ export function validateEnvironment(
     result.WEB_APP_URL = requiredString(environment, 'WEB_APP_URL');
     assertHttpUrl(result.WEB_APP_URL, 'WEB_APP_URL');
   }
+  configureSePayQr(environment, result);
   if (result.SEPAY_SANDBOX_RECEIPT_TIMING) {
     if (nodeEnvironment === 'production' || result.PAYMENT_ADAPTER !== 'sepay' || result.SEPAY_ENV !== 'sandbox') {
       throw new Error('SEPAY_SANDBOX_RECEIPT_TIMING requires non-production SePay sandbox');

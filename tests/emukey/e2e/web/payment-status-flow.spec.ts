@@ -2,6 +2,46 @@ import { expect, test } from '@playwright/test';
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off' });
 
+test('shows the in-page sandbox QR and waits for the bank webhook at 320px', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 900 });
+  let paid = false;
+  let simulations = 0;
+  await page.route('**/api/v1/**', async route => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname.replace('/api/v1', '');
+    let data: unknown = [];
+    if (path === '/auth/refresh') data = { accessToken: 'test', user: { id: 'buyer', role: 'CUSTOMER', displayName: 'Buyer', email: 'test@example.com', status: 'ACTIVE' } };
+    if (path === '/orders/test-order') data = { id: 'test-order', orderNumber: 'ORD-TEST', orderStatus: paid ? 'PAYMENT_ACCEPTED' : 'WAITING_PAYMENT' };
+    if (path.endsWith('/payment-retry')) data = { allowed: true, canResume: false, reason: 'READY' };
+    if (path.endsWith('/checkout')) {
+      expect(request.headers()['x-checkout-presentation']).toBe('web');
+      data = { amountVnd: 100_000, attemptId: 'sandbox-attempt', checkoutReference: 'ET00000001',
+        checkoutMethod: 'VIETQR', checkoutFields: {}, expiresAt: new Date(Date.now() + 600_000).toISOString(),
+        vietQr: { mode: 'sandbox', canSimulate: true } };
+    }
+    if (path === '/orders/test-order/payment-attempts/sandbox-attempt/simulate') {
+      expect(request.method()).toBe('POST');
+      simulations++;
+      return route.fulfill({ status: 204 });
+    }
+    await route.fulfill({ json: data });
+  });
+  await page.goto('/buyer/orders/test-order/payment');
+  await page.getByRole('button', { name: 'Thanh toán qua SePay' }).click();
+  await expect(page.getByRole('img', { name: 'Mã QR thử nghiệm' })).toBeVisible();
+  await expect(page.getByText('ET00000001')).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  const simulation = page.getByRole('button', { name: 'Giả lập thanh toán' });
+  await simulation.click();
+  await expect(simulation).toBeDisabled();
+  await expect(page.getByText('Đang chờ xác nhận giao dịch giả lập từ SePay.')).toBeVisible();
+  await expect(page).toHaveURL(/\/buyer\/orders\/test-order\/payment$/);
+  expect(simulations).toBe(1);
+  paid = true;
+  await expect(page.getByRole('heading', { name: 'Thanh toán đã được xác nhận' })).toBeVisible();
+  await expect(simulation).toHaveCount(0);
+});
+
 test('resumes a live session after returning from SePay and rechecks before POST', async ({ page }) => {
   let decisions = 0;
   let checkouts = 0;

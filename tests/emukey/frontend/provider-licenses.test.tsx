@@ -16,6 +16,71 @@ function licenseResponse(transform: (rows: Record<string, unknown>[]) => unknown
 }
 
 describe('Provider license management', () => {
+  it('confirms removal for the selected installation and reloads the receiver count', async () => {
+    const restore = licenseResponse(([row]) => [{
+      ...row, fulfillmentMode: 'PROVIDER_HANDOFF', providerCurrentKeyDelivered: true,
+      providerDeliveryStatus: 'DELIVERED', maxActiveDevices: 20, keyVersion: 1,
+    }]);
+    const base = vi.mocked(fetch).getMockImplementation()!;
+    const devices = [
+      { id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', registeredAt: '2026-12-03T00:00:00.000Z' },
+      { id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', registeredAt: '2026-12-03T00:00:00.000Z' },
+    ];
+    let removed = false;
+    vi.mocked(fetch).mockImplementation((input, init) => {
+      const pathname = String(input);
+      if (pathname.includes('/devices/') && pathname.endsWith('/remove')) {
+        expect(pathname).toContain(devices[0]!.id);
+        expect(JSON.parse(String(init?.body))).toEqual({ keyVersion: 1 });
+        removed = true;
+        return Promise.resolve(Response.json({ removed: true }));
+      }
+      const detail = pathname.split('/provider/license-activations/')[1];
+      if (detail) return Promise.resolve(Response.json([{
+        licenseId: detail, keyVersion: 1, revision: 1, trackingComplete: true,
+        firstActivatedAt: '2026-12-03T00:00:00.000Z', activeDevices: removed ? 1 : 2,
+        devices: removed ? devices.slice(1) : devices,
+      }]));
+      if (pathname.endsWith('/provider/license-activations')) return Promise.resolve(Response.json([]));
+      return base(input, init);
+    });
+    try {
+      render(<App initialEntries={['/provider/licenses']} />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Xem chi tiết' }));
+      expect(await screen.findByText('2/20 thiết bị đang sử dụng')).toBeTruthy();
+      const first = screen.getByText(/Thiết bị aaaaaaaa/).closest('p')!;
+      fireEvent.click(within(first).getByRole('button', { name: 'Gỡ thiết bị' }));
+      expect(await screen.findByText('Gỡ thiết bị aaaaaaaa?')).toBeTruthy();
+      fireEvent.click(screen.getAllByRole('button', { name: 'Gỡ thiết bị', exact: true }).at(-1)!);
+      expect(await screen.findByText('1/20 thiết bị đang sử dụng')).toBeTruthy();
+      expect(screen.getByText(/Thiết bị bbbbbbbb/)).toBeTruthy();
+    } finally { restore(); }
+  });
+
+  it('counts current delivered keys across pages and keeps device counts separate', async () => {
+    const restore = licenseResponse(([row]) => Array.from({ length: 20 }, (_, index) => ({
+      ...row, id: `activation-${index}`, productName: `Ứng dụng ${index}`,
+      customerId: 'buyer-A', productId: 'product-A', providerCurrentKeyDelivered: true,
+      fulfillmentMode: 'PROVIDER_HANDOFF', keyVersion: 1, maxActiveDevices: 20, providerDeliveryStatus: 'DELIVERED',
+    })));
+    const base = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation((input, init) => {
+      if (!String(input).endsWith('/provider/license-activations')) return base(input, init);
+      const { licenseIds } = JSON.parse(String(init?.body)) as { licenseIds: string[] };
+      return Promise.resolve(Response.json(licenseIds.map((licenseId, index) => ({
+        licenseId, keyVersion: 1, revision: 1, trackingComplete: true,
+        firstActivatedAt: index < 10 ? '2026-12-01T00:00:00.000Z' : null,
+        activeDevices: index < 10 ? 2 : 0,
+      }))));
+    });
+    try {
+      render(<App initialEntries={['/provider/licenses?page=2&customer=buyer-A&product=product-A']} />);
+      expect(await screen.findByText('10/20 khóa đã từng kích hoạt')).toBeTruthy();
+      expect(screen.getAllByText('0/20')).toHaveLength(10);
+      expect(screen.queryByRole('button', { name: 'Ứng dụng 0', exact: true })).toBeNull();
+    } finally { restore(); }
+  });
+
   it('copies the full public ID by clicking the ID text and reports clipboard errors', async () => {
     const descriptor = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
     const writeText = vi.fn().mockResolvedValue(undefined);
