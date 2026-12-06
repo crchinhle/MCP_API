@@ -15,6 +15,7 @@ import {
   LoadingState,
   StatusChip,
 } from './WorkspacePrimitives';
+import { licenseManagePath } from './licenseDisplay';
 
 function formatNotificationTime(value?: string): string | null {
   if (!value) return null;
@@ -44,7 +45,7 @@ export function NotificationCenter() {
     const id = encodeURIComponent(target.id);
     if (user?.role === 'CUSTOMER') {
       if (target.kind === 'ORDER') return `/buyer/orders/${id}/payment`;
-      if (target.kind === 'LICENSE') return `/buyer/licenses?licenseId=${id}`;
+      if (target.kind === 'LICENSE') return licenseManagePath(target.id);
       if (target.kind === 'CONVERSATION') return `/buyer/support?conversationId=${id}`;
     }
     if (user?.role === 'SUPPORT_STAFF' && target.kind === 'CONVERSATION') {

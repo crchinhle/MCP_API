@@ -20,52 +20,55 @@ export function OrderCancelModal({
   };
 
   return (
-    <Modal
-      centered
-      width={460}
-      open={Boolean(order)}
-      title="Xác nhận hủy đơn hàng"
-      okText="Hủy đơn"
-      cancelText="Giữ đơn"
-      okButtonProps={{ danger: true, disabled: cancelMutation.isPending }}
-      cancelButtonProps={{ disabled: cancelMutation.isPending }}
-      closable={!cancelMutation.isPending}
-      keyboard={!cancelMutation.isPending}
-      mask={{ closable: false }}
-      onCancel={() => {
-        if (!cancelMutation.isPending) onClose();
-      }}
-      onOk={cancelOrder}
-    >
-      <div className="buyer-cancel-dialog">
-        <LoadingOverlay active={Boolean(order) && cancelMutation.isPending} />
-        <p>
-          Bạn muốn hủy đơn <strong>{order?.orderNumber}</strong>?
-        </p>
-        <p className="buyer-cancel-dialog__sub">
-          Yêu cầu thanh toán đang chờ sẽ ngừng hiệu lực.
-        </p>
-        <Alert
-          showIcon
-          type="warning"
-          title="Nếu đã chuyển tiền, hãy giữ đơn và liên hệ hỗ trợ để kiểm tra giao dịch."
-        />
-        {cancelMutation.isError ? (
+    <>
+      <Modal
+        centered
+        width={460}
+        open={Boolean(order)}
+        title="Xác nhận hủy đơn hàng"
+        okText="Hủy đơn"
+        cancelText="Giữ đơn"
+        okButtonProps={{ danger: true, disabled: cancelMutation.isPending }}
+        cancelButtonProps={{ disabled: cancelMutation.isPending }}
+        closable={!cancelMutation.isPending}
+        keyboard={!cancelMutation.isPending}
+        mask={{ closable: false }}
+        onCancel={() => {
+          if (!cancelMutation.isPending) onClose();
+        }}
+        onOk={cancelOrder}
+      >
+        <div className="buyer-cancel-dialog">
+          <p>
+            Bạn muốn hủy đơn <strong>{order?.orderNumber}</strong>?
+          </p>
+          <p className="buyer-cancel-dialog__sub">
+            Yêu cầu thanh toán đang chờ sẽ ngừng hiệu lực.
+          </p>
           <Alert
             showIcon
-            type="error"
-            title={describeApiError(
-              cancelMutation.error,
-              'Không thể hủy đơn hàng. Vui lòng thử lại.',
-            )}
-            action={
-              <Button disabled={cancelMutation.isPending} onClick={cancelOrder}>
-                Thử lại
-              </Button>
-            }
+            type="warning"
+            title="Nếu đã chuyển tiền, hãy giữ đơn và liên hệ hỗ trợ để kiểm tra giao dịch."
           />
-        ) : null}
-      </div>
-    </Modal>
+          {cancelMutation.isError ? (
+            <Alert
+              showIcon
+              type="error"
+              title={describeApiError(
+                cancelMutation.error,
+                'Không thể hủy đơn hàng. Vui lòng thử lại.',
+              )}
+              action={
+                <Button disabled={cancelMutation.isPending} onClick={cancelOrder}>
+                  Thử lại
+                </Button>
+              }
+            />
+          ) : null}
+        </div>
+      </Modal>
+      {/* Ant Design memoizes closed modal content. Keep overlay updates outside that boundary. */}
+      <LoadingOverlay active={Boolean(order) && cancelMutation.isPending} />
+    </>
   );
 }

@@ -470,6 +470,69 @@ describe('customer commerce and payment flow', () => {
     });
   });
 
+  it('cancels both unpaid states within two seconds while order foreign keys are being checked', async () => {
+    const module = await Test.createTestingModule({ controllers: [CommerceController], providers: [
+      { provide: CommerceService, useValue: service },
+      { provide: IdentityService, useValue: { authenticate: async () => customer } },
+    ] }).compile();
+    const app = module.createNestApplication();
+    try {
+      app.setGlobalPrefix('api/v1');
+      app.useGlobalFilters(new ApiExceptionFilter());
+      await app.init();
+      const http = request(app.getHttpServer() as Server);
+      const cancel = (id: string) => http.post(`/api/v1/orders/${id}/cancel`)
+        .auth('customer', { type: 'bearer' }).timeout({ deadline: 2_500 });
+
+      const termsPending = await service.createOrder(customer, randomUUID(), undefined, { planId });
+      expect(termsPending.orderStatus).toBe('WAITING_SERVICE_TERMS_ACCEPTANCE');
+      const paymentPending = await service.createOrder(customer, randomUUID(), undefined, { planId });
+      expect((await acceptTerms(paymentPending.id)).orderStatus).toBe('WAITING_PAYMENT');
+      const attempt = await service.checkout(customer, paymentPending.id);
+      const attemptStatus = async () => (await pool.query<{ status: string }>(
+        'SELECT status FROM payment_attempts WHERE id=$1', [attempt.attemptId],
+      )).rows[0]?.status;
+
+      // A concurrent checkout/payment writer can hold the attempt row after cancel locks the order.
+      const writer = await pool.connect();
+      try {
+        await writer.query('BEGIN');
+        await writer.query('SELECT id FROM payment_attempts WHERE id=$1 FOR UPDATE', [attempt.attemptId]);
+        const started = performance.now();
+        const busy = await cancel(paymentPending.id).expect(503);
+        expect(performance.now() - started).toBeLessThan(2_000);
+        expect(busy.body.error.code).toBe('ORDER_CANCELLATION_BUSY');
+        expect((await service.findOrder(customer, paymentPending.id)).orderStatus).toBe('WAITING_PAYMENT');
+        expect(await attemptStatus()).toBe('PENDING');
+      } finally {
+        try { await writer.query('ROLLBACK'); } finally { writer.release(); }
+      }
+
+      // Leave the inserts open so their foreign keys retain FOR KEY SHARE on both orders.
+      const support = await pool.connect();
+      try {
+        await support.query('BEGIN');
+        await support.query(
+          'INSERT INTO conversations (customer_user_id, order_id) VALUES ($1, $2), ($1, $3)',
+          [customer.sub, termsPending.id, paymentPending.id],
+        );
+        for (const { id } of [termsPending, paymentPending]) {
+          const started = performance.now();
+          const response = await cancel(id).expect(200);
+          expect(performance.now() - started).toBeLessThan(2_000);
+          expect(response.body).toMatchObject({ id, orderStatus: 'CANCELLED' });
+          expect((await service.findOrder(customer, id)).orderStatus).toBe('CANCELLED');
+        }
+        expect(await attemptStatus()).toBe('SUPERSEDED');
+      } finally {
+        try { await support.query('ROLLBACK'); } finally { support.release(); }
+      }
+      await cancel(paymentPending.id).expect(409);
+    } finally {
+      await app.close();
+    }
+  });
+
   it('auto-cancels overdue unpaid orders once and accepts only an on-time delayed payment', async () => {
     const repo = new CommerceRepository(pool, 86_400, new NotificationRepository(pool));
     const original = await service.createOrder(customer, '00000000-0000-4000-8000-000000000710', undefined, { planId });
@@ -520,8 +583,16 @@ describe('customer commerce and payment flow', () => {
 
     // The cutoff is at most two milliseconds after the attempt was created.
     await pool.query('SELECT pg_sleep_until($1::timestamptz)', [dueAt]);
-    const cancellations = await Promise.all([repo.cancelOverdueOrders(customer.sub), repo.cancelOverdueOrders(customer.sub)]);
-    expect(cancellations.reduce((total, count) => total + count, 0)).toBe(2);
+    // Referencing the terms-pending order must not make the timeout worker skip it.
+    const reference = await pool.connect();
+    try {
+      await reference.query('BEGIN');
+      await reference.query('SELECT id FROM orders WHERE id=$1 FOR KEY SHARE', [termsPendingId]);
+      const cancellations = await Promise.all([repo.cancelOverdueOrders(customer.sub), repo.cancelOverdueOrders(customer.sub)]);
+      expect(cancellations.reduce((total, count) => total + count, 0)).toBe(2);
+    } finally {
+      try { await reference.query('ROLLBACK'); } finally { reference.release(); }
+    }
     expect((await repo.findOrder(customer.sub, overdueId))?.orderStatus).toBe('CANCELLED');
     expect((await repo.findOrder(customer.sub, termsPendingId))?.orderStatus).toBe('CANCELLED');
     expect((await repo.findOrder(customer.sub, original.id))?.orderStatus).toBe('WAITING_SERVICE_TERMS_ACCEPTANCE');

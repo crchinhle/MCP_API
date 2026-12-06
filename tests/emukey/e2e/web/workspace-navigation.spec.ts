@@ -1,5 +1,38 @@
 import { expect, test } from '@playwright/test';
 
+test('buyer navigates between license information and anchored management', async ({ page }) => {
+  await page.route('**/api/v1/**', async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith('/auth/refresh')) return route.fulfill({ json: { accessToken: 'buyer-fixture', user: { id: 'buyer-fixture', role: 'CUSTOMER', status: 'ACTIVE', displayName: 'Buyer', email: 'buyer@example.test' } } });
+    if (path.endsWith('/notifications')) return route.fulfill({ json: { items: [], unreadCount: 0, nextCursor: null } });
+    if (path.endsWith('/licenses')) return route.fulfill({ json: [{
+      id: 'license-1', publicLicenseId: 'LICENSE-PUBLIC-ID', productName: 'UX Product', plan: { name: 'Plan' },
+      periodStart: '2026-01-01T00:00:00Z', expiresAt: '2030-01-01T00:00:00Z', originOrderId: 'order-1',
+      status: 'ACTIVE', activeDeviceCount: 2, maxActiveDevices: 3, activationKeyAvailable: true,
+    }] });
+    return route.fulfill({ json: [] });
+  });
+
+  await page.goto('/buyer/licenses');
+  const list = page.getByRole('region', { name: 'Danh sách bản quyền', exact: true });
+  await expect(list.getByText('2/3', { exact: true })).toBeVisible();
+  await list.getByRole('button', { name: 'Thông tin', exact: true }).click();
+  await expect(page).toHaveURL(/\/buyer\/licenses\/license-1$/);
+  await expect(page.getByRole('heading', { name: 'UX Product · Plan', level: 1 })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Đơn hàng gốc' })).toHaveAttribute('href', '/buyer/orders/order-1');
+  await page.getByRole('button', { name: 'Quản lý', exact: true }).click();
+  await expect(page).toHaveURL(/\/buyer\/licenses\/license-1\/manage$/);
+
+  const toc = page.getByRole('navigation', { name: 'Quản lý bản quyền', exact: true });
+  await toc.getByRole('link', { name: 'Hỗ trợ', exact: true }).click();
+  await expect(page).toHaveURL(/#ho-tro$/);
+  await expect(page.getByRole('region', { name: 'Hỗ trợ', exact: true })).toBeFocused();
+  await page.getByRole('button', { name: 'Xem thông tin', exact: true }).click();
+  await expect(page).toHaveURL(/\/buyer\/licenses\/license-1$/);
+  await page.goBack();
+  await expect(page).toHaveURL(/\/buyer\/licenses\/license-1\/manage#ho-tro$/);
+});
+
 test('keeps the AI conversation and source snapshot across reload and human escalation', async ({ page }) => {
   const id = '00000000-0000-4000-8000-000000000707';
   let created = 0;

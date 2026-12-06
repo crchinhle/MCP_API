@@ -32,6 +32,7 @@ import {
   StatusChip,
   formatMoney,
 } from '../components/WorkspacePrimitives';
+import { licenseManagePath } from '../components/licenseDisplay';
 
 function formatMetric(value: number): string {
   return String(value);
@@ -231,7 +232,7 @@ export function BuyerHomeScreen() {
                         <div className="buyer-home-list-actions">
                           <Link
                             className="buyer-home-item-link"
-                            to={`/buyer/licenses?licenseId=${encodeURIComponent(license.id)}`}
+                            to={licenseManagePath(license.id)}
                           >
                             Xem chi tiết
                           </Link>

@@ -130,7 +130,7 @@ describe('Customer Dashboard (BuyerHomeScreen)', () => {
 
     // Deep link uses license.id
     const detailLinks = screen.getAllByRole('link', { name: 'Xem chi tiết' });
-    expect(detailLinks[0]?.getAttribute('href')).toBe('/buyer/licenses?licenseId=lic-5');
+    expect(detailLinks[0]?.getAttribute('href')).toBe('/buyer/licenses/lic-5/manage');
 
     // Max 3 newest orders (TOP, NEW, MID), not OLD
     expect(screen.getByText('ORD-TOP')).toBeTruthy();

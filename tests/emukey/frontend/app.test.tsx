@@ -162,7 +162,7 @@ describe('Emukey public web screens', () => {
     expect(await screen.findByText('SecureDesk Pro')).toBeTruthy();
   });
 
-  it('keeps a license action token through customer login and opens License Hub', async () => {
+  it('keeps a license action token through customer login and opens Manage recovery', async () => {
     render(<App initialEntries={['/auth?mode=licensing-action&token=action-token-123']} />);
 
     expect(screen.getByRole('heading', { name: 'Xác nhận thao tác License' })).toBeTruthy();
@@ -170,10 +170,9 @@ describe('Emukey public web screens', () => {
     fireEvent.change(screen.getByLabelText('Mật khẩu'), { target: { value: 'Emu@1234' } });
     fireEvent.click(screen.getByRole('button', { name: 'Đăng nhập và tiếp tục' }));
 
-    const dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByText('Khôi phục mã bản quyền', { selector: '.ant-modal-title' })).toBeTruthy();
-    expect(within(dialog).getByLabelText('Mật khẩu xác nhận khôi phục')).toBeTruthy();
-    expect(within(dialog).queryByLabelText('Mã xác nhận khôi phục')).toBeNull();
+    const recovery = within(await screen.findByRole('region', { name: 'Khôi phục mã bản quyền' }));
+    expect(recovery.getByLabelText('Mật khẩu xác nhận khôi phục')).toBeTruthy();
+    expect(recovery.queryByLabelText('Mã xác nhận khôi phục')).toBeNull();
   });
 
   it('rejects a weak password for login', async () => {

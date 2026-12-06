@@ -8,6 +8,7 @@ import {
 } from '../../application/licenses/licenseQueries';
 import type { LicensingActionResolutionDto } from '../../infrastructure/api/generated';
 import { CodeValue, FormActions, KeyValueList, Section } from './WorkspacePrimitives';
+import { licenseManagePath } from './licenseDisplay';
 
 /** Completes the exact owner/action/device resolved by the backend email token. */
 export function LicensingEmailActionPanel({
@@ -119,7 +120,7 @@ export function LicensingEmailActionPanel({
 
         <FormActions align="between">
           <div className="licensing-email-action-links">
-            <Button href={`/buyer/licenses?licenseId=${encodeURIComponent(action.licenseId)}`}>
+            <Button href={licenseManagePath(action.licenseId)}>
               Mở bản quyền
             </Button>
             <Button href={`emukey://licenses?licenseId=${encodeURIComponent(action.licenseId)}`}>

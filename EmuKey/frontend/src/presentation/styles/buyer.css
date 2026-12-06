@@ -1869,3 +1869,112 @@
     align-items: flex-start;
   }
 }
+
+/* Buyer license details and management */
+
+.buyer-license-device-progress {
+  width: 64px;
+  height: 6px;
+  accent-color: var(--primary);
+}
+
+.license-manage-summary,
+.license-manage-actions,
+.license-manage-nav {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+
+.license-manage-summary {
+  color: var(--text-secondary);
+}
+
+.license-manage-layout,
+.license-manage-groups {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+
+.license-manage-nav {
+  align-self: start;
+  gap: 4px;
+}
+
+.license-manage-nav a {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  padding-inline: 10px;
+  border-radius: 8px;
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+
+.license-manage-nav a:hover,
+.license-manage-nav a[aria-current] {
+  background: var(--primary-surface);
+  color: var(--primary-text);
+}
+
+.license-manage-section,
+.license-manage-stack {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  gap: 12px;
+  min-width: 0;
+}
+
+.license-manage-section {
+  scroll-margin-top: 88px;
+}
+
+.license-manage-section > :is(.data-table-frame, .license-manage-stack, .license-manage-receipt, div[id]) {
+  width: 100%;
+  min-width: 0;
+}
+
+.license-manage-section > :is(h2, p) {
+  margin: 0;
+}
+
+.license-manage-section > h2 {
+  font-size: 18px;
+  color: var(--text);
+}
+
+.license-manage-receipt {
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-subtle);
+}
+
+.license-manage-recovery-toggle {
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--link);
+  text-align: start;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+@media (min-width: 1024px) {
+  .license-manage-layout {
+    grid-template-columns: 148px minmax(0, 1fr);
+  }
+
+  .license-manage-nav {
+    position: sticky;
+    top: 80px;
+    flex-direction: column;
+    align-items: stretch;
+  }
+}

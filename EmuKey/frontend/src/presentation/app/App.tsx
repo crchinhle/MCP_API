@@ -17,7 +17,10 @@ import { AccountProfileScreen } from '../screens/AccountProfileScreen';
 import { BuyerCheckoutScreen } from '../screens/BuyerCheckoutScreen';
 import { BuyerHomeScreen } from '../screens/BuyerHomeScreen';
 import { BuyerAssistanceScreen } from '../screens/BuyerAssistanceScreen';
+import { BuyerLicenseEmailRoutes } from '../screens/BuyerLicenseEmailRoutes';
 import { BuyerLicenseHubScreen } from '../screens/BuyerLicenseHubScreen';
+import { BuyerLicenseInfoScreen } from '../screens/BuyerLicenseInfoScreen';
+import { BuyerLicenseManageScreen } from '../screens/BuyerLicenseManageScreen';
 import { BuyerOrdersScreen } from '../screens/BuyerOrdersScreen';
 import { BuyerPaymentHistoryScreen } from '../screens/BuyerPaymentHistoryScreen';
 import { BuyerRenewalScreen } from '../screens/BuyerRenewalScreen';
@@ -138,7 +141,11 @@ function AppRoutes() {
         <Route element={<BuyerPaymentHistoryScreen />} path="orders/history" />
         <Route element={<PaymentStatusScreen />} path="orders/:id" />
         <Route element={<BuyerOrdersScreen />} path="orders" />
-        <Route element={<BuyerLicenseHubScreen />} path="licenses" />
+        <Route path="licenses" element={<BuyerLicenseEmailRoutes />}>
+          <Route index element={<BuyerLicenseHubScreen />} />
+          <Route element={<BuyerLicenseInfoScreen />} path=":licenseId" />
+          <Route element={<BuyerLicenseManageScreen />} path=":licenseId/manage" />
+        </Route>
         <Route element={<BuyerRenewalScreen />} path="licenses/:licenseId/renew" />
         <Route element={<BuyerAssistanceScreen />} path="support" />
         <Route element={<AccountProfileScreen />} path="profile" />

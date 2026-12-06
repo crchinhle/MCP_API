@@ -419,18 +419,24 @@ export class CommerceRepository {
   }
 
   async cancelOverdueOrders(customerUserId?: string): Promise<number> {
-    return this.withTransaction(async (client) => {
-      const due = await client.query<{ id: string }>(`SELECT id FROM orders
-        WHERE order_status IN ('WAITING_SERVICE_TERMS_ACCEPTANCE', 'WAITING_PAYMENT')
-          AND payment_due_at <= statement_timestamp()
-          AND ($1::uuid IS NULL OR customer_user_id = $1)
-        ORDER BY payment_due_at LIMIT 100 FOR UPDATE SKIP LOCKED`, [customerUserId ?? null]);
-      for (const { id } of due.rows) {
-        await client.query("UPDATE orders SET order_status='CANCELLED', auto_cancelled=true WHERE id=$1", [id]);
-        await client.query("UPDATE payment_attempts SET status='EXPIRED' WHERE order_id=$1 AND status='PENDING' AND expires_at <= statement_timestamp()", [id]);
-      }
-      return due.rowCount ?? 0;
-    });
+    // Release the batch's order locks without per-order database round trips.
+    const result = await this.pool.query<{ count: number }>(`WITH due AS (
+      SELECT id FROM orders
+      WHERE order_status IN ('WAITING_SERVICE_TERMS_ACCEPTANCE', 'WAITING_PAYMENT')
+        AND payment_due_at <= statement_timestamp()
+        AND ($1::uuid IS NULL OR customer_user_id = $1)
+      ORDER BY payment_due_at LIMIT 100 FOR NO KEY UPDATE SKIP LOCKED
+    ), cancelled AS (
+      UPDATE orders o SET order_status='CANCELLED', auto_cancelled=true
+      FROM due WHERE o.id=due.id
+      RETURNING o.id
+    ), expired AS (
+      UPDATE payment_attempts pa SET status='EXPIRED'
+      FROM cancelled WHERE pa.order_id=cancelled.id AND pa.status='PENDING'
+        AND pa.expires_at <= statement_timestamp()
+    )
+    SELECT count(*)::int AS count FROM cancelled`, [customerUserId ?? null]);
+    return result.rows[0]?.count ?? 0;
   }
 
   async findOrder(
@@ -489,8 +495,10 @@ export class CommerceRepository {
 
   async cancelOrder(customerUserId: string, id: string): Promise<OrderRecord> {
     return this.withTransaction(async (client) => {
+      await client.query("SET LOCAL lock_timeout = '1s'");
+      // Cancellation changes lifecycle columns only. Allow concurrent foreign-key checks.
       const current = await client.query<Record<string, unknown>>(
-        'SELECT * FROM orders WHERE id = $1 AND customer_user_id = $2 FOR UPDATE',
+        'SELECT * FROM orders WHERE id = $1 AND customer_user_id = $2 FOR NO KEY UPDATE',
         [id, customerUserId],
       );
       if (!current.rows[0]) throw new Error('ORDER_NOT_FOUND');

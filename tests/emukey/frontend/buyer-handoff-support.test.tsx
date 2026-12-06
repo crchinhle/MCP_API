@@ -61,24 +61,22 @@ describe('Buyer handoff support request (UC4)', () => {
       return original(input, init);
     });
     try {
-      render(<App initialEntries={['/buyer/licenses']} />);
-      fireEvent.click((await screen.findAllByRole('button', { name: 'Chi tiết' }))[1]!);
-      const dialog = await screen.findByRole('dialog');
-      fireEvent.click(within(dialog).getByRole('button', { name: 'Thiết bị', exact: true }));
-      expect(await within(dialog).findByText(/Google Pixel 8/)).toBeTruthy();
-      expect(within(dialog).getByText(/Kích hoạt lúc/)).toBeTruthy();
-      expect(within(dialog).getByText(/Kiểm tra gần nhất/)).toBeTruthy();
-      fireEvent.click(within(dialog).getByRole('button', { name: 'Gỡ thiết bị', exact: true }));
+      render(<App initialEntries={['/buyer/licenses/lic-handoff-2/manage']} />);
+      const devices = within(await screen.findByRole('region', { name: 'Thiết bị', exact: true }));
+      expect(await devices.findByText(/Google Pixel 8/)).toBeTruthy();
+      expect(devices.getByText(/Kích hoạt lúc/)).toBeTruthy();
+      expect(devices.getByText(/Kiểm tra gần nhất/)).toBeTruthy();
+      fireEvent.click(devices.getByRole('button', { name: 'Gỡ thiết bị', exact: true }));
       expect(await screen.findByText(/Gỡ Google Pixel 8/)).toBeTruthy();
       fireEvent.click(screen.getAllByRole('button', { name: 'Gỡ thiết bị', exact: true }).at(-1)!);
-      expect(await within(dialog).findByText('0/10 thiết bị đang sử dụng')).toBeTruthy();
-      expect(within(dialog).queryByText(/Google Pixel 8/)).toBeNull();
+      expect(await devices.findByText('0/10 thiết bị đang sử dụng')).toBeTruthy();
+      expect(devices.queryByText(/Google Pixel 8/)).toBeNull();
     } finally {
       vi.mocked(fetch).mockImplementation(original);
     }
   });
 
-  it('opens the devices tab directly from the row action for a delivered handoff license and lets the buyer remove a device', async () => {
+  it('opens the delivered license from its Manage action and lets the buyer remove a device', async () => {
     const original = vi.mocked(fetch).getMockImplementation()!;
     const id = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
     let removed = false;
@@ -99,18 +97,15 @@ describe('Buyer handoff support request (UC4)', () => {
     });
     try {
       render(<App initialEntries={['/buyer/licenses']} />);
-      // Only the DELIVERED handoff license (lic-handoff-2) should render the row "Thiết bị" button, not the FAILED one.
-      const deviceButtons = await screen.findAllByRole('button', { name: 'Thiết bị', exact: true });
-      expect(deviceButtons).toHaveLength(1);
-      fireEvent.click(deviceButtons[0]!);
-      const dialog = await screen.findByRole('dialog');
-      expect(within(dialog).getByText('Quản lý thiết bị', { selector: '.ant-modal-title' })).toBeTruthy();
-      expect(await within(dialog).findByText(/Google Pixel 8/)).toBeTruthy();
-      fireEvent.click(within(dialog).getByRole('button', { name: 'Gỡ thiết bị', exact: true }));
+      const row = within((await screen.findByText('CloudSuite 2')).closest('tr')!);
+      fireEvent.click(row.getByRole('button', { name: 'Quản lý' }));
+      const devices = within(await screen.findByRole('region', { name: 'Thiết bị', exact: true }));
+      expect(await devices.findByText(/Google Pixel 8/)).toBeTruthy();
+      fireEvent.click(devices.getByRole('button', { name: 'Gỡ thiết bị', exact: true }));
       expect(await screen.findByText(/Gỡ Google Pixel 8/)).toBeTruthy();
       fireEvent.click(screen.getAllByRole('button', { name: 'Gỡ thiết bị', exact: true }).at(-1)!);
-      expect(await within(dialog).findByText('0/10 thiết bị đang sử dụng')).toBeTruthy();
-      expect(within(dialog).queryByText(/Google Pixel 8/)).toBeNull();
+      expect(await devices.findByText('0/10 thiết bị đang sử dụng')).toBeTruthy();
+      expect(devices.queryByText(/Google Pixel 8/)).toBeNull();
     } finally {
       vi.mocked(fetch).mockImplementation(original);
     }
@@ -143,8 +138,8 @@ describe('Buyer handoff support request (UC4)', () => {
     try {
       render(<App initialEntries={['/buyer/licenses']} />);
 
-      // Open first PROVIDER_HANDOFF license detail
-      const detailButtons = await screen.findAllByRole('button', { name: 'Chi tiết' });
+      // Open the first provider-managed license
+      const detailButtons = await screen.findAllByRole('button', { name: 'Quản lý' });
       fireEvent.click(detailButtons[0]!);
 
       const supportBtn = await screen.findByRole('button', { name: 'Cần hỗ trợ bản quyền này' });
@@ -217,7 +212,7 @@ describe('Buyer handoff support request (UC4)', () => {
       render(<App initialEntries={['/buyer/licenses']} />);
 
       // Open license 1, type draft, then cancel
-      const detailButtons = await screen.findAllByRole('button', { name: 'Chi tiết' });
+      const detailButtons = await screen.findAllByRole('button', { name: 'Quản lý' });
       fireEvent.click(detailButtons[0]!);
       fireEvent.click(await screen.findByRole('button', { name: 'Cần hỗ trợ bản quyền này' }));
       const desc1 = await screen.findByLabelText('Mô tả vấn đề');
@@ -231,7 +226,7 @@ describe('Buyer handoff support request (UC4)', () => {
 
       // Navigate to license 2 -> must be empty, NOT draft A
       fireEvent.click(screen.getByRole('link', { name: 'Bản quyền' }));
-      const detailButtons2 = await screen.findAllByRole('button', { name: 'Chi tiết' });
+      const detailButtons2 = await screen.findAllByRole('button', { name: 'Quản lý' });
       fireEvent.click(detailButtons2[1]!);
       fireEvent.click(await screen.findByRole('button', { name: 'Cần hỗ trợ bản quyền này' }));
       const desc2 = (await screen.findByLabelText('Mô tả vấn đề')) as HTMLTextAreaElement;
@@ -253,7 +248,7 @@ describe('Buyer handoff support request (UC4)', () => {
 
       // Returning to license 1 restores draft A
       fireEvent.click(screen.getByRole('link', { name: 'Bản quyền' }));
-      const detailButtons3 = await screen.findAllByRole('button', { name: 'Chi tiết' });
+      const detailButtons3 = await screen.findAllByRole('button', { name: 'Quản lý' });
       fireEvent.click(detailButtons3[0]!);
       fireEvent.click(await screen.findByRole('button', { name: 'Cần hỗ trợ bản quyền này' }));
       expect(((await screen.findByLabelText('Mô tả vấn đề')) as HTMLTextAreaElement).value).toBe('Nháp bản quyền A');

@@ -4,6 +4,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../../../EmuKey/frontend/src/presentation/app/App';
 import { ConversationPanel } from '../../../EmuKey/frontend/src/presentation/components/ConversationPanel';
 
+const licenseId = '00000000-0000-4000-8000-000000000401';
+const managePath = `/buyer/licenses/${licenseId}/manage`;
+
 const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
 afterEach(() => {
   cleanup();
@@ -12,6 +15,112 @@ afterEach(() => {
 });
 
 describe('Customer hub', { timeout: 90_000 }, () => {
+  it('lists licenses with info and manage actions only', async () => {
+    const original = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const response = await original(input, init);
+      if (String(input).endsWith('/licenses') && !init?.method) {
+        const [license] = await response.json();
+        return Response.json([
+          { ...license, activeDeviceCount: 2 },
+          { ...license, id: 'pending', productName: 'Pending Product', fulfillmentMode: 'PROVIDER_HANDOFF', providerDeliveryStatus: 'PENDING' },
+        ]);
+      }
+      return response;
+    });
+    try {
+      render(<App initialEntries={['/buyer/licenses']} />);
+      const row = within((await screen.findByText('SecureDesk Pro')).closest('tr')!);
+      expect(row.getAllByRole('button').map(button => button.textContent)).toEqual(['Thông tin', 'Quản lý']);
+      expect(row.getByText('2/3')).toBeTruthy();
+      expect(within(screen.getByText('Pending Product').closest('tr')!).getByText('Chờ bàn giao')).toBeTruthy();
+    } finally {
+      vi.mocked(fetch).mockImplementation(original);
+    }
+  });
+
+  it('info page shows plan basics and links to manage', async () => {
+    const original = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const response = await original(input, init);
+      if (String(input).endsWith('/licenses') && !init?.method) {
+        const [license] = await response.json();
+        return Response.json([{ ...license, activeDeviceCount: 2 }]);
+      }
+      return response;
+    });
+    try {
+      const path = '/buyer/licenses/00000000-0000-4000-8000-000000000401';
+      render(<App initialEntries={[path]} />);
+      expect(await screen.findByRole('heading', { level: 1, name: /SecureDesk Pro/ })).toBeTruthy();
+      expect(screen.getAllByText(/Business/).length).toBeGreaterThan(0);
+      expect(screen.getByText(/08\/09\/2027/)).toBeTruthy();
+      expect(screen.getByText('EMU-TEST-LICENSE')).toBeTruthy();
+      expect(screen.getByText(/2\/3 đã kích hoạt/)).toBeTruthy();
+      expect(screen.getByRole('link', { name: 'Đơn hàng gốc' }).getAttribute('href')).toBe('/buyer/orders/00000000-0000-4000-8000-000000000501');
+      const manage = screen.getByRole('button', { name: 'Quản lý' });
+      fireEvent.click(manage);
+      expect(await screen.findByRole('heading', { level: 1, name: /Quản lý/ })).toBeTruthy();
+    } finally {
+      vi.mocked(fetch).mockImplementation(original);
+    }
+  });
+
+  it('unknown license id shows not found', async () => {
+    render(<App initialEntries={['/buyer/licenses/does-not-exist']} />);
+    expect(await screen.findByText('Không tìm thấy bản quyền')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Về danh sách bản quyền' }).getAttribute('href')).toBe('/buyer/licenses');
+  });
+
+  it('legacy licenseId link redirects to manage', async () => {
+    render(<App initialEntries={[`/buyer/licenses?licenseId=${licenseId}`]} />);
+    expect(await screen.findByRole('heading', { level: 1, name: /Quản lý · SecureDesk Pro/ })).toBeTruthy();
+    expect(screen.queryByRole('region', { name: 'Khôi phục mã bản quyền' })).toBeNull();
+  });
+
+  it('legacy recovery link opens recovery and forwards its command', async () => {
+    const original = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      if (String(input).endsWith('/commands/legacy-recovery')) {
+        return Response.json({ commandId: 'legacy-recovery', status: 'SUBMITTED' });
+      }
+      return original(input, init);
+    });
+    try {
+      const view = render(<App initialEntries={[`/buyer/licenses?licenseId=${licenseId}&recover=1`]} />);
+      const panel = within(await screen.findByRole('region', { name: 'Khôi phục mã bản quyền' }));
+      expect(panel.getByRole('button', { name: 'Gửi email khôi phục' })).toBeTruthy();
+
+      view.unmount();
+      render(<App initialEntries={[`/buyer/licenses?licenseId=${licenseId}&recover=1&recoveryLicense=${licenseId}&recoveryCommand=legacy-recovery`]} />);
+      const tracking = within(await screen.findByRole('region', { name: 'Khôi phục mã bản quyền' }));
+      expect(await tracking.findByText('Đang chờ xác nhận blockchain')).toBeTruthy();
+    } finally {
+      vi.mocked(fetch).mockImplementation(original);
+    }
+  });
+
+  it('email action token flow still works on list', async () => {
+    const original = vi.mocked(fetch).getMockImplementation()!;
+    const resolveAction = vi.fn();
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      if (String(input).endsWith('/licenses/action-verification/resolve')) {
+        resolveAction(JSON.parse(String(init?.body)));
+        return Response.json({ action: 'REMOTE_REVOKE_DEVICE', licenseId, deviceId: 'device-1' });
+      }
+      return original(input, init);
+    });
+    try {
+      render(<App initialEntries={['/buyer/licenses?actionToken=email-token']} />);
+      const panel = within(await screen.findByRole('region', { name: 'Xác nhận thao tác từ email' }));
+      expect(panel.getByRole('heading', { name: 'Thu hồi thiết bị từ xa' })).toBeTruthy();
+      expect(panel.getByLabelText('Mật khẩu xác nhận thao tác')).toBeTruthy();
+      expect(resolveAction).toHaveBeenCalledExactlyOnceWith({ actionToken: 'email-token' });
+    } finally {
+      vi.mocked(fetch).mockImplementation(original);
+    }
+  });
+
   it('preserves the cited document version and excerpt in the shared AI timeline', () => {
     render(<ConversationPanel author="Support" initialMessages={[
       { id: 'ai', author: 'AI', body: 'Hướng dẫn', citationDetails: [{ documentId: 'guide', chunkId: 'chunk', documentTitle: 'Hướng dẫn gốc', documentVersion: 3, chunkIndex: 0, excerpt: 'Nội dung nguồn khi AI trả lời.' }] },
@@ -67,26 +176,37 @@ describe('Customer hub', { timeout: 90_000 }, () => {
       render(<App initialEntries={['/buyer/licenses']} />);
       expect(await screen.findByText('Không thể tải danh sách bản quyền.')).toBeTruthy();
       fireEvent.click(screen.getByRole('button', { name: 'Thử lại' }));
-      expect(await screen.findAllByRole('button', { name: 'Chi tiết' })).toHaveLength(1);
+      expect(await screen.findAllByRole('button', { name: 'Quản lý' })).toHaveLength(1);
     } finally {
       vi.mocked(fetch).mockImplementation(original);
     }
   });
 
-  it('offers renewal from the license overview without opening the secret tab', async () => {
-    render(<App initialEntries={['/buyer/licenses']} />);
-    expect((await screen.findByRole('link', { name: 'Gia hạn' })).getAttribute('href')).toBe('/buyer/licenses/00000000-0000-4000-8000-000000000401/renew');
-    expect(screen.queryByRole('button', { name: 'Nhận mã bản quyền' })).toBeNull();
+  it('offers renewal in the renewal group', async () => {
+    render(<App initialEntries={[managePath]} />);
+    const renewal = within(await screen.findByRole('region', { name: 'Gia hạn' }));
+    expect(renewal.getByRole('link', { name: 'Gia hạn' }).getAttribute('href')).toBe(managePath.replace(/manage$/, 'renew'));
+    expect(screen.queryByLabelText('Mã bản quyền đã cấp')).toBeNull();
   });
-  it('keeps recovery controls inside the license detail dialog', async () => {
-    render(<App initialEntries={['/buyer/licenses']} />);
-    fireEvent.click((await screen.findAllByRole('button', { name: 'Chi tiết' }))[0]!);
-    fireEvent.click(screen.getByRole('button', { name: 'Mã bản quyền' }));
 
-    const dialog = screen.getByRole('dialog');
-    const recoveryPanel = screen.getByRole('region', { name: 'Khôi phục mã bản quyền' });
-    expect(dialog.contains(recoveryPanel)).toBe(true);
-    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+  it('manage page has anchored groups', async () => {
+    render(<App initialEntries={[managePath]} />);
+    const toc = within(await screen.findByRole('navigation', { name: 'Quản lý bản quyền' }));
+    for (const [name, id] of [
+      ['Mã bản quyền', 'ma'], ['Thiết bị', 'thiet-bi'], ['Gia hạn', 'gia-han'], ['Hỗ trợ', 'ho-tro'],
+    ] as const) {
+      const section = screen.getByRole('region', { name, exact: true });
+      expect(section.id).toBe(id);
+      expect(within(section).getByRole('heading', { name, level: 2 })).toBeTruthy();
+      expect(toc.getByRole('link', { name }).getAttribute('href')).toBe('#' + id);
+    }
+  });
+
+  it('opens recovery controls within the key group', async () => {
+    render(<App initialEntries={[managePath]} />);
+    const keySection = within(await screen.findByRole('region', { name: 'Mã bản quyền', exact: true }));
+    fireEvent.click(keySection.getByRole('button', { name: 'Mất mã? Khôi phục qua email' }));
+    const recoveryPanel = keySection.getByRole('region', { name: 'Khôi phục mã bản quyền' });
     expect(within(recoveryPanel).queryByLabelText('Mật khẩu xác nhận khôi phục')).toBeNull();
     fireEvent.click(within(recoveryPanel).getByRole('button', { name: 'Nhập mã từ email' }));
     expect(within(recoveryPanel).getByLabelText('Mã xác nhận khôi phục')).toBeTruthy();
@@ -104,9 +224,8 @@ describe('Customer hub', { timeout: 90_000 }, () => {
       return original(input, init);
     });
     try {
-      render(<App initialEntries={['/buyer/licenses']} />);
-      fireEvent.click((await screen.findAllByRole('button', { name: 'Chi tiết' }))[0]!);
-      fireEvent.click(screen.getByRole('button', { name: 'Mã bản quyền' }));
+      render(<App initialEntries={[managePath]} />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Mất mã? Khôi phục qua email' }));
       const panel = screen.getByRole('region', { name: 'Khôi phục mã bản quyền' });
       fireEvent.click(within(panel).getByRole('button', { name: 'Gửi email khôi phục' }));
       expect(await within(panel).findByText('Không thể gửi email khôi phục. Vui lòng thử lại.')).toBeTruthy();
@@ -137,9 +256,8 @@ describe('Customer hub', { timeout: 90_000 }, () => {
       return original(input, init);
     });
     try {
-      render(<App initialEntries={['/buyer/licenses']} />);
-      fireEvent.click((await screen.findAllByRole('button', { name: 'Chi tiết' }))[0]!);
-      fireEvent.click(screen.getByRole('button', { name: 'Mã bản quyền' }));
+      render(<App initialEntries={[managePath]} />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Mất mã? Khôi phục qua email' }));
       const panel = screen.getByRole('region', { name: 'Khôi phục mã bản quyền' });
       fireEvent.click(within(panel).getByRole('button', { name: 'Gửi email khôi phục' }));
       expect(await within(panel).findByText('Đã gửi email. Mở liên kết hoặc nhập mã bên dưới.')).toBeTruthy();
@@ -148,8 +266,7 @@ describe('Customer hub', { timeout: 90_000 }, () => {
       fireEvent.click(within(panel).getByRole('button', { name: 'Xác nhận khôi phục' }));
       fireEvent.click(await screen.findByRole('button', { name: 'Khôi phục' }));
       await screen.findByText('Đang xử lý yêu cầu');
-      const tracking = within(screen.getByRole('dialog'));
-      expect(tracking.getByText('Khôi phục mã bản quyền', { selector: '.ant-modal-title' })).toBeTruthy();
+      const tracking = within(screen.getByRole('region', { name: 'Khôi phục mã bản quyền' }));
       expect(tracking.queryByRole('button', { name: 'Nhận mã khôi phục' })).toBeNull();
       expect(screen.queryByLabelText('Mã bản quyền đã cấp')).toBeNull();
       expect(screen.queryByText(recoveryCommandId)).toBeNull();
@@ -163,21 +280,53 @@ describe('Customer hub', { timeout: 90_000 }, () => {
     }
   });
 
-  it('retains the one-time key through filtering and reselection', { timeout: 90_000 }, async () => {
-    render(<App initialEntries={['/buyer/licenses']} />);
-    fireEvent.click((await screen.findAllByRole('button', { name: 'Chi tiết' }))[0]!);
-    fireEvent.click(screen.getByRole('button', { name: 'Mã bản quyền' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Nhận mã bản quyền một lần' }));
-    const key = '0x' + '12'.repeat(32);
-    const keyField = await screen.findByLabelText<HTMLInputElement>('Mã bản quyền đã cấp');
-    expect(keyField.value).toBe(key);
-    fireEvent.click(screen.getByRole('button', { name: 'Đóng' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Đã thu hồi' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Tất cả' }));
-    fireEvent.click((await screen.findAllByRole('button', { name: 'Chi tiết' }))[0]!);
-    expect(screen.getByRole('button', { name: 'Xem mã bản quyền' })).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Xem mã bản quyền' }));
-    expect(screen.getByLabelText<HTMLInputElement>('Mã bản quyền đã cấp').value).toBe(key);
+  it('activation key is not restored after remount', async () => {
+    const view = render(<App initialEntries={[managePath]} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Nhận mã bản quyền một lần' }));
+    expect((await screen.findByLabelText<HTMLInputElement>('Mã bản quyền đã cấp')).value).toBe('0x' + '12'.repeat(32));
+
+    view.unmount();
+    render(<App initialEntries={[managePath]} />);
+    await screen.findByRole('region', { name: 'Mã bản quyền', exact: true });
+    expect(screen.queryByLabelText('Mã bản quyền đã cấp')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Xem mã bản quyền' })).toBeNull();
+  });
+
+  it('renames a device and confirms its name before requesting a remote revoke email', async () => {
+    const original = vi.mocked(fetch).getMockImplementation()!;
+    let displayName = 'Laptop';
+    const requestEmail = vi.fn();
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith('/devices/device-1') && init?.method === 'PATCH') {
+        displayName = JSON.parse(String(init.body)).displayName;
+        return Response.json({ displayName });
+      }
+      if (url.endsWith('/devices')) {
+        return Response.json([{ id: 'device-1', deviceRef: 'dev-ref', displayName, status: 'ACTIVE' }]);
+      }
+      if (url.endsWith('/licenses/action-verification')) {
+        requestEmail(JSON.parse(String(init?.body)));
+      }
+      return original(input, init);
+    });
+    try {
+      render(<App initialEntries={[managePath]} />);
+      const name = await screen.findByLabelText('Tên thiết bị device-1');
+      fireEvent.change(name, { target: { value: 'Laptop văn phòng' } });
+      fireEvent.blur(name);
+      expect(await screen.findByText('Đã đổi tên thiết bị.')).toBeTruthy();
+      expect(displayName).toBe('Laptop văn phòng');
+      fireEvent.click(screen.getByRole('button', { name: 'Thu hồi từ xa' }));
+      const dialog = within(await screen.findByRole('dialog'));
+      expect(dialog.getByText(/Thu hồi .*Laptop văn phòng/)).toBeTruthy();
+      expect(requestEmail).not.toHaveBeenCalled();
+      fireEvent.click(dialog.getByRole('button', { name: 'Gửi email xác nhận' }));
+      expect(await screen.findByText(/Đã gửi email xác nhận/)).toBeTruthy();
+      expect(requestEmail).toHaveBeenCalledWith({ licenseId, deviceId: 'device-1', action: 'REMOTE_REVOKE_DEVICE' });
+    } finally {
+      vi.mocked(fetch).mockImplementation(original);
+    }
   });
 
   it('creates and selects a new support thread after the previous thread closed', async () => {
@@ -228,14 +377,11 @@ describe('Customer hub', { timeout: 90_000 }, () => {
   it('retrieves the mã bản quyền from the backend only after an explicit request', { timeout: 90_000 }, async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
-    render(<App initialEntries={['/buyer/licenses']} />);
+    render(<App initialEntries={[managePath]} />);
     const key = '0x' + '12'.repeat(32);
     expect(screen.queryByText(key)).toBeNull();
-    fireEvent.click((await screen.findAllByRole('button', { name: 'Chi tiết' }))[0]!);
-    fireEvent.click(screen.getByRole('button', { name: 'Mã bản quyền' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Nhận mã bản quyền một lần' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Nhận mã bản quyền một lần' }));
     expect((await screen.findByLabelText<HTMLInputElement>('Mã bản quyền đã cấp')).value).toBe(key);
-    expect(screen.getAllByRole('dialog')).toHaveLength(1);
     fireEvent.click(screen.getByRole('button', { name: 'Đóng' }));
     expect(screen.getByRole('button', { name: 'Xem mã bản quyền' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Xem mã bản quyền' }));
@@ -247,12 +393,41 @@ describe('Customer hub', { timeout: 90_000 }, () => {
     expect(writeText).toHaveBeenCalledWith(key);
   });
 
+  it('acknowledges a saved key and clears the receipt from the page', async () => {
+    const original = vi.mocked(fetch).getMockImplementation()!;
+    let acknowledged = false;
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith('/activation-key/ack') && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body));
+        expect(body).toMatchObject({ keyVersion: 1, deliveryId: expect.any(String) });
+        acknowledged = true;
+        return Response.json({ acknowledged: true });
+      }
+      const response = await original(input, init);
+      if (acknowledged && url.endsWith('/licenses')) {
+        const [license] = await response.json();
+        return Response.json([{ ...license, activationKeyAvailable: false }]);
+      }
+      return response;
+    });
+    try {
+      render(<App initialEntries={[managePath]} />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Nhận mã bản quyền một lần' }));
+      await screen.findByLabelText('Mã bản quyền đã cấp');
+      fireEvent.click(screen.getByRole('button', { name: 'Tôi đã lưu mã' }));
+      await waitFor(() => expect(screen.queryByLabelText('Mã bản quyền đã cấp')).toBeNull());
+      expect(acknowledged).toBe(true);
+      expect(screen.queryByRole('button', { name: 'Xem mã bản quyền' })).toBeNull();
+    } finally {
+      vi.mocked(fetch).mockImplementation(original);
+    }
+  });
+
   it('does not report clipboard success when the browser denies access', async () => {
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: vi.fn().mockRejectedValue(new Error('denied')) } });
-    render(<App initialEntries={['/buyer/licenses']} />);
-    fireEvent.click((await screen.findAllByRole('button', { name: 'Chi tiết' }))[0]!);
-    fireEvent.click(screen.getByRole('button', { name: 'Mã bản quyền' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Nhận mã bản quyền một lần' }));
+    render(<App initialEntries={[managePath]} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Nhận mã bản quyền một lần' }));
     await screen.findByLabelText<HTMLInputElement>('Mã bản quyền đã cấp');
     fireEvent.click(screen.getByRole('button', { name: 'Sao chép mã bản quyền' }));
     expect(await screen.findByText('Không thể sao chép. Vui lòng lưu mã thủ công.')).toBeTruthy();
@@ -307,7 +482,7 @@ describe('Customer hub', { timeout: 90_000 }, () => {
 
   it('does not present a fabricated key or operating system', async () => {
     render(<App initialEntries={['/buyer/licenses']} />);
-    await screen.findAllByRole('button', { name: 'Chi tiết' });
+    await screen.findAllByRole('button', { name: 'Quản lý' });
     expect(screen.queryByText('XXXX-XXXX-XXXX-9K2M')).toBeNull();
     expect(screen.queryByText(/Windows 11/)).toBeNull();
     expect(screen.queryByRole('button', { name: 'Sao chép' })).toBeNull();
@@ -334,6 +509,6 @@ describe('Customer hub', { timeout: 90_000 }, () => {
     expect(screen.getByText('Không có bản quyền phù hợp bộ lọc.')).toBeTruthy();
     expect(document.querySelectorAll('.ai-assistant-launcher')).toHaveLength(1);
     fireEvent.click(screen.getByRole('button', { name: 'Tất cả' }));
-    expect(screen.getAllByRole('button', { name: 'Chi tiết' }).length).toBeGreaterThan(0);
+    expect(screen.getAllByRole('button', { name: 'Quản lý' }).length).toBeGreaterThan(0);
   });
 });

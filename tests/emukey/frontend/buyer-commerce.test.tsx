@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { ConfigProvider } from 'antd';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { App } from '../../../EmuKey/frontend/src/presentation/app/App';
@@ -517,6 +518,71 @@ try {
 
       expect(await screen.findByText('Đơn hàng đã bị hủy')).toBeTruthy();
       expect(within(screen.getByRole('main')).queryByRole('button', { name: 'Hủy đơn' })).toBeNull();
+    } finally {
+      vi.mocked(fetch).mockImplementation(original);
+    }
+  });
+
+  it.each([200, 409, 503])('clears a slow cancellation overlay after HTTP %i and allows retry on error', async (status) => {
+    const original = vi.mocked(fetch).getMockImplementation()!;
+    const orderPath = '/orders/00000000-0000-4000-8000-000000000501';
+    const firstCancellation = Promise.withResolvers<void>();
+    const errorMessage = status === 503
+      ? 'Máy chủ đang gặp sự cố. Vui lòng thử lại sau.'
+      : 'Thao tác xung đột với trạng thái hiện tại.';
+    let cancelled = false;
+    let cancelAttempts = 0;
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith(`${orderPath}/cancel`) && init?.method === 'POST') {
+        cancelAttempts++;
+        if (cancelAttempts === 1) {
+          await firstCancellation.promise;
+          if (status !== 200) {
+            const code = status === 503 ? 'ORDER_CANCELLATION_BUSY' : 'ORDER_NOT_CANCELLABLE';
+            return Response.json({ error: { code, message: errorMessage } }, { status });
+          }
+        }
+        cancelled = true;
+        return original(input, init);
+      }
+      const response = await original(input, init);
+      if (url.endsWith(orderPath)) {
+        return Response.json({
+          ...await response.json() as Record<string, unknown>,
+          orderStatus: cancelled ? 'CANCELLED' : 'WAITING_SERVICE_TERMS_ACCEPTANCE',
+        });
+      }
+      return response;
+    });
+
+    try {
+      // jsdom does not finish CSS exit animations.
+      render(
+        <ConfigProvider theme={{ token: { motion: false } }}>
+          <App initialEntries={[`/buyer${orderPath}`]} />
+        </ConfigProvider>,
+      );
+      fireEvent.click(await screen.findByRole('button', { name: 'Hủy đơn' }));
+      const confirmation = await screen.findByRole('dialog');
+      expect(within(confirmation).getByText('Xác nhận hủy đơn hàng')).toBeTruthy();
+      fireEvent.click(confirmation.querySelector('button.ant-btn-dangerous')!);
+
+      const loadingDialog = (await screen.findByText('Đang xử lý yêu cầu')).closest('[role="dialog"]');
+      expect(screen.getAllByRole('dialog')).toContain(loadingDialog);
+      firstCancellation.resolve();
+
+      if (status !== 200) {
+        expect(await within(confirmation).findByText(errorMessage)).toBeTruthy();
+        await waitFor(() => expect(screen.queryAllByRole('dialog')).not.toContain(loadingDialog));
+        expect(cancelAttempts).toBe(1);
+        fireEvent.click(within(confirmation).getByRole('button', { name: 'Thử lại' }));
+      }
+
+      expect(await screen.findByText('Đơn hàng đã bị hủy')).toBeTruthy();
+      expect(screen.getAllByText('Đã hủy').length).toBeGreaterThan(0);
+      await waitFor(() => expect(screen.queryAllByRole('dialog')).toHaveLength(0));
+      expect(cancelAttempts).toBe(status === 200 ? 1 : 2);
     } finally {
       vi.mocked(fetch).mockImplementation(original);
     }

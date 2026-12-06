@@ -13,6 +13,7 @@ import { keccak256, stringToHex, type Hex } from 'viem';
 
 import type { ActivationEnvelopePort } from '../../blockchain/application/ports/activation-envelope.port.js';
 import type { ActivationEnvelopeRecoveryService } from '../../blockchain/application/activation-envelope-recovery.service.js';
+import { postgresErrorCode } from '../../../platform/observability/error-diagnostics.js';
 import {
   activationCommitment,
   canonicalizeEntitlements,
@@ -164,6 +165,9 @@ export class CommerceService {
     try {
       return await this.repository.cancelOrder(actor.sub, id);
     } catch (error) {
+      if (postgresErrorCode(error) === '55P03') {
+        throw new ServiceUnavailableException({ code: 'ORDER_CANCELLATION_BUSY' }, { cause: error });
+      }
       this.translate(error);
       throw error;
     }

@@ -65,9 +65,8 @@ it('shows a single recovery status and offers the new key only after the provide
   });
   try {
     const id='00000000-0000-4000-8000-000000000401';
-    render(<App initialEntries={[`/buyer/licenses?licenseId=${id}&recover=1&recoveryLicense=${id}&recoveryCommand=recovery-handoff`]}/>);
-    const dialog=within(await screen.findByRole('dialog'));
-    expect(dialog.getByText('Khôi phục mã bản quyền',{selector:'.ant-modal-title'})).toBeTruthy();
+    render(<App initialEntries={[`/buyer/licenses/${id}/manage?recover=1&recoveryLicense=${id}&recoveryCommand=recovery-handoff#ma`]}/>);
+    const dialog=within(await screen.findByRole('region',{name:'Mã bản quyền',exact:true}));
     expect(await dialog.findByText('Đang chờ nhà cung cấp tiếp nhận mã mới')).toBeTruthy();
     expect(dialog.getAllByRole('alert')).toHaveLength(1);
     expect(dialog.queryByRole('button',{name:/Nhận mã/})).toBeNull();
@@ -76,12 +75,12 @@ it('shows a single recovery status and offers the new key only after the provide
   } finally {vi.mocked(fetch).mockImplementation(original);}
 });
 
-it.each([false,true])('shows pending provider handoff with a lazy devices tab and no premature key controls (availability: %s)', async(activationKeyAvailable)=>{
+it.each([false,true])('handoff pending shows explanation instead of devices (availability: %s)', async(activationKeyAvailable)=>{
   const original=vi.mocked(fetch).getMockImplementation()!;
   const deviceCalls:string[]=[];
   vi.mocked(fetch).mockImplementation(async(input,init)=>{
     const url=String(input);
-    if (url.includes('/devices')) deviceCalls.push(url);
+    if (url.endsWith('/devices') || url.endsWith('/provider-devices')) deviceCalls.push(url);
     const response=await original(input,init);
     if (url.endsWith('/licenses')) {
       const licenses=await response.json();
@@ -91,13 +90,11 @@ it.each([false,true])('shows pending provider handoff with a lazy devices tab an
   });
   try {
     render(<App initialEntries={['/buyer/licenses']}/>);
-    const detailButtons = await screen.findAllByRole('button',{name:'Chi tiết'});
-    // Pending provider handoff licenses do not expose the row "Thiết bị" button.
-    expect(screen.queryByRole('button',{name:'Thiết bị',exact:true})).toBeNull();
-    fireEvent.click(detailButtons[0]);
+    fireEvent.click(await screen.findByRole('button',{name:'Quản lý'}));
     expect((await screen.findAllByText('Đang bàn giao cho nhà cung cấp')).length).toBeGreaterThan(0);
-    // Provider-managed licenses hide the devices tab while handoff is still pending.
-    expect(screen.queryByRole('button',{name:'Thiết bị',exact:true})).toBeNull();
+    const devices=within(screen.getByRole('region',{name:'Thiết bị',exact:true}));
+    expect(devices.getByText('Thiết bị xuất hiện sau khi nhà cung cấp bàn giao.')).toBeTruthy();
+    expect(devices.queryByRole('table')).toBeNull();
     expect(screen.queryByRole('button',{name:'Nhận mã bản quyền một lần',exact:true})).toBeNull();
     expect(deviceCalls).toEqual([]);
   } finally {vi.mocked(fetch).mockImplementation(original);}

@@ -10,6 +10,7 @@ import {
 } from '../../application/licenses/licenseQueries';
 import type { LicenseProjectionDto } from '../../infrastructure/api/generated';
 import { CodeValue, KeyValueList, StatusChip } from './WorkspacePrimitives';
+import { licenseRecoveryPath } from './licenseDisplay';
 
 export function OrderProviderLicense({ license }: { readonly license: LicenseProjectionDto }) {
   const retrieve = useRetrieveActivationKey();
@@ -107,7 +108,7 @@ export function OrderProviderLicense({ license }: { readonly license: LicensePro
                 {!keyAvailable && !currentKey ? (
                   <p className="order-key__recover">
                     <a
-                      href={`/buyer/licenses?licenseId=${encodeURIComponent(license.id)}&recover=1`}
+                      href={licenseRecoveryPath(license.id)}
                     >
                       Khôi phục mã bản quyền
                     </a>{' '}
