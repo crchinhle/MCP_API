@@ -1,4 +1,4 @@
-import { Alert, Button, Checkbox, Steps } from 'antd';
+import { Alert, Button, Steps } from 'antd';
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 
@@ -12,6 +12,7 @@ import {
   useRenewalPreview,
 } from '../../application/orders/orderQueries';
 import { OrderEntitlements } from '../components/OrderSummary';
+import { ServiceTermsAcceptance } from '../components/ServiceTermsAcceptance';
 import {
   CodeValue,
   ErrorState,
@@ -316,26 +317,13 @@ export function BuyerRenewalScreen() {
           </Section>
 
           {waitingTerms ? (
-            <Section
-              title="Điều khoản gia hạn"
-              description="Đọc kỹ và xác nhận điều khoản của đơn gia hạn này để chuyển sang bước thanh toán."
-            >
-              {terms.isPending ? (
-                <>
-                  <LoadingState variant="form" rows={4} label="Đang tải điều khoản gia hạn" />
-                  <LoadingOverlay label="Đang tải điều khoản gia hạn" />
-                </>
-              ) : terms.data ? (
-                <div className="renewal-terms-body">
-                  <pre className="terms-document">{terms.data.content}</pre>
-                  <Checkbox
-                    checked={accepted}
-                    onChange={(event) => setAccepted(event.target.checked)}
-                  >
-                    Tôi đã đọc và đồng ý với điều khoản gia hạn
-                  </Checkbox>
-                </div>
-              ) : null}
+            <Section>
+              <ServiceTermsAcceptance
+                terms={terms}
+                accepted={accepted}
+                onAcceptedChange={setAccepted}
+                title="Điều khoản gia hạn"
+              />
             </Section>
           ) : null}
         </div>

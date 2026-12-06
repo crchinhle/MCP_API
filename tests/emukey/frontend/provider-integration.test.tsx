@@ -91,7 +91,10 @@ it.each([false,true])('shows pending provider handoff with a lazy devices tab an
   });
   try {
     render(<App initialEntries={['/buyer/licenses']}/>);
-    fireEvent.click((await screen.findAllByRole('button',{name:'Chi tiết'}))[0]);
+    const detailButtons = await screen.findAllByRole('button',{name:'Chi tiết'});
+    // Pending provider handoff licenses do not expose the row "Thiết bị" button.
+    expect(screen.queryByRole('button',{name:'Thiết bị',exact:true})).toBeNull();
+    fireEvent.click(detailButtons[0]);
     expect((await screen.findAllByText('Đang bàn giao cho nhà cung cấp')).length).toBeGreaterThan(0);
     // Provider-managed licenses hide the devices tab while handoff is still pending.
     expect(screen.queryByRole('button',{name:'Thiết bị',exact:true})).toBeNull();

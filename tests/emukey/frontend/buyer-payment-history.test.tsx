@@ -66,8 +66,10 @@ describe('Customer payment history (web)', () => {
       expect(screen.getByText('Số tiền không khớp')).toBeTruthy();
 
       fireEvent.click(screen.getByRole('link', { name: 'Xem đơn hàng' }));
-      expect(await screen.findByRole('dialog')).toBeTruthy();
-      expect(await screen.findByText(/Chi tiết ORD-2026-0218/)).toBeTruthy();
+      expect(await screen.findByRole('heading', { name: 'Chi tiết đơn hàng', level: 1 })).toBeTruthy();
+      expect(await screen.findByRole('list', { name: 'Tiến trình đơn hàng' })).toBeTruthy();
+      expect(screen.getAllByText('ORD-2026-0218').length).toBeGreaterThan(0);
+      expect(screen.queryByRole('dialog')).toBeNull();
     } finally {
       vi.mocked(fetch).mockImplementation(original);
     }

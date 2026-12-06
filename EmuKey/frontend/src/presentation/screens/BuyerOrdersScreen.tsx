@@ -1,26 +1,21 @@
 import { DownloadOutlined, HistoryOutlined, SearchOutlined } from '@ant-design/icons';
-import { Alert, Button, Checkbox, Drawer, Input, Modal, Pagination, Select } from 'antd';
+import { Button, Input, Pagination, Select } from 'antd';
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 
-import { useCreateConversation } from '../../application/assistance/assistanceQueries';
 import { describeApiError } from '../../application/auth/authContext';
 import {
   providerHandoffStatus,
   useLicenses,
-  useOrderLicense,
 } from '../../application/licenses/licenseQueries';
 import {
   orderStatusLabel,
   orderStatusTone,
   type OrderSummary,
-  useOrder,
   useOrderMutations,
   useOrders,
-  useOrderTerms,
 } from '../../application/orders/orderQueries';
-import { OrderProviderLicense } from '../components/OrderProviderLicense';
-import { OrderEntitlements } from '../components/OrderSummary';
+import { OrderCancelModal } from '../components/OrderCancelModal';
 import {
   CodeValue,
   DataTableFrame,
@@ -28,8 +23,6 @@ import {
   ErrorState,
   FilterBar,
   formatMoney,
-  KeyValueList,
-  LoadingOverlay,
   LoadingState,
   MoneyValue,
   PageHeader,
@@ -88,46 +81,19 @@ export function BuyerOrdersScreen() {
     () => window.matchMedia(mobileQuery).matches,
     () => false,
   );
-  const [searchParams, setSearchParams] = useSearchParams();
+  const [searchParams] = useSearchParams();
+  const deepLinkOrderId = searchParams.get('orderId');
   const [tab, setTab] = useState<OrderTab>('all');
   const [query, setQuery] = useState('');
   const debouncedQuery = useDebouncedValue(query);
   const [status, setStatus] = useState('all');
-  const [selectedId, setSelectedId] = useState<string | undefined>(
-    () => searchParams.get('orderId') ?? undefined,
-  );
-  useEffect(() => {
-    const paramOrderId = searchParams.get('orderId');
-    if (paramOrderId) setSelectedId(paramOrderId);
-  }, [searchParams]);
   const [cancelTarget, setCancelTarget] = useState<OrderSummary>();
-  const [accepted, setAccepted] = useState(false);
   const [page, setPage] = useState(1);
   useEffect(() => setPage(1), [query, status, tab]);
   const navigate = useNavigate();
-  const createConversation = useCreateConversation();
   const ordersQuery = useOrders();
   const licensesQuery = useLicenses();
-  const detailQuery = useOrder(selectedId ?? '');
-  const paidPurchase = Boolean(
-    selectedId &&
-      detailQuery.data?.orderStatus === 'PAYMENT_ACCEPTED' &&
-      detailQuery.data.orderType !== 'RENEWAL',
-  );
-  const detailLicense = useOrderLicense(
-    selectedId ?? '',
-    paidPurchase,
-    detailQuery.data?.licenseId,
-  );
-  const terms = useOrderTerms(
-    detailQuery.data?.orderStatus === 'WAITING_SERVICE_TERMS_ACCEPTANCE'
-      ? (selectedId ?? '')
-      : '',
-  );
   const mutations = useOrderMutations();
-  useEffect(() => {
-    setAccepted(false);
-  }, [selectedId, terms.data?.version, terms.data?.hash]);
   const orders = ordersQuery.data ?? [];
   const data = useMemo(
     () =>
@@ -146,32 +112,9 @@ export function BuyerOrdersScreen() {
   const currentPage = Math.min(page, Math.max(1, Math.ceil(data.length / 10)));
   const pageItems = data.slice((currentPage - 1) * 10, currentPage * 10);
 
-  const cancelOrder = () => {
-    if (cancelTarget && !mutations.cancel.isPending) {
-      mutations.cancel.mutate(cancelTarget.id, { onSuccess: () => setCancelTarget(undefined) });
-    }
-  };
-  const acceptTerms = () => {
-    if (accepted && detailQuery.data && terms.data && !mutations.acceptServiceTerms.isPending) {
-      mutations.acceptServiceTerms.mutate({ order: detailQuery.data, terms: terms.data });
-    }
-  };
-  const requestSupport = () => {
-    if (!detailQuery.data || createConversation.isPending) return;
-    createConversation.mutate(
-      {
-        contextType: 'ORDER',
-        contextId: detailQuery.data.id,
-        title: `Hỗ trợ đơn ${detailQuery.data.orderNumber}`,
-      },
-      {
-        onSuccess: (conversation) => {
-          setSelectedId(undefined);
-          void navigate(`/buyer/support?conversation=${encodeURIComponent(conversation.id)}`);
-        },
-      },
-    );
-  };
+  if (deepLinkOrderId) {
+    return <Navigate replace to={`/buyer/orders/${encodeURIComponent(deepLinkOrderId)}`} />;
+  }
 
   if (ordersQuery.isLoading) {
     return (
@@ -361,10 +304,22 @@ export function BuyerOrdersScreen() {
                           >
                             Thanh toán
                           </Button>
-                          <Button onClick={() => setSelectedId(order.id)}>Chi tiết</Button>
+                          <Button
+                            onClick={() =>
+                              void navigate(`/buyer/orders/${encodeURIComponent(order.id)}`)
+                            }
+                          >
+                            Chi tiết
+                          </Button>
                         </>
                       ) : (
-                        <Button onClick={() => setSelectedId(order.id)}>Xem chi tiết</Button>
+                        <Button
+                          onClick={() =>
+                            void navigate(`/buyer/orders/${encodeURIComponent(order.id)}`)
+                          }
+                        >
+                          Xem chi tiết
+                        </Button>
                       )}
                       {['WAITING_SERVICE_TERMS_ACCEPTANCE', 'WAITING_PAYMENT'].includes(
                         order.orderStatus,
@@ -442,10 +397,20 @@ export function BuyerOrdersScreen() {
                                 >
                                   Thanh toán
                                 </Button>
-                                <Button onClick={() => setSelectedId(order.id)}>Chi tiết</Button>
+                                <Button
+                                  onClick={() =>
+                                    void navigate(`/buyer/orders/${encodeURIComponent(order.id)}`)
+                                  }
+                                >
+                                  Chi tiết
+                                </Button>
                               </>
                             ) : (
-                              <Button onClick={() => setSelectedId(order.id)}>
+                              <Button
+                                onClick={() =>
+                                  void navigate(`/buyer/orders/${encodeURIComponent(order.id)}`)
+                                }
+                              >
                                 Xem chi tiết
                               </Button>
                             )}
@@ -490,258 +455,11 @@ export function BuyerOrdersScreen() {
         </Section>
       </main>
 
-      <Modal
-        centered
-        width={460}
-        open={Boolean(cancelTarget)}
-        title="Xác nhận hủy đơn hàng"
-        okText="Hủy đơn"
-        cancelText="Giữ đơn"
-        okButtonProps={{ danger: true, disabled: mutations.cancel.isPending }}
-        cancelButtonProps={{ disabled: mutations.cancel.isPending }}
-        closable={!mutations.cancel.isPending}
-        keyboard={!mutations.cancel.isPending}
-        mask={{ closable: false }}
-        onCancel={() => {
-          if (!mutations.cancel.isPending) setCancelTarget(undefined);
-        }}
-        onOk={cancelOrder}
-      >
-        <div className="buyer-cancel-dialog">
-          <LoadingOverlay active={Boolean(cancelTarget) && mutations.cancel.isPending} />
-          <p>
-            Bạn muốn hủy đơn <strong>{cancelTarget?.orderNumber}</strong>?
-          </p>
-          <p className="buyer-cancel-dialog__sub">
-            Yêu cầu thanh toán đang chờ sẽ ngừng hiệu lực.
-          </p>
-          <Alert
-            showIcon
-            type="warning"
-            title="Nếu đã chuyển tiền, hãy giữ đơn và liên hệ hỗ trợ để kiểm tra giao dịch."
-          />
-          {mutations.cancel.isError ? (
-            <Alert
-              showIcon
-              type="error"
-              title={describeApiError(
-                mutations.cancel.error,
-                'Không thể hủy đơn hàng. Vui lòng thử lại.',
-              )}
-              action={
-                <Button disabled={mutations.cancel.isPending} onClick={cancelOrder}>
-                  Thử lại
-                </Button>
-              }
-            />
-          ) : null}
-        </div>
-      </Modal>
-
-      <Drawer
-        className="buyer-order-drawer"
-        size={560}
-        open={Boolean(selectedId)}
-        onClose={() => {
-          setSelectedId(undefined);
-          setAccepted(false);
-          if (searchParams.has('orderId')) {
-            setSearchParams(
-              (current) => {
-                const next = new URLSearchParams(current);
-                next.delete('orderId');
-                return next;
-              },
-              { replace: true },
-            );
-          }
-        }}
-        motion={{ motionName: '' }}
-        title={`Chi tiết ${detailQuery.data?.orderNumber ?? ''}`}
-      >
-        <div className="buyer-order-drawer__content">
-          {detailQuery.isLoading ? (
-            <LoadingOverlay label="Đang tải chi tiết đơn hàng" />
-          ) : detailQuery.isError ? (
-            <Alert
-              showIcon
-              type="error"
-              title={describeApiError(detailQuery.error, 'Không thể tải chi tiết đơn hàng.')}
-              action={
-                <Button disabled={detailQuery.isFetching} onClick={() => void detailQuery.refetch()}>
-                  Thử lại
-                </Button>
-              }
-            />
-          ) : detailQuery.data ? (
-            <div className="buyer-drawer-card">
-              <div className="buyer-drawer-card__head">
-                {detailQuery.data.orderNumber ? (
-                  <CodeValue
-                    value={detailQuery.data.orderNumber}
-                    copyLabel="Sao chép mã đơn"
-                  />
-                ) : null}
-                <StatusChip tone={tableStatus(detailQuery.data.orderStatus).tone}>
-                  {tableStatus(detailQuery.data.orderStatus).label}
-                </StatusChip>
-              </div>
-              <KeyValueList
-                compact
-                items={[
-                  { label: 'Sản phẩm', value: detailQuery.data.productNameSnapshot },
-                  { label: 'Gói', value: detailQuery.data.planNameSnapshot },
-                  {
-                    label: 'Tổng thanh toán',
-                    value: (
-                      <MoneyValue
-                        amount={formatMoney(detailQuery.data.priceVndSnapshot)}
-                        strong
-                      />
-                    ),
-                  },
-                ]}
-              />
-            </div>
-          ) : null}
-
-          {paidPurchase && detailLicense.data?.fulfillmentMode === 'PROVIDER_HANDOFF' ? (
-            <OrderProviderLicense key={detailLicense.data.id} license={detailLicense.data} />
-          ) : null}
-
-          {detailQuery.data ? (
-            <section className="buyer-drawer-card">
-              <h3 className="buyer-drawer-card__title">Thông tin chi tiết gói</h3>
-              <KeyValueList
-                compact
-                items={[
-                  { label: 'Nhà cung cấp', value: detailQuery.data.providerNameSnapshot },
-                  { label: 'Thời hạn', value: `${detailQuery.data.durationMonthsSnapshot} tháng` },
-                  {
-                    label: 'Số thiết bị tối đa',
-                    value: `${detailQuery.data.maxActiveDevicesSnapshot} thiết bị`,
-                  },
-                  { label: 'Phiên bản gói', value: detailQuery.data.planVersionSnapshot },
-                  {
-                    label: 'Loại đơn',
-                    value:
-                      detailQuery.data.orderType === 'RENEWAL'
-                        ? 'Gia hạn bản quyền'
-                        : 'Mua bản quyền mới',
-                  },
-                ]}
-              />
-              <OrderEntitlements entitlements={detailQuery.data.entitlementsSnapshot} />
-              <p className="buyer-drawer-card__note">
-                Thông tin được lưu tại thời điểm tạo đơn. Đơn chưa thanh toán có thời hạn 30 phút.
-              </p>
-            </section>
-          ) : null}
-
-          {detailQuery.data?.orderStatus === 'WAITING_SERVICE_TERMS_ACCEPTANCE' ? (
-            <section className="buyer-drawer-card buyer-drawer-terms">
-              {terms.isPending ? (
-                <LoadingOverlay />
-              ) : terms.isError ? (
-                <Alert
-                  showIcon
-                  type="error"
-                  title="Không thể tải điều khoản"
-                  action={<Button onClick={() => void terms.refetch()}>Thử lại</Button>}
-                />
-              ) : (
-                <>
-                  <details className="buyer-drawer-terms__details">
-                    <summary>Xem điều khoản dịch vụ</summary>
-                    <pre className="terms-document">{terms.data?.content}</pre>
-                  </details>
-                  <Checkbox
-                    checked={accepted}
-                    onChange={(event) => setAccepted(event.target.checked)}
-                  >
-                    Tôi đã đọc và đồng ý điều khoản
-                  </Checkbox>
-                  <Button
-                    type="primary"
-                    disabled={
-                      !accepted ||
-                      !terms.data ||
-                      terms.isFetching ||
-                      terms.isError ||
-                      mutations.acceptServiceTerms.isPending
-                    }
-                    onClick={acceptTerms}
-                  >
-                    Xác nhận điều khoản
-                  </Button>
-                  <LoadingOverlay
-                    active={mutations.acceptServiceTerms.isPending}
-                    label="Đang xử lý yêu cầu: Xác nhận điều khoản"
-                  />
-                </>
-              )}
-              {mutations.acceptServiceTerms.isError ? (
-                <Alert
-                  showIcon
-                  type="error"
-                  title="Không thể xác nhận điều khoản. Vui lòng thử lại."
-                  action={
-                    <Button
-                      disabled={
-                        !accepted ||
-                        !terms.data ||
-                        terms.isFetching ||
-                        terms.isError ||
-                        mutations.acceptServiceTerms.isPending
-                      }
-                      onClick={acceptTerms}
-                    >
-                      Thử lại
-                    </Button>
-                  }
-                />
-              ) : null}
-            </section>
-          ) : null}
-
-          {createConversation.isError ? (
-            <Alert
-              showIcon
-              role="alert"
-              type="error"
-              title={describeApiError(
-                createConversation.error,
-                'Không thể tạo yêu cầu hỗ trợ. Vui lòng thử lại.',
-              )}
-              action={
-                <Button disabled={createConversation.isPending} onClick={requestSupport}>
-                  Thử lại
-                </Button>
-              }
-            />
-          ) : null}
-
-          {detailQuery.data ? (
-            <div className="buyer-order-drawer__actions">
-              <Button disabled={createConversation.isPending} onClick={requestSupport}>
-                Cần hỗ trợ về đơn này
-              </Button>
-              <LoadingOverlay
-                active={createConversation.isPending}
-                label="Đang xử lý yêu cầu: Cần hỗ trợ về đơn này"
-              />
-              {detailQuery.data.orderStatus === 'WAITING_PAYMENT' ? (
-                <Button
-                  type="primary"
-                  href={`/buyer/orders/${encodeURIComponent(detailQuery.data.id)}/payment`}
-                >
-                  Tiếp tục thanh toán
-                </Button>
-              ) : null}
-            </div>
-          ) : null}
-        </div>
-      </Drawer>
+      <OrderCancelModal
+        order={cancelTarget}
+        cancelMutation={mutations.cancel}
+        onClose={() => setCancelTarget(undefined)}
+      />
     </div>
   );
 }

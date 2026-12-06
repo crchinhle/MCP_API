@@ -13,7 +13,8 @@ import { Alert, Button, Input, Modal, QRCode, Spin } from 'antd';
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 
-import { useAuth } from '../../application/auth/authContext';
+import { useCreateConversation } from '../../application/assistance/assistanceQueries';
+import { describeApiError, useAuth } from '../../application/auth/authContext';
 import {
   activationKeyErrorLabel,
   providerHandoffStatus,
@@ -32,8 +33,10 @@ import {
   usePaymentRetryDecision,
 } from '../../application/orders/orderQueries';
 import type { StatusTone } from '../../domain/workspace';
+import { OrderCancelModal } from '../components/OrderCancelModal';
 import { OrderProviderLicense } from '../components/OrderProviderLicense';
-import { OrderSummary } from '../components/OrderSummary';
+import { OrderEntitlements, OrderSummary } from '../components/OrderSummary';
+import { OrderTermsPanel } from '../components/OrderTermsPanel';
 import { ProviderHandoffNotice } from '../components/ProviderHandoffNotice';
 import { submitSignedCheckout } from '../components/PurchaseFlowModal';
 import {
@@ -57,14 +60,31 @@ function timelineDotIcon(tone: StatusTone) {
   return <ClockCircleOutlined aria-hidden="true" />;
 }
 
+function formatElapsedWait(sinceIso: string | null | undefined, nowMs: number): string | null {
+  if (!sinceIso) return null;
+  const startedAt = Date.parse(sinceIso);
+  if (!Number.isFinite(startedAt)) return null;
+  const diffMs = nowMs - startedAt;
+  if (diffMs < 0) return null;
+  const totalMinutes = Math.floor(diffMs / 60_000);
+  if (totalMinutes < 1) return 'Đang chờ dưới 1 phút';
+  if (totalMinutes < 60) return `Đang chờ ${totalMinutes} phút`;
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  return minutes > 0 ? `Đang chờ ${hours} giờ ${minutes} phút` : `Đang chờ ${hours} giờ`;
+}
+
 export function PaymentStatusScreen() {
   const { id = '' } = useParams();
   const { user } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
   const location = useLocation();
+  const isPaymentRoute = location.pathname.endsWith('/payment');
   const order = useOrder(id);
-  const { checkout, simulatePayment } = useOrderMutations();
+  const { cancel, checkout, simulatePayment } = useOrderMutations();
+  const createConversation = useCreateConversation();
+  const [cancelModalOpen, setCancelModalOpen] = useState(false);
   const navigationCheckout = location.state as { orderId?: string; payment?: PaymentAttempt } | null;
   const payment =
     checkout.variables === id && checkout.data
@@ -83,7 +103,8 @@ export function PaymentStatusScreen() {
     return () => window.clearTimeout(timer);
   }, [payment, vietQr]);
   const waitingPayment = order.data?.orderStatus === 'WAITING_PAYMENT';
-  const history = usePaymentHistory(waitingPayment, waitingPayment);
+  const paidOrder = order.data?.orderStatus === 'PAYMENT_ACCEPTED';
+  const history = usePaymentHistory(waitingPayment || paidOrder, waitingPayment);
   const retryDecision = usePaymentRetryDecision(id, waitingPayment);
   const paymentNeedsReview =
     waitingPayment &&
@@ -159,10 +180,22 @@ export function PaymentStatusScreen() {
       ['DEAD_LETTER', 'ABANDONED', 'SUPERSEDED'].includes(order.data?.renewalStatus ?? ''));
   const [dismissedOrder, setDismissedOrder] = useState<string>();
   const [checking, setChecking] = useState(false);
+  const awaitingBlockchain = Boolean(paidOrder && !chainConfirmed && !licenseNeedsReview);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    if (!awaitingBlockchain) return;
+    setNowMs(Date.now());
+    const timer = window.setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, [awaitingBlockchain]);
   const currentStatus = order.data?.orderStatus;
   useEffect(() => {
     if (currentStatus === 'PAYMENT_ACCEPTED') clearCheckoutIntent(user?.id, id);
   }, [currentStatus, user?.id, id]);
+  const pageTitle =
+    isPaymentRoute && (!order.data || order.data.orderStatus === 'WAITING_PAYMENT')
+      ? 'Thanh toán đơn hàng'
+      : 'Chi tiết đơn hàng';
   const processingStage = order.isPending
     ? 'loading'
     : order.isError || paymentNeedsReview || reviewClosedNeedsSupport
@@ -214,7 +247,7 @@ export function PaymentStatusScreen() {
     <Modal
       centered
       className="payment-dialog payment-dialog--processing"
-      open={Boolean(processingStage) && dismissedOrder !== id}
+      open={isPaymentRoute && Boolean(processingStage) && dismissedOrder !== id}
       title={processingTitle}
       onCancel={() => setDismissedOrder(id)}
       footer={
@@ -281,13 +314,15 @@ export function PaymentStatusScreen() {
         <PageHeader
           breadcrumb={[
             { label: 'Đơn hàng của tôi', to: '/buyer/orders' },
-            { label: 'Thanh toán đơn hàng' },
+            { label: pageTitle },
           ]}
-          title="Thanh toán đơn hàng"
+          title={pageTitle}
           actions={
-            <Button onClick={() => setDismissedOrder(undefined)}>
-              Xem tiến trình tải đơn hàng
-            </Button>
+            isPaymentRoute ? (
+              <Button onClick={() => setDismissedOrder(undefined)}>
+                Xem tiến trình tải đơn hàng
+              </Button>
+            ) : undefined
           }
         />
         {processingModal}
@@ -302,14 +337,17 @@ export function PaymentStatusScreen() {
         <PageHeader
           breadcrumb={[
             { label: 'Đơn hàng của tôi', to: '/buyer/orders' },
-            { label: 'Thanh toán đơn hàng' },
+            { label: pageTitle },
           ]}
-          title="Thanh toán đơn hàng"
+          title={pageTitle}
         />
         {processingModal}
         <ErrorState
           title="Không thể tải đơn hàng."
-          message="Vui lòng thử tải lại thông tin đơn hàng hoặc quay về danh sách đơn hàng."
+          message={describeApiError(
+            order.error,
+            'Vui lòng thử tải lại thông tin đơn hàng hoặc quay về danh sách đơn hàng.',
+          )}
           action={
             <Button disabled={order.isFetching} onClick={() => void order.refetch()}>
               Thử lại
@@ -360,6 +398,44 @@ export function PaymentStatusScreen() {
   const retrieveErrorMessage = retrieveError !== null ? activationKeyErrorLabel(retrieveError) : null;
   const licenseQueryErrorMessage = license.error
     ? 'Thanh toán đã xác nhận. Bản quyền đang được xử lý; trạng thái blockchain chưa thể tải ngay lúc này.'
+    : null;
+
+  const isReorgOrStale = Boolean(
+    license.data &&
+      (license.data.activationKeyTrustStatus === 'UNTRUSTED_REORG' ||
+        ['UNTRUSTED_REORG', 'REORGED', 'PROJECTION_STALE'].includes(license.data.finality)),
+  );
+  const renewalFailed = Boolean(
+    isRenewal &&
+      ['DEAD_LETTER', 'ABANDONED', 'SUPERSEDED'].includes(current.renewalStatus ?? ''),
+  );
+  const blockchainSubmitted = isRenewal
+    ? Boolean(
+        renewalConfirmed ||
+          ['SUBMITTED', 'SUBMITTED_UNKNOWN'].includes(current.renewalStatus ?? ''),
+      )
+    : Boolean(
+        chainConfirmed ||
+          license.data?.transactionHash ||
+          license.data?.blockNumber != null ||
+          license.data?.finality === 'PENDING_FINALITY' ||
+          (license.data?.confirmationCount ?? 0) > 0,
+      );
+
+  const matchedPayment = history.data
+    ?.filter((item) => item.orderId === current.id && item.classification === 'MATCHED')
+    .sort(
+      (a, b) =>
+        Date.parse(b.receivedAt || b.providerOccurredAt) -
+        Date.parse(a.receivedAt || a.providerOccurredAt),
+    )[0];
+  const paymentAcceptedAt =
+    matchedPayment?.receivedAt ??
+    matchedPayment?.providerOccurredAt ??
+    (!isRenewal ? license.data?.createdAt : undefined) ??
+    null;
+  const elapsedWaitLabel = awaitingBlockchain
+    ? formatElapsedWait(paymentAcceptedAt, nowMs)
     : null;
 
   const fulfillmentProgress: { label: string; status: string; tone: StatusTone }[] = handoff
@@ -414,22 +490,110 @@ export function PaymentStatusScreen() {
       ]
     : [
         {
-          label: isRenewal ? 'Gia hạn bản quyền' : 'Phát hành bản quyền',
-          status: licenseReady
-            ? 'Hoàn tất'
-            : licenseNeedsReview
-              ? 'Cần kiểm tra'
-              : current.orderStatus === 'PAYMENT_ACCEPTED'
-                ? 'Đang xử lý'
-                : 'Chưa bắt đầu',
-          tone: licenseReady
-            ? 'success'
-            : licenseNeedsReview
-              ? 'warning'
-              : current.orderStatus === 'PAYMENT_ACCEPTED'
-                ? 'info'
-                : 'neutral',
+          label: 'Ghi lên blockchain',
+          status:
+            current.orderStatus !== 'PAYMENT_ACCEPTED'
+              ? 'Chưa bắt đầu'
+              : renewalFailed
+                ? 'Cần kiểm tra'
+                : isRenewal && current.renewalStatus === 'RETRYABLE_FAILED'
+                  ? 'Đang thử gửi lại'
+                  : blockchainSubmitted
+                    ? 'Đã gửi'
+                    : licenseNeedsReview
+                      ? 'Cần kiểm tra'
+                      : isRenewal && current.renewalStatus === 'PENDING'
+                        ? 'Đang chờ gửi'
+                        : !isRenewal && license.data?.status === 'PENDING_ONCHAIN'
+                          ? 'Đang gửi'
+                          : 'Đang chờ',
+          tone:
+            current.orderStatus !== 'PAYMENT_ACCEPTED'
+              ? 'neutral'
+              : renewalFailed ||
+                  (isRenewal && current.renewalStatus === 'RETRYABLE_FAILED') ||
+                  (!blockchainSubmitted && licenseNeedsReview)
+                ? 'warning'
+                : blockchainSubmitted
+                  ? 'success'
+                  : 'info',
         },
+        {
+          label: 'Xác nhận blockchain',
+          status:
+            current.orderStatus !== 'PAYMENT_ACCEPTED'
+              ? 'Chưa bắt đầu'
+              : isReorgOrStale
+                ? 'Đang xác minh lại'
+                : renewalFailed || licenseNeedsReview
+                  ? 'Cần kiểm tra'
+                  : (isRenewal ? renewalConfirmed : chainConfirmed)
+                    ? 'Hoàn tất'
+                    : blockchainSubmitted || (!isRenewal && license.data?.status === 'PENDING_ONCHAIN')
+                      ? !isRenewal && (license.data?.confirmationCount ?? 0) > 0
+                        ? `Đang xác nhận (${license.data!.confirmationCount} xác nhận)`
+                        : 'Đang xác nhận'
+                      : 'Chưa bắt đầu',
+          tone:
+            current.orderStatus !== 'PAYMENT_ACCEPTED'
+              ? 'neutral'
+              : isReorgOrStale || renewalFailed || licenseNeedsReview
+                ? 'warning'
+                : (isRenewal ? renewalConfirmed : chainConfirmed)
+                  ? 'success'
+                  : blockchainSubmitted || (!isRenewal && license.data?.status === 'PENDING_ONCHAIN')
+                    ? 'info'
+                    : 'neutral',
+        },
+        isRenewal
+          ? {
+              label: 'Cập nhật hạn dùng',
+              status:
+                current.orderStatus !== 'PAYMENT_ACCEPTED'
+                  ? 'Chưa bắt đầu'
+                  : licenseReady
+                    ? 'Hoàn tất'
+                    : renewalFailed || licenseNeedsReview
+                      ? 'Cần kiểm tra'
+                      : renewalConfirmed && !renewalProjectionUpdated
+                        ? 'Đang đồng bộ'
+                        : 'Chờ xác nhận blockchain',
+              tone:
+                current.orderStatus !== 'PAYMENT_ACCEPTED'
+                  ? 'neutral'
+                  : licenseReady
+                    ? 'success'
+                    : renewalFailed || licenseNeedsReview
+                      ? 'warning'
+                      : renewalConfirmed && !renewalProjectionUpdated
+                        ? 'info'
+                        : 'neutral',
+            }
+          : {
+              label: 'Mã bản quyền',
+              status:
+                current.orderStatus !== 'PAYMENT_ACCEPTED'
+                  ? 'Chưa bắt đầu'
+                  : licenseNeedsReview
+                    ? 'Chưa sẵn sàng'
+                    : licenseReady
+                      ? activationKey
+                        ? 'Đang hiển thị'
+                        : keyAvailable
+                          ? 'Sẵn sàng nhận'
+                          : 'Đã nhận mã'
+                      : 'Chưa sẵn sàng',
+              tone:
+                current.orderStatus !== 'PAYMENT_ACCEPTED'
+                  ? 'neutral'
+                  : licenseNeedsReview
+                    ? 'warning'
+                    : licenseReady
+                      ? activationKey
+                        ? 'info'
+                        : 'success'
+                      : 'neutral',
+            },
       ];
 
   const timelineItems: { label: string; status: string; tone: StatusTone }[] = [
@@ -514,7 +678,39 @@ export function PaymentStatusScreen() {
         : 'Hệ thống đang hoàn tất xác nhận và bàn giao bản quyền.'
       : current.orderStatus === 'WAITING_PAYMENT'
         ? 'Hoàn tất chuyển khoản đúng số tiền và nội dung để hệ thống tự động cấp bản quyền.'
-        : 'Kiểm tra trạng thái đơn hàng hoặc quay về danh sách đơn hàng để xem chi tiết.';
+        : current.orderStatus === 'WAITING_SERVICE_TERMS_ACCEPTANCE'
+          ? 'Xem và xác nhận điều khoản dịch vụ bên dưới để tiếp tục thanh toán.'
+          : current.orderStatus === 'CANCELLED'
+            ? 'Đơn hàng này đã bị hủy và không còn hiệu lực thanh toán.'
+            : 'Thời hạn thanh toán của đơn hàng đã kết thúc.';
+
+  const canCancel = ['WAITING_SERVICE_TERMS_ACCEPTANCE', 'WAITING_PAYMENT'].includes(
+    current.orderStatus,
+  );
+  const primarySectionTitle =
+    current.orderStatus === 'PAYMENT_ACCEPTED'
+      ? 'Thông tin bản quyền'
+      : current.orderStatus === 'WAITING_SERVICE_TERMS_ACCEPTANCE'
+        ? 'Điều khoản dịch vụ'
+        : current.orderStatus === 'WAITING_PAYMENT'
+          ? 'Hướng dẫn thanh toán'
+          : 'Trạng thái đơn hàng';
+
+  const requestSupport = () => {
+    if (createConversation.isPending) return;
+    createConversation.mutate(
+      {
+        contextType: 'ORDER',
+        contextId: current.id,
+        title: `Hỗ trợ đơn ${current.orderNumber}`,
+      },
+      {
+        onSuccess: (conversation) => {
+          void navigate(`/buyer/support?conversation=${encodeURIComponent(conversation.id)}`);
+        },
+      },
+    );
+  };
 
   const copyActivationKey = async () => {
     const key = activationKey;
@@ -556,9 +752,9 @@ export function PaymentStatusScreen() {
       <PageHeader
         breadcrumb={[
           { label: 'Đơn hàng của tôi', to: '/buyer/orders' },
-          { label: current.orderNumber || 'Thanh toán' },
+          { label: current.orderNumber || pageTitle },
         ]}
-        title="Thanh toán đơn hàng"
+        title={pageTitle}
         actions={
           current.orderNumber ? (
             <CodeValue value={current.orderNumber} copyLabel="Sao chép mã đơn" />
@@ -567,12 +763,21 @@ export function PaymentStatusScreen() {
       />
 
       {processingModal}
+      <OrderCancelModal
+        order={cancelModalOpen ? current : undefined}
+        cancelMutation={cancel}
+        onClose={() => setCancelModalOpen(false)}
+      />
       {displayLicense && !providerPurchase ? (
         <ProviderHandoffNotice license={displayLicense} />
       ) : null}
       <LoadingOverlay
-        active={checking && !processingStage}
+        active={checking && !(isPaymentRoute && Boolean(processingStage))}
         label="Đang kiểm tra trạng thái thanh toán"
+      />
+      <LoadingOverlay
+        active={createConversation.isPending}
+        label="Đang xử lý yêu cầu: Cần hỗ trợ về đơn này"
       />
 
       {/* 1. Hero status card (always first on desktop and mobile) */}
@@ -586,7 +791,7 @@ export function PaymentStatusScreen() {
             )}
           </span>
           <div className="payment-hero-card__copy">
-            <div className="payment-hero-card__title-row">
+            <div className="payment-hero-card__title-row" aria-live="polite">
               <h2 className="heading-display">{heroHeading}</h2>
               <StatusChip tone={heroTone}>{heroChipText}</StatusChip>
             </div>
@@ -613,33 +818,57 @@ export function PaymentStatusScreen() {
         </div>
 
         <div className="payment-hero-card__actions">
-          {processingStage ? (
-            <>
-              <Button onClick={() => setDismissedOrder(undefined)}>Xem tiến trình</Button>
-              <Button href="/buyer/orders">Về đơn hàng</Button>
-            </>
-          ) : waitingPayment ? (
-            <>
-              <Button disabled={checking} onClick={() => void checkStatus()}>
-                Kiểm tra lại trạng thái
-              </Button>
-              <Button href="/buyer/support">Liên hệ hỗ trợ</Button>
-            </>
-          ) : (
-            <Button href="/buyer/orders">Về đơn hàng</Button>
-          )}
+          {processingStage && isPaymentRoute ? (
+            <Button onClick={() => setDismissedOrder(undefined)}>Xem tiến trình</Button>
+          ) : waitingPayment || processingStage ? (
+            <Button disabled={checking} onClick={() => void checkStatus()}>
+              Kiểm tra lại trạng thái
+            </Button>
+          ) : null}
+          <Button disabled={createConversation.isPending} onClick={requestSupport}>
+            Cần hỗ trợ về đơn này
+          </Button>
+          {canCancel ? (
+            <Button
+              danger
+              disabled={cancel.isPending}
+              onClick={() => {
+                cancel.reset();
+                setCancelModalOpen(true);
+              }}
+            >
+              Hủy đơn
+            </Button>
+          ) : null}
+          <Button href="/buyer/orders">Về đơn hàng</Button>
         </div>
       </section>
+
+      {createConversation.isError ? (
+        <Alert
+          className="payment-support-alert"
+          showIcon
+          role="alert"
+          type="error"
+          title={describeApiError(
+            createConversation.error,
+            'Không thể tạo yêu cầu hỗ trợ. Vui lòng thử lại.',
+          )}
+          action={
+            <Button disabled={createConversation.isPending} onClick={requestSupport}>
+              Thử lại
+            </Button>
+          }
+        />
+      ) : null}
 
       {/* 2. Balanced 2/3 – 1/3 layout: main = thanh toán + tiến trình, aside = chi tiết đơn (sticky ≥992px). Mobile stacks: trạng thái -> thanh toán -> tiến trình -> chi tiết */}
       <div className="payment-layout">
         <div className="payment-main-col">
           <Section
-            title={
-              current.orderStatus === 'PAYMENT_ACCEPTED'
-                ? 'Thông tin bản quyền'
-                : 'Hướng dẫn thanh toán'
-            }
+            {...(current.orderStatus === 'WAITING_SERVICE_TERMS_ACCEPTANCE'
+              ? {}
+              : { title: primarySectionTitle, ariaLabel: primarySectionTitle })}
             className="payment-card"
           >
             {providerPurchase && displayLicense ? (
@@ -717,17 +946,29 @@ export function PaymentStatusScreen() {
                     : 'Quyền sử dụng và mã bản quyền vẫn bị khóa cho đến khi trạng thái blockchain được xác nhận lại.'
                 }
               />
-            ) : current.orderStatus === 'PAYMENT_ACCEPTED' ? null : current.orderStatus !==
-              'WAITING_PAYMENT' ? (
+            ) : current.orderStatus === 'PAYMENT_ACCEPTED' ? (
+              !licenseReady && !providerPurchase && !licenseQueryErrorMessage ? (
+                <p className="payment-card__intro" role="status" aria-live="polite">
+                  {isRenewal
+                    ? 'Thanh toán đã xác nhận. Hạn sử dụng đang được cập nhật trên blockchain; mã bản quyền hiện tại được giữ nguyên.'
+                    : 'Thanh toán đã xác nhận. Hệ thống đang ghi nhận và cấp bản quyền; bạn có thể theo dõi từng bước trong tiến trình đơn hàng bên dưới.'}
+                </p>
+              ) : null
+            ) : current.orderStatus === 'WAITING_SERVICE_TERMS_ACCEPTANCE' ? (
+              <OrderTermsPanel order={current} />
+            ) : current.orderStatus === 'CANCELLED' ? (
+              <Alert
+                showIcon
+                type="error"
+                title="Đơn hàng đã bị hủy"
+                description="Đơn hàng này đã bị hủy và không còn hiệu lực thanh toán."
+              />
+            ) : current.orderStatus === 'EXPIRED' ? (
               <Alert
                 showIcon
                 type="warning"
-                title="Đơn hàng chưa thể thanh toán"
-                description={
-                  <a href="/buyer/orders">
-                    Mở đơn hàng để kiểm tra điều khoản hoặc trạng thái hủy/hết hạn.
-                  </a>
-                }
+                title="Đơn hàng đã hết hạn"
+                description="Thời hạn thanh toán của đơn hàng đã kết thúc. Bạn có thể tạo đơn hàng mới nếu vẫn có nhu cầu."
               />
             ) : reviewClosedNeedsSupport ? (
               <Alert
@@ -1252,7 +1493,19 @@ export function PaymentStatusScreen() {
             ) : null}
           </Section>
 
-          <Section title="Tiến trình đơn hàng" className="payment-timeline-section">
+          <Section
+            title="Tiến trình đơn hàng"
+            ariaLabel="Tiến trình đơn hàng"
+            className="payment-timeline-section"
+          >
+            {awaitingBlockchain ? (
+              <div className="payment-timeline__notice" role="status" aria-live="polite">
+                {elapsedWaitLabel ? (
+                  <strong className="payment-timeline__elapsed">{elapsedWaitLabel}</strong>
+                ) : null}
+                <span>Ghi blockchain có thể mất vài phút; trang tự cập nhật.</span>
+              </div>
+            ) : null}
             <ol className="payment-timeline" aria-label="Tiến trình đơn hàng">
               {timelineItems.map((item) => (
                 <li
@@ -1267,6 +1520,52 @@ export function PaymentStatusScreen() {
                 </li>
               ))}
             </ol>
+          </Section>
+
+          <Section
+            title="Thông tin chi tiết gói"
+            ariaLabel="Thông tin chi tiết gói"
+            className="payment-package-section"
+          >
+            <KeyValueList
+              compact
+              items={[
+                { key: 'provider', label: 'Nhà cung cấp', value: current.providerNameSnapshot },
+                {
+                  key: 'duration',
+                  label: 'Thời hạn',
+                  value:
+                    current.durationMonthsSnapshot != null
+                      ? `${current.durationMonthsSnapshot} tháng`
+                      : '—',
+                },
+                {
+                  key: 'devices',
+                  label: 'Số thiết bị tối đa',
+                  value:
+                    current.maxActiveDevicesSnapshot != null
+                      ? `${current.maxActiveDevicesSnapshot} thiết bị`
+                      : '—',
+                },
+                {
+                  key: 'planVersion',
+                  label: 'Phiên bản gói',
+                  value: current.planVersionSnapshot ?? '—',
+                },
+                {
+                  key: 'orderType',
+                  label: 'Loại đơn',
+                  value:
+                    current.orderType === 'RENEWAL'
+                      ? 'Gia hạn bản quyền'
+                      : 'Mua bản quyền mới',
+                },
+              ]}
+            />
+            <OrderEntitlements entitlements={current.entitlementsSnapshot} />
+            <p className="buyer-drawer-card__note">
+              Thông tin được lưu tại thời điểm tạo đơn. Đơn chưa thanh toán có thời hạn 30 phút.
+            </p>
           </Section>
         </div>
 
@@ -1288,7 +1587,6 @@ export function PaymentStatusScreen() {
               billingCycle: current.billingCycleSnapshot,
               durationMonths: current.durationMonthsSnapshot,
               maxActiveDevices: current.maxActiveDevicesSnapshot,
-              entitlements: current.entitlementsSnapshot,
               orderNumber: current.orderNumber,
             }}
           />

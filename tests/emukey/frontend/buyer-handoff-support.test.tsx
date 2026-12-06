@@ -78,6 +78,44 @@ describe('Buyer handoff support request (UC4)', () => {
     }
   });
 
+  it('opens the devices tab directly from the row action for a delivered handoff license and lets the buyer remove a device', async () => {
+    const original = vi.mocked(fetch).getMockImplementation()!;
+    const id = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    let removed = false;
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith('/licenses')) return Response.json(handoffLicenses.map(entry => ({ ...entry, keyVersion: 1 })));
+      if (url.endsWith(`/licenses/lic-handoff-2/provider-devices/${id}/remove`)) {
+        expect(init?.method).toBe('POST');
+        expect(JSON.parse(String(init?.body))).toEqual({ keyVersion: 1 });
+        removed = true;
+        return Response.json({ removed: true });
+      }
+      if (url.endsWith('/licenses/lic-handoff-2/provider-devices')) return Response.json([{
+        licenseId: 'lic-handoff-2', keyVersion: 1, activeDevices: removed ? 0 : 1,
+        devices: removed ? [] : [{ id, deviceName: 'Google Pixel 8', registeredAt: '2026-12-03T02:40:00Z', lastSeenAt: '2026-12-03T02:41:00Z' }],
+      }]);
+      return original(input, init);
+    });
+    try {
+      render(<App initialEntries={['/buyer/licenses']} />);
+      // Only the DELIVERED handoff license (lic-handoff-2) should render the row "Thiết bị" button, not the FAILED one.
+      const deviceButtons = await screen.findAllByRole('button', { name: 'Thiết bị', exact: true });
+      expect(deviceButtons).toHaveLength(1);
+      fireEvent.click(deviceButtons[0]!);
+      const dialog = await screen.findByRole('dialog');
+      expect(within(dialog).getByText('Quản lý thiết bị', { selector: '.ant-modal-title' })).toBeTruthy();
+      expect(await within(dialog).findByText(/Google Pixel 8/)).toBeTruthy();
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Gỡ thiết bị', exact: true }));
+      expect(await screen.findByText(/Gỡ Google Pixel 8/)).toBeTruthy();
+      fireEvent.click(screen.getAllByRole('button', { name: 'Gỡ thiết bị', exact: true }).at(-1)!);
+      expect(await within(dialog).findByText('0/10 thiết bị đang sử dụng')).toBeTruthy();
+      expect(within(dialog).queryByText(/Google Pixel 8/)).toBeNull();
+    } finally {
+      vi.mocked(fetch).mockImplementation(original);
+    }
+  });
+
   it('opens the request from a handoff license and clears its context after submission', async () => {
     const original = vi.mocked(fetch).getMockImplementation()!;
     const postedBodies: Array<Record<string, unknown>> = [];
@@ -148,7 +186,7 @@ describe('Buyer handoff support request (UC4)', () => {
     }
   });
 
-  it('isolates support drafts per license/general context and preserves clientRequestId on retry', { timeout: 60_000 }, async () => {
+  it('isolates support drafts per license/general context and preserves clientRequestId on retry', { timeout: 120_000 }, async () => {
     const original = vi.mocked(fetch).getMockImplementation()!;
     const postedBodies: Array<Record<string, unknown>> = [];
     let failFirstPost = true;

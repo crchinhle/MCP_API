@@ -136,6 +136,7 @@ function AppRoutes() {
         <Route element={<BuyerCheckoutScreen />} path="checkout" />
         <Route element={<PaymentStatusScreen />} path="orders/:id/payment" />
         <Route element={<BuyerPaymentHistoryScreen />} path="orders/history" />
+        <Route element={<PaymentStatusScreen />} path="orders/:id" />
         <Route element={<BuyerOrdersScreen />} path="orders" />
         <Route element={<BuyerLicenseHubScreen />} path="licenses" />
         <Route element={<BuyerRenewalScreen />} path="licenses/:licenseId/renew" />

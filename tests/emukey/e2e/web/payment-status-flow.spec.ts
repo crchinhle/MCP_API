@@ -138,7 +138,7 @@ for (const width of [320, 1440]) {
     await page.reload();
     await expect(page.getByRole('heading', { name: 'Điều khoản gia hạn' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Đồng ý và thanh toán' })).toBeDisabled();
-    await page.getByRole('checkbox', { name: 'Tôi đã đọc và đồng ý với điều khoản gia hạn' }).check();
+    await page.getByRole('checkbox', { name: /đồng ý với đúng phiên bản điều khoản/ }).check();
     await expect(page.getByRole('button', { name: 'Đồng ý và thanh toán' })).toBeEnabled();
     expect(creates).toBe(1);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);

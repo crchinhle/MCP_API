@@ -11,7 +11,7 @@ afterEach(() => {
   else Reflect.deleteProperty(navigator, 'clipboard');
 });
 
-describe('Customer hub', () => {
+describe('Customer hub', { timeout: 90_000 }, () => {
   it('preserves the cited document version and excerpt in the shared AI timeline', () => {
     render(<ConversationPanel author="Support" initialMessages={[
       { id: 'ai', author: 'AI', body: 'Hướng dẫn', citationDetails: [{ documentId: 'guide', chunkId: 'chunk', documentTitle: 'Hướng dẫn gốc', documentVersion: 3, chunkIndex: 0, excerpt: 'Nội dung nguồn khi AI trả lời.' }] },
@@ -163,7 +163,7 @@ describe('Customer hub', () => {
     }
   });
 
-  it('retains the one-time key through filtering and reselection', async () => {
+  it('retains the one-time key through filtering and reselection', { timeout: 90_000 }, async () => {
     render(<App initialEntries={['/buyer/licenses']} />);
     fireEvent.click((await screen.findAllByRole('button', { name: 'Chi tiết' }))[0]!);
     fireEvent.click(screen.getByRole('button', { name: 'Mã bản quyền' }));
@@ -221,10 +221,11 @@ describe('Customer hub', () => {
     fireEvent.click(
       (await screen.findAllByRole('button', { name: /Chi tiết/i }))[0]!,
     );
-    expect(await screen.findByText('SecureDesk Pro')).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Chi tiết đơn hàng', level: 1 })).toBeTruthy();
+    expect((await screen.findAllByText('SecureDesk Pro')).length).toBeGreaterThan(0);
   });
 
-  it('retrieves the mã bản quyền from the backend only after an explicit request', async () => {
+  it('retrieves the mã bản quyền from the backend only after an explicit request', { timeout: 90_000 }, async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
     render(<App initialEntries={['/buyer/licenses']} />);

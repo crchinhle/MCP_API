@@ -1,10 +1,9 @@
 import {
   ArrowLeftOutlined,
   ArrowRightOutlined,
-  FileTextOutlined,
   LockOutlined,
 } from '@ant-design/icons';
-import { Alert, Button, Checkbox, Modal, Radio, Spin, Steps } from 'antd';
+import { Alert, Button, Modal, Radio, Spin, Steps } from 'antd';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
@@ -26,6 +25,7 @@ import {
 import { resolvePurchasableOffer, type DevicePlan, type Product } from '../../domain/product';
 import type { CheckoutSessionDto } from '../../infrastructure/api/generated';
 import { OrderEntitlements, OrderSummary } from './OrderSummary';
+import { ServiceTermsAcceptance } from './ServiceTermsAcceptance';
 import {
   EmptyState,
   KeyValueList,
@@ -680,66 +680,17 @@ export function PurchaseFlowModal({
             ) : null}
             <div className="purchase-flow-modal__review">
               <div className="purchase-flow-modal__agreement">
-                {terms.isPending ? (
-                  <div className="purchase-flow-modal__loading">
-                    <Spin aria-label="Đang tải điều khoản" />
-                    <span>Đang tải điều khoản…</span>
-                  </div>
-                ) : null}
-                {terms.isError ? (
-                  <Alert
-                    showIcon
-                    action={<Button onClick={() => void terms.refetch()}>Thử lại</Button>}
-                    description="Đơn hàng đã được tạo và vẫn được giữ. Thử lại sẽ tải điều khoản của chính đơn này, không tạo đơn mới."
-                    message="Không thể tải điều khoản của đơn hàng"
-                    type="error"
-                  />
-                ) : null}
-                {terms.data ? (
-                  <section
-                    aria-label="Điều khoản dịch vụ"
-                    className="purchase-flow-modal__block purchase-flow-modal__terms"
-                  >
-                    <header>
-                      <span className="purchase-flow-modal__terms-icon">
-                        <FileTextOutlined aria-hidden="true" />
-                      </span>
-                      <div>
-                        <h3>Điều khoản dịch vụ</h3>
-                        <p>Phiên bản {terms.data.version}</p>
-                      </div>
-                    </header>
-                    <div
-                      aria-label="Nội dung điều khoản"
-                      className="purchase-flow-modal__terms-scroll"
-                      role="region"
-                      tabIndex={0}
-                    >
-                      <pre>{terms.data.content}</pre>
-                    </div>
-                    {needsConsent ? (
-                      <div className="purchase-flow-modal__consent" ref={consentRef}>
-                        <Checkbox
-                          checked={accepted}
-                          onChange={(event) => {
-                            setAccepted(event.target.checked);
-                            setError(null);
-                          }}
-                        >
-                          Tôi đã đọc và đồng ý với đúng phiên bản điều khoản của đơn hàng này
-                        </Checkbox>
-                      </div>
-                    ) : (
-                      <p className="purchase-flow-modal__consent">
-                        Điều khoản của đơn hàng này đã được chấp thuận.
-                      </p>
-                    )}
-                    <details className="purchase-flow-modal__terms-version">
-                      <summary>Mã đối chiếu điều khoản</summary>
-                      <p>Hash {terms.data.hash}</p>
-                    </details>
-                  </section>
-                ) : null}
+                <ServiceTermsAcceptance
+                  terms={terms}
+                  accepted={accepted}
+                  onAcceptedChange={(checked) => {
+                    setAccepted(checked);
+                    setError(null);
+                  }}
+                  alreadyAccepted={!needsConsent}
+                  errorDescription="Đơn hàng đã được tạo và vẫn được giữ. Thử lại sẽ tải điều khoản của chính đơn này, không tạo đơn mới."
+                  consentRef={consentRef}
+                />
                 {error ? <Alert showIcon title={error} role="alert" type="error" /> : null}
                 {terms.data ? (
                   <p className="purchase-flow-modal__handoff">

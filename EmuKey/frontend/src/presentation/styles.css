@@ -2578,20 +2578,6 @@ a {
   color: var(--text-secondary);
 }
 
-.terms-document {
-  max-height: 320px;
-  margin: 0 0 12px;
-  padding: 16px;
-  overflow: auto;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--neutral-surface);
-  color: var(--text);
-  font: inherit;
-  line-height: 1.6;
-  white-space: pre-wrap;
-}
-
 .form-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

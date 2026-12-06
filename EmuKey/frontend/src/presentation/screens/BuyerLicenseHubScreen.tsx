@@ -468,7 +468,7 @@ export function BuyerLicenseHubScreen() {
       <Button size="small" onClick={() => openDetails(row.id, 'key')}>
         Chi tiết
       </Button>
-      {row.fulfillmentMode !== 'PROVIDER_HANDOFF' ? (
+      {row.fulfillmentMode !== 'PROVIDER_HANDOFF' || row.providerDeliveryStatus === 'DELIVERED' ? (
         <Button size="small" onClick={() => openDetails(row.id, 'devices')}>
           Thiết bị
         </Button>

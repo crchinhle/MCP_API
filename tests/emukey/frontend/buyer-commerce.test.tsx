@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { App } from '../../../EmuKey/frontend/src/presentation/app/App';
@@ -450,8 +450,154 @@ try {
     fireEvent.click((keyDialog as HTMLElement).querySelector('button.ant-btn-primary')!);
     await waitFor(() => expect(screen.queryByLabelText('Mã bản quyền')).toBeNull());
     expect(screen.queryByRole('button', { name: 'Xem mã bản quyền' })).toBeNull();
-    expect(screen.queryByRole('heading', { name: 'Thanh toán đơn hàng' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Chi tiết đơn hàng', level: 1 })).toBeTruthy();
     expect(vi.mocked(fetch).mock.calls.some(([input, init]) => String(input).endsWith('/activation-key/ack') && init?.method === 'POST')).toBe(true);
+  });
+
+  it('opens /buyer/orders/:id with order timeline, terms acceptance, and cancel modal from the orders list', async () => {
+    const original = vi.mocked(fetch).getMockImplementation()!;
+    let currentStatus = 'WAITING_SERVICE_TERMS_ACCEPTANCE';
+    let termsAcceptedAt: string | null = null;
+    const orderId = '00000000-0000-4000-8000-000000000599';
+    const makeOrder = () => ({
+      id: orderId,
+      orderNumber: 'ORD-2026-TERMS',
+      planId: 'securedesk-25',
+      planNameSnapshot: 'Business',
+      planVersionSnapshot: 2,
+      productNameSnapshot: 'SecureDesk Pro',
+      providerNameSnapshot: 'Emukey Software',
+      durationMonthsSnapshot: 12,
+      maxActiveDevicesSnapshot: 5,
+      entitlementsSnapshot: { desktop: true },
+      orderType: 'NEW_PURCHASE',
+      orderStatus: currentStatus,
+      serviceTermsAcceptedAt: termsAcceptedAt,
+      priceVndSnapshot: 2_082_500,
+      paymentDueAt: new Date(Date.now() + 30 * 60_000).toISOString(),
+      createdAt: '2026-09-30T00:00:00.000Z',
+    });
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const url = String(input);
+      const method = init?.method?.toUpperCase() ?? 'GET';
+      if (url.endsWith('/orders') && method === 'GET') return Response.json([makeOrder()]);
+      if (url.endsWith(`/orders/${orderId}`) && method === 'GET') return Response.json(makeOrder());
+      if (url.endsWith(`/orders/${orderId}/accept-service-terms`) && method === 'POST') {
+        currentStatus = 'WAITING_PAYMENT';
+        termsAcceptedAt = '2026-09-30T00:05:00.000Z';
+        return Response.json(makeOrder());
+      }
+      if (url.endsWith(`/orders/${orderId}/cancel`) && method === 'POST') {
+        currentStatus = 'CANCELLED';
+        return Response.json(makeOrder());
+      }
+      return original(input, init);
+    });
+    try {
+      render(<App initialEntries={['/buyer/orders']} />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Xem chi tiết' }));
+
+      expect(await screen.findByRole('heading', { name: 'Chi tiết đơn hàng', level: 1 })).toBeTruthy();
+      expect(await screen.findByRole('list', { name: 'Tiến trình đơn hàng' })).toBeTruthy();
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(screen.getByRole('heading', { name: 'Thông tin chi tiết gói' })).toBeTruthy();
+
+      const confirmTermsBtn = await screen.findByRole<HTMLButtonElement>('button', { name: 'Đồng ý và tiếp tục thanh toán' });
+      expect(confirmTermsBtn.disabled).toBe(true);
+      fireEvent.click(screen.getByRole('checkbox', { name: /đồng ý với đúng phiên bản điều khoản/ }));
+      await waitFor(() => expect(confirmTermsBtn.disabled).toBe(false));
+      fireEvent.click(confirmTermsBtn);
+
+      expect(await screen.findByRole('button', { name: 'Thanh toán qua SePay' })).toBeTruthy();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Hủy đơn' }));
+      const modal = await screen.findByRole('dialog');
+      expect(modal.textContent).toContain('ORD-2026-TERMS');
+      fireEvent.click(modal.querySelector('button.ant-btn-dangerous')!);
+
+      expect(await screen.findByText('Đơn hàng đã bị hủy')).toBeTruthy();
+      expect(within(screen.getByRole('main')).queryByRole('button', { name: 'Hủy đơn' })).toBeNull();
+    } finally {
+      vi.mocked(fetch).mockImplementation(original);
+    }
+  });
+
+  it('shows detailed blockchain progress and elapsed waiting time for a non-provider renewal without fabricating missing timestamps', async () => {
+    const original = vi.mocked(fetch).getMockImplementation()!;
+    const renewalOrderId = '00000000-0000-4000-8000-000000000588';
+    const targetLicenseId = '00000000-0000-4000-8000-000000000401';
+    let includePaymentTimestamp = true;
+    const paidAtIso = new Date(Date.now() - 8 * 60_000 - 10_000).toISOString();
+
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith(`/orders/${renewalOrderId}`)) {
+        return Response.json({
+          id: renewalOrderId,
+          orderNumber: 'ORD-RENEW-CHAIN',
+          planId: 'securedesk-25',
+          planNameSnapshot: 'Business',
+          planVersionSnapshot: 1,
+          productNameSnapshot: 'SecureDesk Pro',
+          providerNameSnapshot: 'Emukey Software',
+          durationMonthsSnapshot: 12,
+          maxActiveDevicesSnapshot: 3,
+          entitlementsSnapshot: {},
+          orderType: 'RENEWAL',
+          orderStatus: 'PAYMENT_ACCEPTED',
+          renewalStatus: 'SUBMITTED',
+          renewalExpiresAt: '2028-09-08T00:00:00.000Z',
+          targetLicenseId,
+          serviceTermsAcceptedAt: '2026-09-30T00:00:00.000Z',
+          priceVndSnapshot: 2_500_000,
+          paymentDueAt: '2026-09-30T00:30:00.000Z',
+          createdAt: '2026-09-30T00:00:00.000Z',
+        });
+      }
+      if (url.endsWith('/payments/history')) {
+        return Response.json(
+          includePaymentTimestamp
+            ? [
+                {
+                  transactionId: 'tx-renew',
+                  providerEventId: 'evt-renew',
+                  amountVnd: 2_500_000,
+                  classification: 'MATCHED',
+                  orderId: renewalOrderId,
+                  receivedAt: paidAtIso,
+                  providerOccurredAt: paidAtIso,
+                  reviewStatus: null,
+                },
+              ]
+            : [],
+        );
+      }
+      return original(input, init);
+    });
+
+    try {
+      render(<App initialEntries={[`/buyer/orders/${renewalOrderId}`]} />);
+      expect(await screen.findByRole('heading', { name: 'Chi tiết đơn hàng', level: 1 })).toBeTruthy();
+      const timeline = await screen.findByRole('list', { name: 'Tiến trình đơn hàng' });
+      expect(screen.queryByRole('dialog')).toBeNull();
+
+      expect(timeline.textContent).toContain('Ghi lên blockchain');
+      expect(timeline.textContent).toContain('Đã gửi');
+      expect(timeline.textContent).toContain('Xác nhận blockchain');
+      expect(timeline.textContent).toContain('Đang xác nhận');
+      expect(timeline.textContent).toContain('Cập nhật hạn dùng');
+      expect(timeline.textContent).toContain('Chờ xác nhận blockchain');
+      expect(await screen.findByText('Đang chờ 8 phút')).toBeTruthy();
+      expect(screen.getByText('Ghi blockchain có thể mất vài phút; trang tự cập nhật.')).toBeTruthy();
+
+      cleanup();
+      includePaymentTimestamp = false;
+      render(<App initialEntries={[`/buyer/orders/${renewalOrderId}`]} />);
+      expect(await screen.findByText('Ghi blockchain có thể mất vài phút; trang tự cập nhật.')).toBeTruthy();
+      expect(screen.queryByText(/Đang chờ \d+ phút/)).toBeNull();
+    } finally {
+      vi.mocked(fetch).mockImplementation(original);
+    }
   });
 
   it('creates a renewal order without asking for or sending the license secret', async () => {

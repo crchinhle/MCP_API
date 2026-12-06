@@ -85,29 +85,30 @@ test('order support failure remains visible and can be retried', async ({ page }
   });
   await page.goto('/buyer/orders');
   await page.getByRole('button', { name: 'Xem chi tiết' }).click();
+  await expect(page).toHaveURL(/\/buyer\/orders\/support-order$/);
   await page.getByRole('button', { name: 'Cần hỗ trợ về đơn này' }).click();
-  await expect(page.getByRole('dialog').getByRole('alert')).toBeVisible();
+  await expect(page.getByRole('alert')).toBeVisible();
   await page.getByRole('button', { name: 'Cần hỗ trợ về đơn này' }).click();
   await expect(page).toHaveURL(/conversation=support-created/);
 });
-test('order drawer shows purchased plan details and retains explicit terms consent', async ({ page }) => {
+test('order detail page shows purchased plan details and retains explicit terms consent', async ({ page }) => {
   const order = { id: 'plan-detail', orderNumber: 'EMU-DETAIL', productNameSnapshot: 'Classroom Hub', planNameSnapshot: 'Chuyên nghiệp', providerNameSnapshot: 'Emu Software', priceVndSnapshot: 1290000, durationMonthsSnapshot: 12, maxActiveDevicesSnapshot: 5, planVersionSnapshot: 2, entitlementsSnapshot: { desktop: true }, orderStatus: 'WAITING_SERVICE_TERMS_ACCEPTANCE' };
   await page.route('**/api/v1/orders', (route) => route.fulfill({ json: [order] }));
   await page.route('**/api/v1/orders/plan-detail', (route) => route.fulfill({ json: order }));
   await page.route('**/api/v1/orders/plan-detail/service-terms', (route) => route.fulfill({ json: { content: 'Service terms test content' } }));
   await page.goto('/buyer/orders');
   await page.getByRole('button', { name: 'Xem chi tiết' }).click();
-  const drawer = page.getByRole('dialog');
-  await expect(drawer.getByRole('heading', { name: 'Thông tin chi tiết gói' })).toBeVisible();
-  await expect(drawer.getByText('12 tháng', { exact: true })).toBeVisible();
-  await expect(drawer.getByText('5 thiết bị', { exact: true })).toBeVisible();
-  await expect(drawer.getByText('Ứng dụng máy tính', { exact: true })).toBeVisible();
-  await expect(drawer.getByText('Service terms test content')).toBeHidden();
-  await expect(drawer.getByRole('button', { name: 'Xác nhận điều khoản' })).toBeDisabled();
-  await drawer.getByText('Xem điều khoản dịch vụ', { exact: true }).click();
-  await expect(drawer.getByText('Service terms test content')).toBeVisible();
-  await drawer.getByRole('checkbox').check();
-  await expect(drawer.getByRole('button', { name: 'Xác nhận điều khoản' })).toBeEnabled();
+  await expect(page).toHaveURL(/\/buyer\/orders\/plan-detail$/);
+  const packageInfo = page.getByRole('region', { name: 'Thông tin chi tiết gói' });
+  await expect(packageInfo.getByRole('heading', { name: 'Thông tin chi tiết gói' })).toBeVisible();
+  await expect(packageInfo.getByText('12 tháng', { exact: true })).toBeVisible();
+  await expect(packageInfo.getByText('5 thiết bị', { exact: true })).toBeVisible();
+  await expect(packageInfo.getByText('Ứng dụng máy tính', { exact: true })).toBeVisible();
+  const termsSection = page.getByRole('region', { name: 'Điều khoản dịch vụ' });
+  await expect(termsSection.getByText('Service terms test content')).toBeVisible();
+  await expect(termsSection.getByRole('button', { name: 'Đồng ý và tiếp tục thanh toán' })).toBeDisabled();
+  await termsSection.getByRole('checkbox').check();
+  await expect(termsSection.getByRole('button', { name: 'Đồng ý và tiếp tục thanh toán' })).toBeEnabled();
 });
 for (const width of [320, 768, 1024, 1440]) {
   test(`orders keep amount aligned and actions reachable at ${width}px`, async ({ page }) => {
