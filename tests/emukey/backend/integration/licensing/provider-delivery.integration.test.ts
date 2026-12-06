@@ -101,13 +101,16 @@ describe('durable provider handoff storage', () => {
     const secondToken = randomUUID();
     const productId = randomUUID();
     const otherProduct = randomUUID();
+    const plan = {id: randomUUID(), name: 'Gói thử'};
+    const otherPlan = {id: randomUUID(), name: 'Gói khác'};
     await pool.query('CREATE DATABASE provider_activation_fixture');
     const url = new URL(container.getConnectionUri());
     url.pathname = '/provider_activation_fixture';
     const receiverPool = new Pool({connectionString: url.toString()});
     const options = {
       pool: receiverPool, credentials: {[providerId]: token, [secondProvider]: secondToken},
-      products: [{id: productId, providerId, name: 'Ứng dụng A'}, {id: otherProduct, providerId, name: 'Ứng dụng B'}],
+      products: [{id: productId, providerId, name: 'Ứng dụng A', plans: [plan, otherPlan]},
+        {id: otherProduct, providerId, name: 'Ứng dụng B'}],
       visibleProductIds: [productId],
     };
     let receiver = await createProviderLicenseReceiver(options);
@@ -116,7 +119,7 @@ describe('durable provider handoff storage', () => {
       schemaVersion: 1, revision: 1, keyVersion: 1, licenseKey: randomUUID(),
       status: 'ACTIVE', usable: true, periodStart: new Date().toISOString(),
       expiresAt: new Date(Date.now() + 600_000).toISOString(),
-      plan: {name: 'Gói thử', maxDevices: 2, entitlements: {}},
+      plan: {...plan, maxDevices: 2, entitlements: {}},
     };
     const post = (path: string, body: object, headers: Record<string, string> = {}) =>
       fetch(receiver.origin + path, {
@@ -136,15 +139,23 @@ describe('durable provider handoff storage', () => {
       post('/remove-device', {...query, deviceId}, {Authorization: `Bearer ${credential}`});
     try {
       expect(await (await fetch(receiver.origin + '/products')).json()).toEqual({
-        products: [{id: productId, name: 'Ứng dụng A'}],
+        products: [{id: productId, name: 'Ứng dụng A', plans: [plan, otherPlan]}],
       });
       expect((await send()).status).toBe(200);
       expect(await (await post('/verify', {productId, licenseKey: snapshot.licenseKey})).json()).toMatchObject({valid: true});
       expect(await status()).toMatchObject({items: [{firstActivatedAt: null, activeDevices: 0}]});
       expect(await activate(0, otherProduct)).toEqual({status: 'INVALID'});
+      expect(await (await post('/activations', {
+        productId, licenseKey: snapshot.licenseKey, installationSecret: installations[0], planId: otherPlan.id,
+      })).json()).toEqual({status: 'PLAN_MISMATCH', planName: plan.name});
+      expect((await receiverPool.query('SELECT id FROM provider_devices')).rowCount).toBe(0);
+      expect(await status()).toMatchObject({items: [{firstActivatedAt: null, activeDevices: 0}]});
       const [first, retry] = await Promise.all([activate(0), activate(0)]);
       expect(first).toMatchObject({status: 'ACTIVE', planName: 'Gói thử', firstActivatedAt: expect.any(String)});
       expect(retry).toEqual(first);
+      expect(await (await post('/activations', {
+        productId, licenseKey: snapshot.licenseKey, installationSecret: installations[0], planId: plan.id,
+      })).json()).toEqual({...first, activeDevices: 1});
       const candidates = await Promise.all([activate(1), activate(2)]);
       expect(candidates.map(item => item.status).sort()).toEqual(['ACTIVE', 'DEVICE_LIMIT']);
       const winner = candidates.findIndex(item => item.status === 'ACTIVE');
@@ -156,7 +167,7 @@ describe('durable provider handoff storage', () => {
       await receiverPool.query('UPDATE provider_devices SET last_seen_at=NULL WHERE id=$1', [first.deviceId]);
       expect(await access(first.deviceId, 1)).toEqual({status: 'DEVICE_REMOVED'});
       expect((await detail()).devices.find((item: {id: string}) => item.id === first.deviceId).lastSeenAt).toBeNull();
-      expect(await access(first.deviceId, 0)).toMatchObject({status: 'ACTIVE'});
+      expect(await access(first.deviceId, 0)).toMatchObject({status: 'ACTIVE', activeDevices: 2});
       const checked = (await detail()).devices.find((item: {id: string}) => item.id === first.deviceId);
       expect(checked.registeredAt).toBe(initialDevice.registeredAt);
       expect(Date.parse(checked.lastSeenAt)).toBeGreaterThan(Date.parse(initialDevice.lastSeenAt));

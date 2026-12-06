@@ -25,7 +25,10 @@ async function start() {
       !Array.isArray(products) || !products.length || products.some(product =>
         !product || typeof product.id !== 'string' || !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(product.id) ||
         !Object.hasOwn(credentials, product.providerId) ||
-        typeof product.name !== 'string' || !product.name.trim() || product.name.length > 255) ||
+        typeof product.name !== 'string' || !product.name.trim() || product.name.length > 255 ||
+        (product.plans !== undefined && (!Array.isArray(product.plans) || product.plans.some(plan =>
+          !plan || typeof plan.id !== 'string' || !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(plan.id) ||
+          typeof plan.name !== 'string' || !plan.name.trim())))) ||
       new Set(products.map(product => product.id)).size !== products.length ||
       !Array.isArray(visibleProductIds) || visibleProductIds.length > 3 ||
       new Set(visibleProductIds).size !== visibleProductIds.length ||

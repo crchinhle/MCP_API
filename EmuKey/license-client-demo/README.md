@@ -1,21 +1,20 @@
 # Ứng dụng demo kích hoạt bản quyền
 
-APK minh họa cách ứng dụng của nhà cung cấp nhận và sử dụng giấy phép đã mua trên EmuKey. Receiver dùng PostgreSQL riêng để kiểm tra khóa, ghi nhận lần kích hoạt đầu tiên và quản lý suất của từng bản cài.
+APK minh họa cách ứng dụng của nhà cung cấp sử dụng giấy phép đã mua trên EmuKey. Receiver dùng PostgreSQL riêng để kiểm tra khóa, ghi nhận lần kích hoạt đầu tiên và quản lý suất thiết bị.
 
 ## Luồng demo
 
-1. Chạy `backend/provider-demo/main.mjs` với DB riêng tên `emukey_provider_demo`. Cấu hình `PROVIDER_DEMO_VISIBLE_PRODUCT_IDS` là mảng JSON gồm 2–3 UUID thuộc danh mục receiver, gồm hai sản phẩm đang bán của cùng nhà cung cấp. Chọn một gói A cho phép ít nhất hai thiết bị. Với cấu hình quản lý trên VPS, bước chuẩn bị danh mục chọn từ các sản phẩm và gói đã công bố.
+1. Chạy `backend/provider-demo/main.mjs` với DB riêng tên `emukey_provider_demo`. Danh mục `PROVIDER_DEMO_PRODUCTS` cần có `plans: [{id, name}]` cho các ứng dụng trong `PROVIDER_DEMO_VISIBLE_PRODUCT_IDS`. Với cấu hình quản lý trên VPS, tạo lại danh mục để lấy các gói đã công bố. Chọn một gói cho phép ít nhất hai thiết bị.
 2. Đăng nhập với vai trò nhà cung cấp. Vào **Thanh toán & đối soát → Tích hợp → Kết nối hệ thống nhận bản quyền** tại `/provider/operations?tab=integration`. Lưu endpoint `/receive` và token ở đây, kiểm tra kết nối rồi bật.
-3. Trong APK, chọn tên A. Mua đúng A trên EmuKey bằng tài khoản khách. Từ đơn gốc, chờ **Đã bàn giao khóa**, lấy mã và dán vào APK. Bấm **Kích hoạt**, đối chiếu sản phẩm, gói, thời hạn, mốc đầu và mã thiết bị.
-4. Trên bản cài thứ hai, kích hoạt cùng mã. Trong Web của khách, mở **Bản quyền → Chi tiết → Thiết bị** của giấy phép A. Có thể xem và gỡ cùng thiết bị trong chi tiết giấy phép với vai trò nhà cung cấp. Đối chiếu mã, tên model, thời điểm đăng ký và lần kiểm tra quyền thành công gần nhất trước khi gỡ. Bấm **Kiểm tra quyền sử dụng** trên cả hai APK. Muốn đăng ký lại thiết bị vừa gỡ, khách chủ động nhập khóa còn hiệu lực rồi bấm **Kích hoạt**.
-5. Tạm ngưng, khôi phục và thu hồi A từ cùng chi tiết giấy phép. Sau mỗi lần receiver nhận revision mới, kiểm tra lại quyền trên APK. Dùng **Xem lịch sử giấy phép** để đối chiếu theo mã công khai.
+3. Trong APK, bấm **Tạo máy mới** và nhập tên, mã máy, ứng dụng và gói. Sau khi đơn trên EmuKey báo **Đã bàn giao khóa**, nhập khóa vào máy ảo và bấm **Kích hoạt**. Khóa sai gói bị từ chối trước khi chiếm suất. Tạo máy thứ hai với mã khác để thử cùng khóa. Nhập lại mã máy cũ sẽ mở máy đã tạo.
+4. Gỡ một máy tại **Bản quyền → Chi tiết → Thiết bị** trên web, rồi bấm **Kiểm tra lại** trong APK. Chi tiết máy tự kiểm tra mỗi 30 giây khi đang mở. Danh sách tự kiểm tra khi mở hoặc quay lại app, và có thể kéo xuống hoặc bấm **Làm mới**. Dùng **Nhập lại key** để kích hoạt lại máy bị gỡ. Có thể thử tạm ngưng, khôi phục và thu hồi từ cùng trang trên web.
 
-Debug emulator dùng `http://10.0.2.2:4123`. Khi thử qua Caddy, đặt `-PemukeyReceiverUrl=https://<tên-miền-thử>/provider-demo` lúc build. Trang HTML `/provider-demo/activate` tra cứu mã qua cùng receiver. APK giữ khóa trong bộ nhớ của lần nhập, lưu định danh bản cài và mã đăng ký trong dữ liệu riêng của app để truy vấn quyền khi mở lại.
+Debug emulator dùng `http://10.0.2.2:4123`. Khi thử qua Caddy, đặt `-PemukeyReceiverUrl=https://<tên-miền-thử>/provider-demo` lúc build. Trang HTML `/provider-demo/activate` tra cứu mã qua cùng receiver. APK mã hóa danh sách máy và mã đăng ký bằng Android Keystore. Khóa bản quyền chỉ dùng trong lần nhập.
 
 Build/test bằng JDK 17 và Android SDK 36:
 
 ```powershell
-./gradlew.bat --offline -PemukeyTestSources=D:/TLHT/KLTN/UY/tests/emukey/license-client-demo testDebugUnitTest assembleDebug
+./gradlew.bat --offline :app:testDebugUnitTest :app:lintDebug :app:assembleDebug -PemukeyTestSources=D:/TLHT/KLTN/UY/tests/emukey/license-client-demo
 ```
 
 Các helper EIP-191 cũ còn được giữ cho regression kỹ thuật legacy, không được màn hình demo hiện tại gọi. Phần tham chiếu dưới đây mô tả quy trình cũ, không dùng để thử license thuộc mode PROVIDER_HANDOFF.

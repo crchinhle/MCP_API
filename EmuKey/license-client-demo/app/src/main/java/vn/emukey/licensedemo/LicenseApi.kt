@@ -1,22 +1,25 @@
 package vn.emukey.licensedemo
 
-import android.os.Build
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URI
 import java.time.Instant
 
-data class DemoProduct(val id: String, val name: String)
+data class DemoPlan(val id: String, val name: String)
+data class DemoProduct(val id: String, val name: String, val plans: List<DemoPlan>)
 
 enum class ActivationStatus(val message: String) {
-    ACTIVE("Bản quyền hợp lệ"),
+    ACTIVE("Còn hiệu lực"),
     INVALID("Mã không hợp lệ hoặc không tồn tại cho ứng dụng này."),
-    REVOKED("Đã thu hồi"),
+    REVOKED("Bị thu hồi"),
     SUSPENDED("Tạm ngưng"),
     EXPIRED("Hết hạn"),
     NOT_READY("Bản quyền hiện chưa sẵn sàng sử dụng."),
-    DEVICE_LIMIT("Đã đủ số thiết bị theo gói."),
-    DEVICE_REMOVED("Thiết bị này đã mất quyền sử dụng. Bạn có thể kích hoạt lại bằng mã còn hiệu lực.")
+    DEVICE_LIMIT("Đủ số máy"),
+    DEVICE_REMOVED("Đã bị gỡ"),
+    PLAN_MISMATCH("Sai gói"),
+    NO_KEY("Chưa nhập key"),
+    OFFLINE("Không kết nối được"),
 }
 
 data class ActivatedLicense(
@@ -28,18 +31,16 @@ data class ActivatedLicense(
     val firstActivatedAt: Instant,
     val trackingComplete: Boolean,
     val maxDevices: Int?,
+    val activeDevices: Int? = null,
 ) {
     val planLabel get() = planName ?: "Chưa có tên gói"
 }
 
-data class ActivationResult(val status: ActivationStatus, val license: ActivatedLicense? = null)
-
-/** The generation belongs to the current product, input and foreground session. */
-class DemoRequestGeneration {
-    private var generation = 0L
-    fun next(): Long = ++generation
-    fun accepts(request: Long) = generation == request
-}
+data class ActivationResult(
+    val status: ActivationStatus,
+    val license: ActivatedLicense? = null,
+    val mismatchedPlanName: String? = null,
+)
 
 class LicenseApi(endpoint: String) {
     val endpoint: String = normalize(endpoint)
@@ -48,33 +49,40 @@ class LicenseApi(endpoint: String) {
         val products = request("/products").getJSONArray("products")
         return List(products.length()) { index ->
             val item = products.getJSONObject(index)
-            DemoProduct(item.getString("id"), item.getString("name"))
+            val plans = item.optJSONArray("plans")
+            DemoProduct(item.getString("id"), item.getString("name"), List(plans?.length() ?: 0) { planIndex ->
+                val plan = requireNotNull(plans).getJSONObject(planIndex)
+                DemoPlan(plan.getString("id"), plan.getString("name"))
+            })
         }
     }
 
-    fun activate(productId: String, licenseKey: String, installationSecret: String) =
+    fun activate(productId: String, licenseKey: String, installationSecret: String, planId: String, deviceName: String) =
         accessResult(request("/activations", JSONObject()
             .put("productId", productId).put("licenseKey", licenseKey.trim())
-            .put("deviceName", Build.MODEL.take(80))
+            .put("planId", planId).put("deviceName", deviceName)
             .put("installationSecret", installationSecret)))
 
-    fun check(productId: String, deviceId: String, installationSecret: String) =
+    fun check(productId: String, deviceId: String, installationSecret: String, deviceName: String) =
         accessResult(request("/device-access", JSONObject()
             .put("productId", productId).put("deviceId", deviceId)
-            .put("deviceName", Build.MODEL.take(80))
+            .put("deviceName", deviceName)
             .put("installationSecret", installationSecret)))
 
     private fun accessResult(body: JSONObject): ActivationResult {
         val status = ActivationStatus.valueOf(body.getString("status"))
+        val planName = body.optString("planName").takeIf { !body.isNull("planName") && it.isNotBlank() }
+        if (status == ActivationStatus.PLAN_MISMATCH) return ActivationResult(status, mismatchedPlanName = planName)
         if (status != ActivationStatus.ACTIVE) return ActivationResult(status)
         return ActivationResult(status, ActivatedLicense(
             body.getString("deviceId"), body.getString("productName"),
-            body.optString("planName").takeIf { !body.isNull("planName") && it.isNotBlank() },
+            planName,
             Instant.parse(body.getString("periodStart")),
             Instant.parse(body.getString("expiresAt")),
             Instant.parse(body.getString("firstActivatedAt")),
             body.getBoolean("trackingComplete"),
             body.optInt("maxDevices").takeIf { it > 0 },
+            body.optInt("activeDevices", -1).takeIf { it >= 0 },
         ))
     }
 

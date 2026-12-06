@@ -88,4 +88,7 @@ jobs:
           packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
       - name: Check EIP-191 compatibility, feature access, lint and APK
         working-directory: EmuKey/license-client-demo
-        run: bash ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug -PemukeyTestSources="$GITHUB_WORKSPACE/tests/emukey/license-client-demo" --console=plain
+        # Retry once: a transient Gradle/Maven download failure should not fail the job.
+        run: |
+          build() { bash ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug -PemukeyTestSources="$GITHUB_WORKSPACE/tests/emukey/license-client-demo" --console=plain; }
+          build || { echo "Gradle failed, retrying once in 20s"; sleep 20; build; }

@@ -3,24 +3,32 @@ package vn.emukey.licensedemo
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 import java.security.SecureRandom
+import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.concurrent.Executors
 
 class MainActivity : ComponentActivity() {
     private val work = Executors.newFixedThreadPool(2)
-    private val requests = DemoRequestGeneration()
     private val settings by lazy { getSharedPreferences("demo_device", MODE_PRIVATE) }
+    private val store by lazy { VirtualDeviceStore.open(this) }
     private val api by lazy { LicenseApi(BuildConfig.RECEIVER_URL) }
     private val installationSecret by lazy {
         settings.getString("installation", null) ?: ByteArray(32).let { bytes ->
@@ -30,166 +38,298 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    private var devices by mutableStateOf<List<VirtualDevice>>(emptyList())
     private var products by mutableStateOf<List<DemoProduct>>(emptyList())
-    private var product by mutableStateOf<DemoProduct?>(null)
     private var catalogLoading by mutableStateOf(false)
     private var catalogError by mutableStateOf(false)
+    private val busyDevices = mutableStateMapOf<String, Unit>()
+    private var foreground by mutableStateOf(false)
+    private var creating by mutableStateOf(false)
+    private var selectedCode by mutableStateOf<String?>(null)
     private var licenseKey by mutableStateOf("")
-    private var busy by mutableStateOf(false)
-    private var result by mutableStateOf<ActivationResult?>(null)
-    private var unavailable by mutableStateOf(false)
+    private var storeReadable = true
+    private var storageError by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        runCatching { store.load() }
+            .onSuccess { devices = it }
+            .onFailure { storeReadable = false; storageError = true }
+
         setContent {
             MaterialTheme {
                 Surface(Modifier.fillMaxSize()) {
+                    val selected = devices.firstOrNull { it.code == selectedCode }
+                    BackHandler(enabled = creating || selected != null, onBack = ::showList)
+                    LaunchedEffect(selected?.code, foreground) {
+                        if (selected == null || !foreground) return@LaunchedEffect
+                        while (true) {
+                            delay(30_000)
+                            devices.firstOrNull { it.code == selected.code }?.let(::checkAccess)
+                        }
+                    }
                     Column(
-                        Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)
-                            .padding(24.dp).verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                        Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding().padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Text("Kích hoạt bản quyền", style = MaterialTheme.typography.headlineSmall)
-                        if (catalogLoading || busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                        if (catalogError) {
-                            Text("Chưa tải được danh mục ứng dụng.")
-                            OutlinedButton(onClick = ::loadCatalog) { Text("Thử lại") }
-                        } else if (!catalogLoading && products.isEmpty()) {
-                            Text("Chưa có ứng dụng demo. Kiểm tra danh mục trên máy chủ nhà cung cấp.")
-                        } else if (products.isNotEmpty()) {
-                            ProductPicker()
-                        }
-                        val selected = product
-                        if (selected != null) {
-                            OutlinedTextField(
-                                licenseKey, { licenseKey = it; clearResult() },
-                                label = { Text("Mã bản quyền") },
-                                visualTransformation = PasswordVisualTransformation(),
-                                modifier = Modifier.fillMaxWidth(), singleLine = true,
-                            )
-                            Button(onClick = { activate(selected) }, enabled = !busy && licenseKey.isNotBlank()) {
-                                Text("Kích hoạt")
-                            }
-                            if (registration(selected) != null) {
-                                OutlinedButton(onClick = { checkAccess(selected) }, enabled = !busy) {
-                                    Text("Kiểm tra quyền sử dụng")
-                                }
-                            }
-                        }
-                        if (unavailable) Text("Chưa kiểm tra được. Vui lòng thử lại.")
-                        result?.let { response ->
-                            Text(response.status.message, style = MaterialTheme.typography.titleMedium)
-                            response.license?.let { license ->
-                                val date = DateTimeFormatter.ofPattern("dd/MM/yyyy").withZone(ZoneId.systemDefault())
-                                val time = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm:ss").withZone(ZoneId.systemDefault())
-                                val firstLabel = if (license.trackingComplete) "Kích hoạt lần đầu" else "Lần đầu ghi nhận"
-                                Text(license.productName)
-                                Text(license.planLabel)
-                                Text("Bắt đầu ${date.format(license.periodStart)} · Hết hạn ${date.format(license.expiresAt)}")
-                                Text("$firstLabel · ${time.format(license.firstActivatedAt)}")
-                                license.maxDevices?.let { Text("Gói cho phép tối đa $it thiết bị") }
-                                Text("Thiết bị ${license.deviceId.take(8)}")
-                            }
+                        if (storageError) Text("Không lưu hoặc đọc được danh sách máy.", color = MaterialTheme.colorScheme.error)
+                        when {
+                            creating -> CreateDevice()
+                            selected != null -> DeviceDetail(selected)
+                            else -> DeviceList()
                         }
                     }
                 }
             }
         }
-        loadCatalog()
+    }
+
+    @OptIn(ExperimentalMaterial3Api::class)
+    @Composable
+    private fun DeviceList() {
+        val refreshing = busyDevices.isNotEmpty()
+        Text("Máy ảo", style = MaterialTheme.typography.headlineSmall)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = {
+                creating = true
+                loadCatalog()
+            }, enabled = storeReadable) { Text("Tạo máy mới") }
+            OutlinedButton(onClick = ::refreshDevices, enabled = !refreshing) { Text("Làm mới") }
+        }
+        PullToRefreshBox(isRefreshing = refreshing, onRefresh = ::refreshDevices, modifier = Modifier.fillMaxSize()) {
+            LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (devices.isEmpty()) item { Text("Chưa có máy ảo.") }
+                items(devices, key = { it.code }) { device ->
+                    OutlinedCard(onClick = { showDevice(device.code) }, modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("${device.name} · ${device.code}", style = MaterialTheme.typography.titleMedium)
+                            Text("${device.productName} / ${device.planName}")
+                            Text(device.statusText())
+                            device.latest?.let { Text("Kiểm tra lúc ${it.time.asTime()}") }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     @Composable
-    private fun ProductPicker() {
+    private fun CreateDevice() {
+        var name by remember { mutableStateOf("") }
+        var code by remember { mutableStateOf("") }
+        var product by remember { mutableStateOf<DemoProduct?>(null) }
+        var plan by remember { mutableStateOf<DemoPlan?>(null) }
+        val existing = devices.firstOrNull { it.code == code.trim() }
+        Column(
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            OutlinedButton(onClick = ::showList) { Text("Danh sách máy") }
+            Text("Tạo máy mới", style = MaterialTheme.typography.headlineSmall)
+            OutlinedTextField(name, { if (it.length <= 80) name = it }, label = { Text("Tên máy") },
+                singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(code, { code = it }, label = { Text("Mã máy") },
+                singleLine = true, modifier = Modifier.fillMaxWidth())
+            if (catalogLoading) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (catalogError) {
+                Text("Chưa tải được danh mục ứng dụng.")
+                OutlinedButton(onClick = ::loadCatalog) { Text("Thử lại") }
+            } else if (!catalogLoading && products.isEmpty()) {
+                Text("Chưa có ứng dụng demo.")
+            }
+            Picker("Ứng dụng", product?.name, products, { it.name }) {
+                product = it
+                plan = null
+            }
+            Picker("Gói bản quyền", plan?.name, product?.plans.orEmpty(), { it.name }) { plan = it }
+            if (product?.plans?.isEmpty() == true) Text("Ứng dụng này chưa có gói bản quyền.")
+            val selectedProduct = product
+            val selectedPlan = plan
+            Button(
+                enabled = existing != null || (code.isNotBlank() && name.isNotBlank() && selectedProduct != null && selectedPlan != null),
+                onClick = {
+                    if (existing != null) {
+                        showDevice(existing.code)
+                    } else if (selectedProduct != null && selectedPlan != null) {
+                        val device = VirtualDevice(name.trim(), code.trim(), selectedProduct.id, selectedProduct.name,
+                            selectedPlan.id, selectedPlan.name)
+                        if (saveDevices(devices + device)) showDevice(device.code)
+                    }
+                },
+            ) { Text("Tạo") }
+        }
+    }
+
+    @Composable
+    private fun <T> Picker(label: String, selected: String?, options: List<T>, name: (T) -> String, onSelect: (T) -> Unit) {
         var expanded by remember { mutableStateOf(false) }
-        Box {
-            OutlinedButton(onClick = { expanded = true }) { Text(product?.name ?: "Chọn ứng dụng") }
-            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                products.forEach { candidate ->
-                    DropdownMenuItem(text = { Text(candidate.name) }, onClick = {
-                        expanded = false
-                        select(candidate)
-                    })
+        Column {
+            Text(label)
+            Box {
+                OutlinedButton(onClick = { expanded = true }, enabled = options.isNotEmpty()) {
+                    Text(selected ?: "Chọn ${label.lowercase()}")
+                }
+                DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                    options.forEach { option ->
+                        DropdownMenuItem(text = { Text(name(option)) }, onClick = {
+                            expanded = false
+                            onSelect(option)
+                        })
+                    }
                 }
             }
         }
+    }
+
+    @Composable
+    private fun DeviceDetail(device: VirtualDevice) {
+        val busy = device.code in busyDevices
+        val removed = device.lastResponse?.status == ActivationStatus.DEVICE_REMOVED
+        Column(
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            OutlinedButton(onClick = ::showList) { Text("Danh sách máy") }
+            Text("${device.name} · ${device.code}", style = MaterialTheme.typography.headlineSmall)
+            Text("Ứng dụng · ${device.productName}")
+            Text("Gói bản quyền · ${device.planName}")
+            Text("Bắt đầu · ${device.periodStart?.asDate() ?: "—"}")
+            Text("Hết hạn · ${device.expiresAt?.asDate() ?: "—"}")
+            Text("Số máy · ${device.usage() ?: "—"}")
+            Text("Mã thiết bị · ${device.deviceId ?: "—"}")
+            Text(device.statusText(), style = MaterialTheme.typography.titleMedium)
+            device.latest?.let { check ->
+                Text("Kiểm tra lúc ${check.time.asTime()}")
+                if (check.status == ActivationStatus.PLAN_MISMATCH) {
+                    Text("Key thuộc gói ${check.planName ?: "không rõ"}, máy này cần gói ${device.planName}")
+                }
+            }
+            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (device.deviceId != null) {
+                OutlinedButton(onClick = { checkAccess(device) }, enabled = !busy) { Text("Kiểm tra lại") }
+            }
+            if (device.deviceId == null || removed) {
+                OutlinedTextField(licenseKey, { licenseKey = it }, label = { Text("Mã bản quyền") },
+                    singleLine = true, visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    modifier = Modifier.fillMaxWidth(), enabled = !busy)
+                Button(onClick = { activate(device) }, enabled = !busy && licenseKey.isNotBlank()) {
+                    Text(if (removed) "Nhập lại key" else "Kích hoạt")
+                }
+            }
+        }
+    }
+
+    private fun showList() {
+        creating = false
+        selectedCode = null
+        licenseKey = ""
+    }
+
+    private fun showDevice(code: String) {
+        creating = false
+        selectedCode = code
+        licenseKey = ""
+        devices.firstOrNull { it.code == code }?.let(::checkAccess)
     }
 
     private fun loadCatalog() {
+        if (catalogLoading) return
         catalogLoading = true
         catalogError = false
         work.execute {
-            val loaded = runCatching { api.products() }
+            val result = runCatching { api.products() }
             runOnUiThread {
                 if (isDestroyed) return@runOnUiThread
                 catalogLoading = false
-                loaded.onSuccess { items ->
-                    products = items
-                    items.firstOrNull { it.id == settings.getString("selected_product", null) }?.let(::select)
-                }.onFailure { catalogError = true }
+                result.onSuccess { products = it }.onFailure { catalogError = true }
             }
         }
     }
 
-    private fun registration(product: DemoProduct) = settings.getString("device.${product.id}", null)
-
-    private fun select(next: DemoProduct) {
-        product = next
-        licenseKey = ""
-        settings.edit().putString("selected_product", next.id).apply()
-        clearResult()
-        checkAccess(next)
+    private fun refreshDevices() {
+        devices.forEach(::checkAccess)
     }
 
-    private fun clearResult() {
-        requests.next()
-        result = null
-        unavailable = false
-        busy = false
-    }
-
-    private fun activate(product: DemoProduct) {
+    private fun activate(device: VirtualDevice) {
         val input = licenseKey
-        submit(product, storeRegistration = true) { api.activate(product.id, input, installationSecret) }
+        licenseKey = ""
+        submit(device, activation = true) { secret ->
+            api.activate(device.productId, input, secret, device.planId, device.name)
+        }
     }
 
-    private fun checkAccess(product: DemoProduct) {
-        val deviceId = registration(product) ?: return
-        submit(product) { api.check(product.id, deviceId, installationSecret) }
+    private fun checkAccess(device: VirtualDevice) {
+        val id = device.deviceId ?: return
+        submit(device, activation = false) { secret -> api.check(device.productId, id, secret, device.name) }
     }
 
-    private fun submit(product: DemoProduct, storeRegistration: Boolean = false, request: () -> ActivationResult) {
-        clearResult()
-        busy = true
-        val generation = requests.next()
+    private fun submit(device: VirtualDevice, activation: Boolean, request: (String) -> ActivationResult) {
+        if (!foreground || device.code in busyDevices) return
+        val secret = deriveInstallationSecret(installationSecret, device.code)
+        busyDevices[device.code] = Unit
         work.execute {
-            val response = runCatching(request)
+            val result = runCatching { request(secret) }.getOrNull()
+            val check = DeviceCheck(result?.status ?: ActivationStatus.OFFLINE, Instant.now(), result?.mismatchedPlanName)
             runOnUiThread {
-                if (isDestroyed || !requests.accepts(generation)) return@runOnUiThread
-                busy = false
-                result = response.getOrNull()
-                unavailable = response.isFailure
-                if (storeRegistration) result?.license?.let {
-                    settings.edit().putString("device.${product.id}", it.deviceId).apply()
-                    licenseKey = ""
-                }
+                if (isDestroyed) return@runOnUiThread
+                busyDevices.remove(device.code)
+                val license = result?.license
+                val lastResponse = if (result != null && (!activation || license != null)) check else device.lastResponse
+                val updated = device.copy(
+                    deviceId = license?.deviceId ?: device.deviceId,
+                    latest = check,
+                    lastResponse = lastResponse,
+                    periodStart = license?.periodStart ?: device.periodStart,
+                    expiresAt = license?.expiresAt ?: device.expiresAt,
+                    activeDevices = if (license != null) license.activeDevices else device.activeDevices,
+                    maxDevices = if (license != null) license.maxDevices else device.maxDevices,
+                )
+                saveDevices(devices.map { if (it.code == device.code) updated else it })
             }
         }
     }
+
+    private fun saveDevices(next: List<VirtualDevice>): Boolean =
+        runCatching { store.save(next) }
+            .onSuccess { devices = next; storageError = false }
+            .onFailure { storageError = true }
+            .isSuccess
 
     override fun onStart() {
         super.onStart()
-        product?.let(::checkAccess)
+        foreground = true
+        refreshDevices()
     }
 
     override fun onStop() {
+        foreground = false
         licenseKey = ""
-        clearResult()
         super.onStop()
     }
 
     override fun onDestroy() {
         work.shutdownNow()
         super.onDestroy()
+    }
+}
+
+private fun Instant.asDate(): String = DateTimeFormatter.ofPattern("dd/MM/yyyy").withZone(ZoneId.systemDefault()).format(this)
+private fun Instant.asTime(): String = DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneId.systemDefault()).format(this)
+
+private fun VirtualDevice.usage(): String? {
+    val max = maxDevices ?: return null
+    return "${activeDevices ?: "—"}/$max máy"
+}
+
+private fun VirtualDevice.statusText(): String {
+    val status = latest?.status ?: ActivationStatus.NO_KEY
+    return when (status) {
+        ActivationStatus.ACTIVE -> listOfNotNull(status.message, expiresAt?.let { "hết hạn ${it.asDate()}" }, usage()).joinToString(" · ")
+        ActivationStatus.OFFLINE -> lastResponse?.let { "${status.message} (lần cuối: ${it.status.message}, ${it.time.asTime()})" }
+            ?: status.message
+        else -> status.message
     }
 }

@@ -31,4 +31,5 @@ dependencies {
     implementation("org.web3j:utils:4.12.3") { isTransitive = false }
     implementation("org.bouncycastle:bcprov-jdk18on:1.86")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20180813")
 }

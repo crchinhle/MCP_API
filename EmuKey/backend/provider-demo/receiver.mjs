@@ -45,7 +45,9 @@ export async function createProviderLicenseReceiver({
   const tokenHashes = new Map(Object.entries(credentials).map(([id, token]) => [id, hash(`Bearer ${token}`)]));
   const demoProducts = new Map(products.map(product => [product.id, product]));
   const visible = new Set(visibleProductIds);
-  const publicProducts = products.filter(product => visible.has(product.id)).map(({id, name}) => ({id, name}));
+  const publicProducts = products.filter(product => visible.has(product.id)).map(({id, name, plans = []}) => ({
+    id, name, plans: plans.map(({id, name}) => ({id, name})),
+  }));
   if (!tokenHashes.size) throw new Error('At least one demo provider is required');
   await pool.query(`CREATE TABLE IF NOT EXISTS provider_licenses (
     provider_id UUID NOT NULL, license_id UUID NOT NULL, product_id UUID NOT NULL,
@@ -90,10 +92,10 @@ export async function createProviderLicenseReceiver({
       : {valid: false};
   }
 
-  function activeResult(snapshot, product, activation, deviceId) {
+  function activeResult(snapshot, product, activation, deviceId, activeDevices) {
     return {
       status: 'ACTIVE', productName: product.name, planName: snapshot.plan.name,
-      maxDevices: snapshot.plan.maxDevices, periodStart: snapshot.periodStart,
+      activeDevices, maxDevices: snapshot.plan.maxDevices, periodStart: snapshot.periodStart,
       expiresAt: snapshot.expiresAt, firstActivatedAt: activation.first_activated_at,
       trackingComplete: activation.tracking_complete, deviceId,
     };
@@ -107,7 +109,7 @@ export async function createProviderLicenseReceiver({
     );
   }
 
-  async function activateDevice({productId, licenseKey, installationSecret, deviceName}) {
+  async function activateDevice({productId, licenseKey, installationSecret, deviceName, planId}) {
     const product = demoProducts.get(productId);
     if (!product || !validKey(licenseKey) || !validInstallation(installationSecret)) return {status: 'INVALID'};
     const keyHash = hash(licenseKey.trim());
@@ -124,6 +126,9 @@ export async function createProviderLicenseReceiver({
         [product.providerId, licenseId, productId, keyHash],
       )).rows[0];
       const snapshot = row?.snapshot;
+      if (snapshot && planId !== undefined && planId !== snapshot.plan.id) {
+        return {status: 'PLAN_MISMATCH', planName: snapshot.plan.name ?? null};
+      }
       const status = licenseStatus(snapshot, row?.now.getTime());
       if (status !== 'ACTIVE') return {status};
       if (!validVersion(snapshot.keyVersion) || !validVersion(snapshot.plan.maxDevices)) return {status: 'NOT_READY'};
@@ -133,12 +138,13 @@ export async function createProviderLicenseReceiver({
         'SELECT id FROM provider_devices WHERE provider_id=$1 AND license_id=$2 AND key_version=$3 AND installation_hash=$4',
         deviceArgs,
       )).rows[0];
+      const {rows: [usage]} = await client.query(
+        'SELECT count(*) AS total FROM provider_devices WHERE provider_id=$1 AND license_id=$2 AND key_version=$3', scope,
+      );
+      const activeDevices = Number(usage.total);
       let deviceId = existing?.id;
       if (!deviceId) {
-        const {rows: [usage]} = await client.query(
-          'SELECT count(*) AS total FROM provider_devices WHERE provider_id=$1 AND license_id=$2 AND key_version=$3', scope,
-        );
-        if (Number(usage.total) >= snapshot.plan.maxDevices) return {status: 'DEVICE_LIMIT'};
+        if (activeDevices >= snapshot.plan.maxDevices) return {status: 'DEVICE_LIMIT'};
         deviceId = randomUUID();
         await client.query(
           `INSERT INTO provider_devices (provider_id, license_id, key_version, installation_hash, id, device_name, last_seen_at)
@@ -152,7 +158,7 @@ export async function createProviderLicenseReceiver({
         `UPDATE provider_key_activations SET first_activated_at=COALESCE(first_activated_at,clock_timestamp())
          WHERE provider_id=$1 AND license_id=$2 AND key_version=$3 RETURNING first_activated_at, tracking_complete`, scope,
       );
-      return activeResult(snapshot, product, activation, deviceId);
+      return activeResult(snapshot, product, activation, deviceId, activeDevices + (existing ? 0 : 1));
     });
   }
 
@@ -160,7 +166,9 @@ export async function createProviderLicenseReceiver({
     const product = demoProducts.get(productId);
     if (!product || !uuid.test(deviceId) || !validInstallation(installationSecret)) return {status: 'DEVICE_REMOVED'};
     const {rows: [row]} = await pool.query(
-      `SELECT l.snapshot, a.first_activated_at, a.tracking_complete, clock_timestamp() AS now
+      `SELECT l.snapshot, a.first_activated_at, a.tracking_complete, clock_timestamp() AS now,
+         (SELECT count(*) FROM provider_devices peer
+          WHERE (peer.provider_id, peer.license_id, peer.key_version)=(d.provider_id, d.license_id, d.key_version)) AS active_devices
        FROM provider_devices d JOIN provider_licenses l USING (provider_id, license_id)
        JOIN provider_key_activations a ON (a.provider_id, a.license_id, a.key_version)=(d.provider_id,d.license_id,d.key_version)
        WHERE d.id=$1 AND d.installation_hash=$2 AND d.provider_id=$3 AND l.product_id=$4
@@ -171,7 +179,7 @@ export async function createProviderLicenseReceiver({
     const status = licenseStatus(row.snapshot, row.now.getTime());
     if (status !== 'ACTIVE') return {status};
     const seen = await markDeviceSeen(pool, deviceId, deviceName);
-    return seen.rowCount ? activeResult(row.snapshot, product, row, deviceId) : {status: 'DEVICE_REMOVED'};
+    return seen.rowCount ? activeResult(row.snapshot, product, row, deviceId, Number(row.active_devices)) : {status: 'DEVICE_REMOVED'};
   }
 
   async function activationStatus(providerId, items, includeDevices) {

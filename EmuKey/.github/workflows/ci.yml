@@ -25,7 +25,10 @@ jobs:
           packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
       - name: Build and lint the standalone consumer demo
         working-directory: license-client-demo
-        run: bash ./gradlew :app:lintDebug :app:assembleDebug --console=plain
+        # Retry once: a transient Gradle/Maven download failure should not fail the job.
+        run: |
+          build() { bash ./gradlew :app:lintDebug :app:assembleDebug --console=plain; }
+          build || { echo "Gradle failed, retrying once in 20s"; sleep 20; build; }
   backend:
     runs-on: ubuntu-latest
     timeout-minutes: 30
