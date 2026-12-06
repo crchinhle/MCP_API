@@ -612,7 +612,13 @@ describe('customer durable license and device invariants without a local blockch
   });
 
   it('keeps lifecycle commands on the original issuance registry after configuration changes', async () => {
-    const command = await new LicensingRepository(pool).createLifecycleCommand(provider.sub, licenseId, 'SUSPEND_LICENSE', { ...chainConfig, contractAddress: `0x${'78'.repeat(20)}` });
+    const command = await new LicensingRepository(pool).createLifecycleCommand(
+      provider.sub,
+      licenseId,
+      'SUSPEND_LICENSE',
+      { ...chainConfig, contractAddress: `0x${'78'.repeat(20)}` },
+      'Test suspension after registry change',
+    );
     expect((await pool.query('SELECT contract_address, network, chain_id FROM chain_commands WHERE id=$1', [command.commandId])).rows[0]).toMatchObject({ contract_address: CONTRACT_ADDRESS, network: NETWORK, chain_id: String(CHAIN_ID) });
   });
 
@@ -883,6 +889,8 @@ describe('customer durable license and device invariants without a local blockch
       licenseRepairs: pointerDrift ? 1 : 0, commandRepairs: 0, remainingMismatches: 0,
     });
     await expect(snapshot()).resolves.toEqual(before);
+    expect((await pool.query('SELECT last_applied_chain_event_id FROM licenses WHERE id=$1', [licenseId])).rows[0])
+      .toEqual({ last_applied_chain_event_id: null });
     await expect(eventRepository.reconcileCanonicalProjections()).resolves.toMatchObject({ licenseRepairs: 0 });
     await expect(pool.query("UPDATE licenses SET activation_commitment=decode(repeat('12',32),'hex') WHERE id=$1", [licenseId]))
       .rejects.toThrow('ISSUE activation proposal is immutable after submission evidence exists');
@@ -902,7 +910,11 @@ describe('customer durable license and device invariants without a local blockch
       await fixture.query('SET session_replication_role = replica');
       await fixture.query("UPDATE licenses SET activation_commitment=decode(repeat('12',32),'hex') WHERE id=$1", [licenseId]);
       await fixture.query('SET session_replication_role = origin');
-      await expect(eventRepository.reconcileCanonicalProjections()).rejects.toMatchObject({ code: 'P0001' });
+      await expect(eventRepository.reconcileCanonicalProjections()).resolves.toMatchObject({
+        licenseRepairs: 0, licenseFailures: 1, remainingMismatches: 1,
+      });
+      expect((await fixture.query('SELECT activation_commitment FROM licenses WHERE id=$1', [licenseId])).rows[0].activation_commitment)
+        .toEqual(Buffer.alloc(32, 0x12));
     } finally {
       await fixture.query('SET session_replication_role = replica');
       await fixture.query('UPDATE licenses SET activation_commitment=$2 WHERE id=$1', [licenseId, key]);

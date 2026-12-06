@@ -543,7 +543,7 @@ describe('durable provider handoff storage', () => {
       expect(await repo.retry(String(failed.id),randomUUID(),'Wrong provider')).toBe(false);
       expect(await repo.retry(String(failed.id),providerId,'Retry receipt',providerId)).toBe(true);
       await handoff.runOne();
-      const resumed=await licensing.createLifecycleCommand(providerId,issued.licenseId!,'RESUME_LICENSE',chain);
+      const resumed=await licensing.createLifecycleCommand(providerId,issued.licenseId!,'RESUME_LICENSE',chain,'Test resumption');
       const resumeEvent=await confirm(resumed.commandId,'LICENSE_RESUMED');await handoff.runOne();
       expect(await verify(nextKey)).toMatchObject({valid:true});
       await events.markReorged(resumeEvent.id);

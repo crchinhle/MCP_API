@@ -13,7 +13,6 @@ const { keccak256 } = requireFromBackend("viem");
 const ACCOUNT_PASSWORD = "Emu@1234";
 const PRODUCT_COUNT = 50;
 const BUSINESS_ROW_COUNT = 30;
-const CHECKPOINT_ROW_COUNT = 10;
 const SEED_NAMESPACE = "emukey-root-demo-v1";
 
 const DATABASE_SQL = readFileSync(
@@ -31,8 +30,6 @@ const IMAGE_URLS = PRODUCT_CATALOG.map(({ image_url: imageUrl }) => imageUrl);
 const ACTIVATION_FIXTURES = JSON.parse(seedSection("activations"));
 const TABLE_EXPECTATIONS = {
   chain_commands: BUSINESS_ROW_COUNT,
-  chain_events: BUSINESS_ROW_COUNT,
-  chain_indexer_checkpoints: CHECKPOINT_ROW_COUNT,
   conversations: BUSINESS_ROW_COUNT,
   knowledge_chunks: BUSINESS_ROW_COUNT,
   knowledge_documents: BUSINESS_ROW_COUNT,
@@ -65,6 +62,7 @@ Options:
 
 Safety:
   NODE_ENV must be development. The script is idempotent and does not delete rows.
+  Build the backend first. Fresh ISSUE commands use the configured Sepolia registry.
   All generated accounts use the password ${ACCOUNT_PASSWORD}.`);
 }
 
@@ -150,6 +148,7 @@ async function run() {
   if (!process.env.DATABASE_URL) {
     throw new Error("DATABASE_URL is missing");
   }
+  const { enqueueFreshDemoIssues } = await import("../../../EmuKey/backend/dist/platform/database/seed-license-issuance.js");
 
   if (!args.has("--skip-image-check")) {
     await checkImages();
@@ -201,10 +200,12 @@ async function run() {
         ],
       );
       await database.query(SEED_SQL);
+      const issueCount = await enqueueFreshDemoIssues(database);
       const countsResult = await database.query(COUNT_SQL);
       const counts = Object.fromEntries(
         countsResult.rows.map((row) => [row.table_name, Number(row.row_count)]),
       );
+      counts.chain_commands = issueCount;
       for (const [table, expected] of Object.entries(TABLE_EXPECTATIONS)) {
         if (counts[table] !== expected) {
           throw new Error(

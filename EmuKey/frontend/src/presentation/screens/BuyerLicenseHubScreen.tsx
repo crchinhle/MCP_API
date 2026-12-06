@@ -205,13 +205,9 @@ export function BuyerLicenseHubScreen() {
       : '';
   const recoveryFocused = Boolean(recoveryCommandId || emailRecoveryToken);
   const providerManaged = selected?.fulfillmentMode === 'PROVIDER_HANDOFF';
-  const selectedHandoff = selected ? providerHandoffStatus(selected) : null;
+  // Devices exist only after the provider confirmed delivery; hide the tab until then.
   const providerHandoffPending =
-    Boolean(selected) &&
-    providerManaged &&
-    (selected.providerDeliveryStatus !== 'DELIVERED' ||
-      (selectedHandoff !== null &&
-        ['blockchain', 'review', 'handoff', 'failed'].includes(selectedHandoff.stage)));
+    Boolean(selected) && providerManaged && selected.providerDeliveryStatus !== 'DELIVERED';
   const effectiveTab: LicenseTab = providerHandoffPending && tab === 'devices' ? 'key' : tab;
   const devices = useLicenseDevices(providerManaged ? undefined : selected?.id);
   const activation = useProviderActivationDetail(

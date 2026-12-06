@@ -20,7 +20,7 @@ describe('RpcChainIndexerService', () => {
       completeRange:vi.fn(),eventIdentities:vi.fn().mockResolvedValue([]),release:vi.fn(),
     };
     const indexer={ingest:vi.fn().mockResolvedValue({id:'receipt-event',created:true}),markReorged:vi.fn()};
-    const rpc={latestBlock:vi.fn().mockResolvedValue(1002),blockHash:vi.fn().mockResolvedValue(`0x${'15'.repeat(32)}`),blockTimestamp:vi.fn(),contractEvents:vi.fn().mockImplementation(async(from:number)=>from===1000?[{
+    const rpc={latestBlock:vi.fn().mockResolvedValue(1003),blockHash:vi.fn().mockResolvedValue(`0x${'15'.repeat(32)}`),blockTimestamp:vi.fn(),contractEvents:vi.fn().mockImplementation(async(from:number)=>from===1000?[{
       args:{commandId:bytes16(commandId),licenseId:bytes16(licenseId),activationCommitment:`0x${'11'.repeat(32)}`,activationKeyVersion:1n,expiresAt:1800000000n,planCommitment:`0x${'22'.repeat(32)}`,provider:`0x${'33'.repeat(20)}`},
       blockHash:`0x${'15'.repeat(32)}`,blockNumber:1000n,eventName:'LicenseIssued',logIndex:0,transactionHash:`0x${'77'.repeat(32)}`,
     }]:[])};
@@ -28,7 +28,7 @@ describe('RpcChainIndexerService', () => {
     await expect(service.poll('worker-receipt')).resolves.toBe(1);
     expect(rpc.contractEvents).toHaveBeenCalledWith(1000,1000);
     expect(rpc.contractEvents).toHaveBeenCalledWith(10,19);
-    expect(indexer.ingest).toHaveBeenCalledWith(expect.objectContaining({chainCommandId:commandId,confirmationCount:3}));
+    expect(indexer.ingest).toHaveBeenCalledWith(expect.objectContaining({chainCommandId:commandId,confirmationCount:4}));
     expect(checkpoints.completeRange).toHaveBeenCalledExactlyOnceWith(expect.any(Object),'worker-receipt',{fromBlock:10,toBlock:19},expect.any(String));
   });
 

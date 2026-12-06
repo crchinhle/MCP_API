@@ -144,12 +144,15 @@ export async function insertSeedIssue(database: Database, { license, input }: Re
   );
 }
 
-export async function enqueueFreshDemoIssues(database: Database): Promise<void> {
+export async function enqueueFreshDemoIssues(database: Database, registry?: IssueRegistry): Promise<number> {
   const licenses = await readSeedLicenses(database);
   if (licenses.length !== 30) throw new Error('DEMO_LICENSE_COUNT_MISMATCH');
+  if (licenses.some((license) => license.commandStatus !== null && !license.commandMatchesLicense)) {
+    throw new Error('DEMO_ISSUE_UNEXPECTED_STATE');
+  }
   const missing = licenses.filter((license) => license.commandStatus === null);
-  if (!missing.length) return;
-  const chain = seedIssueRegistry();
+  if (!missing.length) return licenses.length;
+  const chain = registry ?? seedIssueRegistry();
   for (const license of missing) {
     if (!license.fixtureOrder || license.confirmed || license.hasOtherCommands || license.hasOtherEvents ||
         license.status !== 'PENDING_ONCHAIN' || license.fulfillmentMode !== 'LEGACY_DEVICE') {
@@ -157,4 +160,5 @@ export async function enqueueFreshDemoIssues(database: Database): Promise<void> 
     }
     await insertSeedIssue(database, prepareSeedIssue(license, chain));
   }
+  return licenses.length;
 }

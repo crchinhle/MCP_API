@@ -115,9 +115,10 @@ corepack pnpm db:seed
 
 `db:seed` reads `DATABASE_URL` and `SEED_PASSWORD` from `backend/.env` and is idempotent for the deterministic development fixtures.
 
-The full demo seed is at the bottom of `database/schema.sql`; the workspace
-fixture runner reads the same SQL and JSON data. With `NODE_ENV=development`,
-from `backend`, run:
+The demo fixture data lives at the bottom of `database/schema.sql`. Build the
+backend and configure the development Sepolia registry through `EVM_NETWORK`,
+`EVM_CHAIN_ID`, and `EVM_CONTRACT_ADDRESS`. With `NODE_ENV=development`, from
+`backend`, run:
 
 ```powershell
 corepack pnpm db:seed:demo
@@ -129,14 +130,14 @@ The demo contains 50 products, 30 plans, 30 accounts and related business rows.
 Demo logins include `admin01@demo.emukey.local`, `provider01@demo.emukey.local`,
 `support01@demo.emukey.local`, and `customer01@demo.emukey.local`; the development
 password is `Emu@1234`, stored as an Argon2id hash. Repeated seeds retain the same
-fixture IDs. Demo blockchain rows are fixtures, not confirmed transactions.
+fixture IDs and existing issuance commands. A fresh demo queues 30 pending
+`ISSUE_LICENSE` commands. The worker submits them when configured to run.
 
-In a SQL editor, add both `SET LOCAL emukey.seed_demo='true';` and
-`SET LOCAL emukey.seed_environment='development';` after the outer `BEGIN;`,
-then execute the complete file. **This resets public before seeding.** To seed
-without resetting, use `db:seed:demo`, which extracts only the marked seed block.
-Seed verification and schema creation share the transaction; a failed seed rolls
-everything back. Default initialize/reset operations do not insert demo rows.
+Use a seed command to commit the license rows and their ISSUE commands in the
+same transaction. `db:seed:demo` seeds the existing schema. `db:initialize --demo`
+also recreates `public` in that transaction. The workspace fixture runner
+`tooling/emukey/fixtures/seed-demo-data.mjs` uses the same SQL data and issuance
+builder with the same registry settings.
 
 ## OpenAPI contract
 

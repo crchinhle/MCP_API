@@ -3396,12 +3396,12 @@ CREATE TRIGGER trg_licenses_fulfillment_mode BEFORE UPDATE ON licenses
 -- emukey:seed:begin
 DO $emukey_seed$
 BEGIN
--- Development seed: shared SQL and fixture data for the CLI and SQL editor.
+-- Development seed: shared SQL and fixture data for the CLI and workspace fixture runner.
 -- Fixed namespace and keys are demonstration fixtures, never chain confirmations.
 IF current_setting('emukey.seed_demo', true) = 'true' THEN
     PERFORM pg_advisory_xact_lock(hashtext('emukey-root-demo-v1'));
     PERFORM set_config('emukey.seed_namespace', 'emukey-root-demo-v1', true);
-    -- Direct SQL/CLI uses the verified demo hash; ambient settings cannot replace it.
+    -- Use the verified demo hash; ambient settings cannot replace it.
     PERFORM set_config('emukey.seed_password_hash', $emukey_seed_password_hash$$argon2id$v=19$m=19456,p=1,t=2$qoW/AjpF2wNa4BbpVl5wJw$X8bMIEGVDoxsf3wrwtS7ZPOgWtxec8dO3aRZlvmGEco$emukey_seed_password_hash$, true);
     PERFORM set_config('emukey.seed_products', $emukey_seed_products$
 [
@@ -3852,7 +3852,7 @@ SET active_device_count = (SELECT count(*) FROM license_devices WHERE license_id
 WHERE license.id IN (SELECT license_id FROM _demo_devices)
   AND license.active_device_count <> (SELECT count(*) FROM license_devices WHERE license_id = license.id AND status = 'ACTIVE');
 
--- The demo CLI enqueues ISSUE_LICENSE commands before this transaction commits.
+-- The caller must enqueue ISSUE_LICENSE commands before this transaction commits.
 
 CREATE TEMP TABLE _demo_documents ON COMMIT DROP AS
 SELECT

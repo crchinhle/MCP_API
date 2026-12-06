@@ -12,6 +12,15 @@ import { Client } from 'pg';
 import { verify } from 'argon2';
 
 import { LEGACY_RELAYER_NONCE_INDEX, verifyBaselineDatabase } from '../../../../../EmuKey/backend/src/platform/database/verify-baseline-database.js';
+import { enqueueFreshDemoIssues } from '../../../../../EmuKey/backend/src/platform/database/seed-license-issuance.js';
+
+const demoRegistry = { network: 'sepolia', chainId: 11155111, contractAddress: `0x${'42'.repeat(20)}` };
+const demoRegistryEnv = {
+  EVM_NETWORK: demoRegistry.network,
+  EVM_CHAIN_ID: String(demoRegistry.chainId),
+  EVM_CONTRACT_ADDRESS: demoRegistry.contractAddress,
+  EVM_NAMESPACE_CONTRACT_ADDRESS: '',
+};
 
 describe('account-linked Customer PostgreSQL baseline', () => {
   let container: StartedPostgreSqlContainer;
@@ -60,12 +69,20 @@ describe('account-linked Customer PostgreSQL baseline', () => {
     const env = { ...process.env, NODE_ENV: 'test', DATABASE_URL: url.toString() };
     try {
       const schema = await readDatabaseSql({ demo: true });
-      await isolated.query(`BEGIN; SET LOCAL emukey.seed_environment='development'; ${transactionBody(schema, 'schema.sql')} COMMIT;`);
+      await isolated.query(`BEGIN; SET LOCAL emukey.seed_environment='development'; ${transactionBody(schema, 'schema.sql')}`);
+      await enqueueFreshDemoIssues(isolated, demoRegistry);
+      // Exercise preservation of a reserved transaction alongside pristine ISSUE commands.
+      await isolated.query(`UPDATE chain_commands SET relayer_address=$1, nonce=68,
+          signed_transaction='0x01', transaction_hash=$2
+        WHERE id=(SELECT id FROM chain_commands ORDER BY id LIMIT 1)`,
+      [`0x${'13'.repeat(20)}`, `0x${'7a'.repeat(32)}`]);
+      await isolated.query('COMMIT');
       await isolated.query('ALTER TABLE chain_commands DROP COLUMN verified_historical_nonce');
       await isolated.query(LEGACY_RELAYER_NONCE_INDEX);
       const commands = () => isolated.query('SELECT id, nonce, status, transaction_hash FROM chain_commands ORDER BY id');
       const original = (await commands()).rows;
-      expect(original.length).toBeGreaterThan(0);
+      expect(original).toHaveLength(30);
+      expect(original[0]).toMatchObject({ nonce: '68', transaction_hash: `0x${'7a'.repeat(32)}` });
       expect((await run(process.execPath, [entrypoint], { env })).stdout).toContain('REHEARSAL_ROLLED_BACK');
       expect((await verifyBaselineDatabase(isolated)).missingCriticalColumns).toContain('chain_commands.verified_historical_nonce');
       expect((await run(process.execPath, [entrypoint, '--apply'], { env })).stdout).toContain('HISTORICAL_NONCE_SCHEMA_UPGRADED');
@@ -159,7 +176,7 @@ describe('account-linked Customer PostgreSQL baseline', () => {
     } finally { await database.query('ROLLBACK'); }
   });
 
-  it('seeds the full demo directly from the SQL source only in explicit development mode and can run twice', async () => {
+  it('seeds the SQL demo with ISSUE commands only in explicit development mode and can run twice', async () => {
     const seed = await readDatabaseSql({ demo: true, seedOnly: true });
     await expect(database.query(seed)).rejects.toThrow('development');
     await database.query('ROLLBACK');
@@ -171,6 +188,7 @@ describe('account-linked Customer PostgreSQL baseline', () => {
         // A caller's malformed hash must not overwrite the known demo login hash.
         await database.query("SET LOCAL emukey.seed_password_hash='$argon2id$garbage'");
         await database.query(transactionBody(seed, 'schema.sql'));
+        await enqueueFreshDemoIssues(database, demoRegistry);
         await database.query('COMMIT');
       } catch (error) { await database.query('ROLLBACK'); throw error; }
     }
@@ -179,8 +197,12 @@ describe('account-linked Customer PostgreSQL baseline', () => {
       (SELECT count(*)::int FROM products) AS products,
       (SELECT count(*)::int FROM plans) AS plans,
       (SELECT count(*)::int FROM licenses) AS licenses,
-      (SELECT count(*)::int FROM chain_events WHERE finality_status='CONFIRMED') AS confirmed_events`)).rows[0];
-    expect(counts).toEqual({ users: 30, products: 50, plans: 30, licenses: 30, confirmed_events: 0 });
+      (SELECT count(*)::int FROM chain_commands c JOIN licenses l ON l.id=c.license_id
+        WHERE c.command_type='ISSUE_LICENSE' AND c.status='PENDING' AND c.order_id=l.origin_order_id
+          AND c.contract_address=$1 AND c.payload->>'activationCommitment'='0x'||encode(l.activation_commitment,'hex')
+          AND c.nonce IS NULL AND c.transaction_hash IS NULL) AS pending_issues,
+      (SELECT count(*)::int FROM chain_events) AS chain_events`, [demoRegistry.contractAddress])).rows[0];
+    expect(counts).toEqual({ users: 30, products: 50, plans: 30, licenses: 30, pending_issues: 30, chain_events: 0 });
     const account = (await database.query("SELECT password_hash FROM users WHERE email='admin01@demo.emukey.local'")).rows[0];
     expect(await verify(account.password_hash, 'Emu@1234')).toBe(true);
     expect(await verifyBaselineDatabase(database)).toMatchObject({ matchesBaseline: true, tables: 24 });
@@ -230,21 +252,25 @@ describe('account-linked Customer PostgreSQL baseline', () => {
     url.pathname = '/emukey_demo_initialize_test';
     const fresh = new Client({ connectionString: url.toString() });
     await fresh.connect();
-    const combined = transactionBody(await readDatabaseSql({ demo: true }), 'schema.sql');
+    const initialize = (contractAddress: string) => promisify(execFile)(process.execPath, [
+      resolve(process.cwd(), 'dist/entrypoints/database/initialize.js'), '--demo', '--allow-destructive',
+    ], { env: { ...process.env, ...demoRegistryEnv, EVM_CONTRACT_ADDRESS: contractAddress,
+      NODE_ENV: 'development', DATABASE_URL: url.toString() } });
     try {
       await fresh.query('CREATE TABLE old_data (id integer PRIMARY KEY); INSERT INTO old_data VALUES (1)');
-      await fresh.query('BEGIN');
-      await expect(fresh.query(combined)).rejects.toThrow('development');
-      await fresh.query('ROLLBACK');
+      await expect(initialize(`0x${'0'.repeat(40)}`)).rejects.toMatchObject({
+        stderr: expect.stringContaining('SEED_ISSUE_INVALID_REGISTRY'),
+      });
       expect((await fresh.query('SELECT id FROM old_data')).rows).toEqual([{ id: 1 }]);
-      await fresh.query('BEGIN');
-      await fresh.query("SET LOCAL emukey.seed_environment='development'");
-      await fresh.query(combined);
-      await fresh.query('COMMIT');
+      await initialize(demoRegistry.contractAddress);
       expect((await fresh.query("SELECT to_regclass('public.old_data') AS name")).rows[0].name).toBeNull();
       expect((await fresh.query('SELECT count(*)::int AS total FROM products')).rows[0].total).toBe(50);
+      expect((await fresh.query('SELECT count(*)::int AS total FROM chain_commands')).rows[0].total).toBe(30);
       expect(await verifyBaselineDatabase(fresh)).toMatchObject({ matchesBaseline: true, tables: 24 });
-    } finally { await fresh.query('ROLLBACK'); await fresh.end(); }
+    } finally {
+      await fresh.end();
+      await database.query('DROP DATABASE emukey_demo_initialize_test');
+    }
   });
 
   it('has no user audit table', async () => {
@@ -279,23 +305,34 @@ describe('account-linked Customer PostgreSQL baseline', () => {
   });
 
   it('seeds guides and accounts twice against the reduced schema without duplicating rows', async () => {
+    await database.query('CREATE DATABASE emukey_demo_fixture_test');
+    const url = new URL(container.getConnectionUri());
+    url.pathname = '/emukey_demo_fixture_test';
+    const fixture = new Client({ connectionString: url.toString() });
     const seedPath = resolve(process.cwd(), '../../tooling/emukey/fixtures/seed-demo-data.mjs');
     const runSeed = async () => {
       const { stdout } = await promisify(execFile)(process.execPath, [seedPath, '--yes', '--skip-image-check'], {
-        env: { ...process.env, NODE_ENV: 'development', DATABASE_URL: container.getConnectionUri() },
+        env: { ...process.env, ...demoRegistryEnv, NODE_ENV: 'development', DATABASE_URL: url.toString() },
       });
       return (JSON.parse(stdout) as { seededRows: Record<string, number> }).seededRows;
     };
-    const first = await runSeed();
-    expect(first).toMatchObject({ users: 30, knowledge_documents: 30, knowledge_chunks: 30, messages: 30 });
-    const extraMessage = (await database.query(`
-      INSERT INTO messages (conversation_id, sender_user_id, sender_type, client_message_id, server_sequence, content)
-      SELECT conversation_id, sender_user_id, sender_type, gen_random_uuid(), 2, 'User-added message survives reseeding'
-      FROM messages ORDER BY id LIMIT 1 RETURNING id
-    `)).rows[0] as { id: string };
-    expect(await runSeed()).toEqual(first);
-    expect((await database.query('SELECT content FROM messages WHERE id = $1', [extraMessage.id])).rows)
-      .toEqual([{ content: 'User-added message survives reseeding' }]);
+    try {
+      await fixture.connect();
+      await fixture.query(await readDatabaseSql());
+      const first = await runSeed();
+      expect(first).toMatchObject({ chain_commands: 30, users: 30, knowledge_documents: 30, knowledge_chunks: 30, messages: 30 });
+      const extraMessage = (await fixture.query(`
+        INSERT INTO messages (conversation_id, sender_user_id, sender_type, client_message_id, server_sequence, content)
+        SELECT conversation_id, sender_user_id, sender_type, gen_random_uuid(), 2, 'User-added message survives reseeding'
+        FROM messages ORDER BY id LIMIT 1 RETURNING id
+      `)).rows[0] as { id: string };
+      expect(await runSeed()).toEqual(first);
+      expect((await fixture.query('SELECT content FROM messages WHERE id = $1', [extraMessage.id])).rows)
+        .toEqual([{ content: 'User-added message survives reseeding' }]);
+    } finally {
+      await fixture.end();
+      await database.query('DROP DATABASE emukey_demo_fixture_test');
+    }
   });
 
   it('keeps unused fields absent and provisions the required catalog vector extension', async () => {

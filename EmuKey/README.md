@@ -38,6 +38,8 @@ Initializer từ chối `NODE_ENV=production` và từ chối database không r�
 
 `db:initialize --demo` và `db:seed:demo` dùng registry Sepolia trong `EVM_*` để xếp hàng phát hành license mẫu; worker dùng relayer và Sepolia ETH khi xử lý hàng đợi. Dùng CLI để tạo demo vì command được thêm trong cùng transaction với license. Dùng database và relayer phát triển riêng cho demo.
 
+Các truy vấn chẩn đoán blockchain chỉ đọc nằm trong [diagnose-chain-ingest.sql](../tooling/emukey/maintenance/diagnose-chain-ingest.sql) và [inspect-license-projection.sql](../tooling/emukey/maintenance/inspect-license-projection.sql).
+
 Với dữ liệu demo cũ `emukey-root-demo-v1`, dừng worker trước khi chạy entrypoint dưới đây từ thư mục gốc. Account PostgreSQL của container cần quyền sở hữu bảng `chain_events` và `chain_commands`. Dry run thử các thay đổi trong transaction rồi rollback. Kiểm tra từng license, số dư relayer và ước tính phí ở output trước khi thêm `--apply`.
 
 ```powershell

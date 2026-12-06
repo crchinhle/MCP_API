@@ -36,6 +36,7 @@ function fixture() {
     deriveExpiredFromCanonicalChain: vi.fn().mockResolvedValue([]),
     reconcileCanonicalProjections: vi.fn().mockResolvedValue({
       commandRepairs: 1,
+      expiredLicenseIds: [],
       licenseIds: ['00000000-0000-4000-8000-000000000401'],
       licenseRepairs: 1,
       remainingMismatches: 0,
@@ -116,6 +117,7 @@ describe('BlockchainReconciliationService', () => {
     setup.indexer.poll.mockReset().mockResolvedValue(null);
     setup.projections.reconcileCanonicalProjections.mockResolvedValue({
       commandRepairs: 0,
+      expiredLicenseIds: [],
       licenseIds: [],
       licenseRepairs: 0,
       remainingMismatches: 0,

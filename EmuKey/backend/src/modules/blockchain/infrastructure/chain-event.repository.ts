@@ -558,10 +558,24 @@ export class ChainEventRepository {
                   license.activation_key_trust_status) IS NOT DISTINCT FROM
                  (expected.expires_at,canonical.id,canonical.suspended_at,canonical.revoked_at,expected.trust)) AS expiry_only
          FROM licenses license ${CANONICAL_PROJECTION}
-         WHERE license.id=$1 AND canonical.id IS NOT NULL AND expected.status<>'PENDING_ONCHAIN'
-           AND canonical.activation_commitment=license.activation_commitment
-           AND canonical.activation_key_version=license.activation_key_version
-           AND expected.trust<>'PENDING_FINALITY' AND ${PROJECTION_MISMATCH}
+         WHERE license.id=$1 AND ${PROJECTION_MISMATCH}
+           AND (
+             (canonical.id IS NOT NULL AND expected.status<>'PENDING_ONCHAIN'
+               AND canonical.activation_commitment=license.activation_commitment
+               AND canonical.activation_key_version=license.activation_key_version
+               AND expected.trust<>'PENDING_FINALITY')
+             OR
+             -- With no confirmed event, a submitted ISSUE can only justify clearing a stale pointer.
+             (canonical.id IS NULL AND license.status='PENDING_ONCHAIN'
+               AND license.last_applied_chain_event_id IS NOT NULL
+               AND license.suspended_at IS NULL AND license.revoked_at IS NULL
+               AND EXISTS (
+                 SELECT 1 FROM chain_commands issue
+                 WHERE issue.license_id=license.id AND issue.order_id=license.origin_order_id
+                   AND issue.command_type='ISSUE_LICENSE' AND issue.status<>'CONFIRMED'
+                   AND issue.signed_transaction IS NOT NULL AND issue.transaction_hash IS NOT NULL
+               ))
+           )
        )
        UPDATE licenses license SET status=repair.status, expires_at=repair.expires_at,
          last_applied_chain_event_id=repair.event_id, suspended_at=repair.suspended_at, revoked_at=repair.revoked_at,
