@@ -486,20 +486,49 @@ describe('customer commerce and payment flow', () => {
       provider_name_snapshot, product_name_snapshot, plan_name_snapshot, plan_version_snapshot, price_vnd_snapshot,
        duration_months_snapshot, max_active_devices_snapshot, entitlements_snapshot,
       plan_commitment_snapshot, service_terms_version_snapshot, service_terms_hash_snapshot, service_terms_content_snapshot,
-      statement_timestamp()+interval '2 seconds', statement_timestamp()+interval '60 seconds'
+      statement_timestamp()+interval '30 minutes', statement_timestamp()+interval '24 hours 30 minutes'
       FROM orders WHERE id=$1`, [original.id, fixtureId]);
     await acceptTerms(overdueId);
     const checkout = await service.checkout(customer, overdueId);
-    const occurredAt = (await pool.query<{ at: Date }>('SELECT statement_timestamp() AS at')).rows[0]!.at;
-    await pool.query('SELECT pg_sleep(2.1)');
-    await Promise.all([repo.cancelOverdueOrders(), repo.cancelOverdueOrders()]);
+    const { due_at: dueAt } = (await pool.query<{ due_at: Date }>(
+      "SELECT date_trunc('milliseconds', created_at) + interval '2 milliseconds' AS due_at FROM payment_attempts WHERE id=$1",
+      [checkout.attemptId],
+    )).rows[0]!;
+    const occurredAt = new Date(dueAt.getTime() - 1);
+
+    // Backdate the fixture cutoffs after real checkout. Restore both immutable
+    // snapshot triggers before exercising cancellation and payment processing.
+    const fixture = await pool.connect();
+    try {
+      await fixture.query('BEGIN');
+      await fixture.query('SET CONSTRAINTS ALL IMMEDIATE');
+      await fixture.query('ALTER TABLE orders DISABLE TRIGGER trg_orders_immutable_snapshot');
+      await fixture.query('ALTER TABLE payment_attempts DISABLE TRIGGER trg_payment_attempts_immutable');
+      await fixture.query(`UPDATE orders SET payment_due_at=$1::timestamptz,
+        ipn_accept_until=$1::timestamptz + interval '24 hours' WHERE id=ANY($2::uuid[])`,
+      [dueAt, [overdueId, termsPendingId]]);
+      await fixture.query('UPDATE payment_attempts SET expires_at=$1 WHERE id=$2', [dueAt, checkout.attemptId]);
+      await fixture.query('ALTER TABLE payment_attempts ENABLE TRIGGER trg_payment_attempts_immutable');
+      await fixture.query('ALTER TABLE orders ENABLE TRIGGER trg_orders_immutable_snapshot');
+      await fixture.query('COMMIT');
+    } catch (error) {
+      await fixture.query('ROLLBACK');
+      throw error;
+    } finally {
+      fixture.release();
+    }
+
+    // The cutoff is at most two milliseconds after the attempt was created.
+    await pool.query('SELECT pg_sleep_until($1::timestamptz)', [dueAt]);
+    const cancellations = await Promise.all([repo.cancelOverdueOrders(customer.sub), repo.cancelOverdueOrders(customer.sub)]);
+    expect(cancellations.reduce((total, count) => total + count, 0)).toBe(2);
     expect((await repo.findOrder(customer.sub, overdueId))?.orderStatus).toBe('CANCELLED');
     expect((await repo.findOrder(customer.sub, termsPendingId))?.orderStatus).toBe('CANCELLED');
     expect((await repo.findOrder(customer.sub, original.id))?.orderStatus).toBe('WAITING_SERVICE_TERMS_ACCEPTANCE');
     const payment = { amountVnd: original.priceVndSnapshot, protocolVersion: 1 as const, eventId: 'late-timeout', occurredAt, providerReference: checkout.checkoutReference };
     const issuance = { activationCommitment: `0x${'77'.repeat(32)}` as const, commandId: '00000000-0000-4000-8000-000000000712', licenseId: '00000000-0000-4000-8000-000000000713', payload: {}, payloadHash: `0x${'88'.repeat(32)}` as const };
     const chain = { chainId: 11155111, contractAddress: '0x5FbDB2315678afecb367f032d93F642f64180aa3', network: 'sepolia' };
-    const tooLate = (await pool.query<{ at: Date }>('SELECT statement_timestamp() AS at')).rows[0]!.at;
+    const tooLate = new Date(dueAt.getTime() + 1);
     expect((await repo.ingestPayment({ ...payment, eventId: 'paid-after-deadline', occurredAt: tooLate }, {}, issuance, chain)).classification).toBe('UNMATCHED');
     const manual = await service.createOrder(customer, '00000000-0000-4000-8000-000000000714', undefined, { planId });
     await acceptTerms(manual.id);
@@ -509,7 +538,7 @@ describe('customer commerce and payment flow', () => {
     const result = await repo.ingestPayment(payment, {}, issuance, chain);
     expect(result.classification).toBe('MATCHED');
     expect((await repo.ingestPayment(payment, {}, issuance, chain)).classification).toBe('DUPLICATE');
-    await repo.cancelOverdueOrders();
+    expect(await repo.cancelOverdueOrders(customer.sub)).toBe(0);
     expect((await repo.findOrder(customer.sub, overdueId))?.orderStatus).toBe('PAYMENT_ACCEPTED');
   });
 
