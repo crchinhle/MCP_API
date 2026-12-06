@@ -88,7 +88,7 @@ describe('Provider license management', () => {
     try {
       render(<ProviderLicenseId value="EMU-PUBLIC-COMPLETE-0123456789" />);
       const id = screen.getByRole('button', { name: /EMU-PUBLIC-COMPLETE-0123456789/ });
-      expect(within(id).getByText('EMU-PUBLIC-COMPLETE-0123456789')).toBeTruthy();
+      expect(within(id).getByText('EMU-PUBL…456789')).toBeTruthy();
       expect(screen.getAllByRole('button')).toHaveLength(1);
       fireEvent.click(id);
       await waitFor(() => expect(writeText).toHaveBeenCalledWith('EMU-PUBLIC-COMPLETE-0123456789'));
@@ -112,23 +112,28 @@ describe('Provider license management', () => {
   });
 
   it.each([
-    ['PENDING_ONCHAIN', 'PENDING', 'Đang phát hành', 'Chưa ghi nhận xác nhận', false],
-    ['ACTIVE', 'CHAIN_CONFIRMED', 'Có hiệu lực', 'Đã ghi nhận trên blockchain', true],
-    ['SUSPENDED', 'PENDING_FINALITY', 'Tạm ngưng', 'Chờ đủ xác nhận', true],
-    ['EXPIRED', 'PROJECTION_STALE', 'Hết hạn', 'Đang chờ đồng bộ dữ liệu', false],
-    ['REVOKED', 'UNTRUSTED_REORG', 'Đã thu hồi', 'Cần kiểm tra độ tin cậy', false],
-    ['ACTIVE', 'REORGED', 'Có hiệu lực', 'Cần kiểm tra ghi nhận blockchain', true],
-  ])('keeps %s independent of %s and retains real device usage', async (status, finality, label, chainLabel, hasActions) => {
+    ['PENDING_ONCHAIN', 'PENDING', 'Đang phát hành', 'Chưa ghi nhận xác nhận', []],
+    ['ACTIVE', 'CHAIN_CONFIRMED', 'Có hiệu lực', 'Đã ghi nhận trên blockchain', ['Tạm ngưng bản quyền SecureDesk Pro', 'Thu hồi bản quyền SecureDesk Pro']],
+    ['SUSPENDED', 'PENDING_FINALITY', 'Tạm ngưng', 'Chờ đủ xác nhận', ['Khôi phục bản quyền SecureDesk Pro', 'Thu hồi bản quyền SecureDesk Pro']],
+    ['EXPIRED', 'PROJECTION_STALE', 'Hết hạn', 'Đang chờ đồng bộ dữ liệu', []],
+    ['REVOKED', 'UNTRUSTED_REORG', 'Đã thu hồi', 'Cần kiểm tra độ tin cậy', []],
+    ['ACTIVE', 'REORGED', 'Có hiệu lực', 'Cần kiểm tra ghi nhận blockchain', ['Tạm ngưng bản quyền SecureDesk Pro', 'Thu hồi bản quyền SecureDesk Pro']],
+  ])('keeps %s independent of %s and retains real device usage', async (status, finality, label, chainLabel, expectedActions) => {
     const restore = licenseResponse(([row]) => [{ ...row, status, finality, activeDeviceCount: 2 }]);
     try {
       render(<App initialEntries={['/provider/licenses']} />);
-      const row = (await screen.findByRole('button', { name: 'SecureDesk Pro', exact: true })).closest('tr')!;
-      expect(screen.getAllByRole('columnheader').map((header) => header.textContent)).toEqual(['Sản phẩm / mã bản quyền', 'Gói cấp phép', 'Trạng thái', 'Thiết bị', 'Thao tác']);
+      await screen.findByText('SecureDesk Pro');
+      const row = screen.getByRole('button', { name: 'SecureDesk Pro', exact: true }).closest('tr')!;
+      expect(screen.getAllByRole('columnheader').map((header) => header.textContent)).toEqual(['Sản phẩm / mã bản quyền', 'Gói cấp phép', 'Trạng thái', 'Thiết bị', 'Hành động']);
       expect(within(row).getByText(label)).toBeTruthy();
       expect(within(row).getByText(chainLabel)).toBeTruthy();
       expect(within(row).getByText('2/3')).toBeTruthy();
       expect(within(row).getByRole('button', { name: 'Xem chi tiết' })).toBeTruthy();
-      expect(Boolean(within(row).queryByRole('button', { name: /Thao tác bản quyền/ }))).toBe(hasActions);
+      const actionButtons = within(row).queryAllByRole('button', { name: /(Tạm ngưng|Khôi phục|Thu hồi) bản quyền/ });
+      expect(actionButtons.map((button) => button.getAttribute('aria-label'))).toEqual(expectedActions);
+      if (expectedActions.length === 0) {
+        expect(row.querySelector('.provider-license-action-hint')).toBeTruthy();
+      }
       expect(within(row).queryByText(/\d+ xác nhận/)).toBeNull();
     } finally { restore(); }
   });
@@ -154,15 +159,15 @@ describe('Provider license management', () => {
     const restore = licenseResponse(([row]) => Array.from({ length: 12 }, (_, index) => ({ ...row, id: `license-${index}`, productName: `Product ${index}`, publicLicenseId: `PUBLIC-${index}`, finality: 'PENDING', status: 'PENDING_ONCHAIN' })));
     try {
       render(<App initialEntries={['/provider/licenses?status=PENDING_ONCHAIN&q=Product&page=2']} />);
-      expect(await screen.findByRole('button', { name: 'Product 10', exact: true })).toBeTruthy();
-      expect(screen.queryByRole('button', { name: 'Product 0', exact: true })).toBeNull();
+      expect(await screen.findByText('Product 10')).toBeTruthy();
+      expect(screen.queryByText('Product 0')).toBeNull();
       expect(screen.getByLabelText('Tìm bản quyền')).toHaveProperty('value', 'Product');
       fireEvent.change(screen.getByLabelText('Tìm bản quyền'), { target: { value: 'PUBLIC-0' } });
-      expect(await screen.findByRole('button', { name: 'Product 0', exact: true })).toBeTruthy();
+      expect(await screen.findByText('Product 0')).toBeTruthy();
       fireEvent.change(screen.getByLabelText('Tìm bản quyền'), { target: { value: 'no-match' } });
       expect(await screen.findByText('Không tìm thấy bản quyền phù hợp')).toBeTruthy();
       fireEvent.click(screen.getByRole('button', { name: 'Xóa bộ lọc' }));
-      expect(await screen.findByRole('button', { name: 'Product 0', exact: true })).toBeTruthy();
+      expect(await screen.findByText('Product 0')).toBeTruthy();
     } finally { restore(); }
   });
 
@@ -179,23 +184,40 @@ describe('Provider license management', () => {
 
   it('requires confirmation and a reason, then blocks resubmission while the command is pending', async () => {
     const original = vi.mocked(fetch).getMockImplementation()!;
-    let posts = 0;
+    const lifecycleBodies: Array<Record<string, unknown>> = [];
     vi.mocked(fetch).mockImplementation((input, init) => {
-      if (String(input).endsWith('/lifecycle')) posts++;
+      if (String(input).endsWith('/lifecycle')) {
+        lifecycleBodies.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>);
+      }
       if (String(input).includes('/commands/')) return Promise.resolve(Response.json({ commandId: '00000000-0000-4000-8000-000000000902', status: 'PENDING' }));
       return original(input, init);
     });
     try {
       render(<App initialEntries={['/provider/licenses']} />);
-      fireEvent.click(await screen.findByRole('button', { name: /Thao tác bản quyền/ }));
-      fireEvent.click(await screen.findByRole('menuitem', { name: 'Tạm ngưng bản quyền' }));
+      await screen.findByText('SecureDesk Pro');
+      fireEvent.click(screen.getByRole('button', { name: 'Tạm ngưng bản quyền SecureDesk Pro' }));
       const modal = await screen.findByRole('dialog');
-      expect(posts).toBe(0);
-      expect(within(modal).getByRole('button', { name: 'Xác nhận tạm ngưng' })).toHaveProperty('disabled', true);
+      expect(lifecycleBodies).toHaveLength(0);
+      const okButton = within(modal).getByRole('button', { name: 'Xác nhận tạm ngưng' });
+      expect(okButton).toHaveProperty('disabled', true);
+
+      fireEvent.change(within(modal).getByLabelText('Lý do tạm ngưng'), { target: { value: 'AB' } });
+      expect(okButton).toHaveProperty('disabled', true);
+
       fireEvent.change(within(modal).getByLabelText('Lý do tạm ngưng'), { target: { value: 'Bảo trì' } });
+      expect(okButton).toHaveProperty('disabled', true);
+
+      fireEvent.click(within(modal).getByRole('checkbox', { name: /Tôi xác nhận .* và hiểu thao tác này có hiệu lực ngay/ }));
+      await waitFor(() => expect(within(modal).getByRole('button', { name: 'Xác nhận tạm ngưng' })).toHaveProperty('disabled', false));
+
       fireEvent.click(within(modal).getByRole('button', { name: 'Xác nhận tạm ngưng' }));
-      await waitFor(() => expect(posts).toBe(1));
-      await waitFor(() => expect(screen.getByRole('button', { name: /Thao tác bản quyền/ })).toHaveProperty('disabled', true));
+      await waitFor(() => expect(lifecycleBodies).toHaveLength(1));
+      expect(lifecycleBodies[0]).toEqual({
+        command: 'SUSPEND_LICENSE',
+        reason: 'Bảo trì',
+        confirmed: true,
+      });
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Tạm ngưng bản quyền SecureDesk Pro' })).toHaveProperty('disabled', true));
       expect(screen.getByText('Có hiệu lực')).toBeTruthy();
     } finally { vi.mocked(fetch).mockImplementation(original); }
   });

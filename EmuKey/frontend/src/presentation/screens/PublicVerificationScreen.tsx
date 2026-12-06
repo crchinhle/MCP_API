@@ -1,30 +1,43 @@
 import {
+  CheckCircleFilled,
+  CloseCircleFilled,
   DownOutlined,
+  ExclamationCircleFilled,
   HistoryOutlined,
   KeyOutlined,
   LaptopOutlined,
   LockOutlined,
   ReloadOutlined,
-  SafetyCertificateFilled,
+  SafetyCertificateOutlined,
+  SearchOutlined,
   StopOutlined,
   UnlockOutlined,
   UpOutlined,
 } from '@ant-design/icons';
-import { Alert, Button, Input } from 'antd';
-import { useEffect, useState } from 'react';
+import { Alert, Button, Input, type InputRef } from 'antd';
+import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 
+import {
+  publicVerificationErrorLabel,
+  usePublicLicenseVerification,
+} from '../../application/licenses/licenseQueries';
 import type {
   PublicLicenseHistoryChangeDto,
   PublicLicenseHistoryEventDto,
   PublicLicenseVerificationDto,
 } from '../../infrastructure/api/generated';
-import {
-  publicVerificationErrorLabel,
-  usePublicLicenseVerification,
-} from '../../application/licenses/licenseQueries';
+import { PublicFooter } from '../components/PublicFooter';
 import { SiteHeader } from '../components/SiteHeader';
-import { LoadingOverlay } from '../components/WorkspacePrimitives';
+import {
+  CodeValue,
+  ErrorState,
+  KeyValueList,
+  LoadingOverlay,
+  LoadingState,
+  Section,
+  StatusChip,
+} from '../components/WorkspacePrimitives';
 
 function formatDateOnlyVi(value: string | null | undefined): string {
   if (!value) return '—';
@@ -77,44 +90,44 @@ function eventVisualMeta(eventType: string): {
     case 'LICENSE_ISSUED':
       return {
         icon: <KeyOutlined aria-hidden="true" />,
-        toneClass: 'modern-node--green',
+        toneClass: 'pub-verify-node--success',
       };
     case 'LICENSE_RESUMED':
       return {
         icon: <UnlockOutlined aria-hidden="true" />,
-        toneClass: 'modern-node--green',
+        toneClass: 'pub-verify-node--success',
       };
     case 'LICENSE_RENEWED':
       return {
         icon: <ReloadOutlined aria-hidden="true" />,
-        toneClass: 'modern-node--blue',
+        toneClass: 'pub-verify-node--info',
       };
     case 'ACTIVE_DEVICE_COUNT_SYNCED':
     case 'DEVICE_ACTIVATED':
     case 'DEVICE_REVOKED':
       return {
         icon: <LaptopOutlined aria-hidden="true" />,
-        toneClass: 'modern-node--amber',
+        toneClass: 'pub-verify-node--warning',
       };
     case 'KEY_ROTATED':
       return {
         icon: <KeyOutlined aria-hidden="true" />,
-        toneClass: 'modern-node--purple',
+        toneClass: 'pub-verify-node--primary',
       };
     case 'LICENSE_SUSPENDED':
       return {
         icon: <LockOutlined aria-hidden="true" />,
-        toneClass: 'modern-node--red',
+        toneClass: 'pub-verify-node--error',
       };
     case 'LICENSE_REVOKED':
       return {
         icon: <StopOutlined aria-hidden="true" />,
-        toneClass: 'modern-node--red',
+        toneClass: 'pub-verify-node--error',
       };
     default:
       return {
         icon: <KeyOutlined aria-hidden="true" />,
-        toneClass: 'modern-node--green',
+        toneClass: 'pub-verify-node--primary',
       };
   }
 }
@@ -224,15 +237,20 @@ export function PublicVerificationScreen() {
   const publicId = params.get('publicLicenseId') ?? '';
   const linkedId = /^EMU-[\dA-F]{20}$/i.test(publicId) ? publicId : '';
   const [code, setCode] = useState(linkedId);
+  const [emptyHint, setEmptyHint] = useState(false);
   const [expandedEventId, setExpandedEventId] = useState<string | null>(null);
+  const inputRef = useRef<InputRef>(null);
   const verification = usePublicLicenseVerification();
   const { mutate: verifyCode } = verification;
+
   useEffect(() => {
     if (linkedId) {
       setCode(linkedId);
+      setEmptyHint(false);
       verifyCode(linkedId);
     }
   }, [linkedId, verifyCode]);
+
   const result = verification.data;
   const found = result && result.state !== 'NOT_FOUND';
 
@@ -265,74 +283,127 @@ export function PublicVerificationScreen() {
     ? new Date(result.expiresAt).getTime() < Date.now()
     : false;
 
+  const bannerTone = isRevoked
+    ? 'error'
+    : !isConfirmed || isSuspended || isExpired
+      ? 'warning'
+      : 'success';
+
+  const handleSubmit = (event?: React.FormEvent) => {
+    event?.preventDefault();
+    const trimmed = code.trim();
+    if (!trimmed) {
+      setEmptyHint(true);
+      inputRef.current?.focus();
+      return;
+    }
+    if (!verification.isPending) {
+      setEmptyHint(false);
+      verification.mutate(trimmed);
+    }
+  };
+
   return (
-    <div className="page-shell">
+    <div className="page-shell pub-page-shell">
       <SiteHeader />
-      <main className="verification-content" id="main-content" tabIndex={-1}>
-        {/* Cột trái: Tra cứu License */}
-        <section className="verification-query" aria-labelledby="verify-title">
-          <h1 id="verify-title">Xác minh Blockchain</h1>
-          <p className="verification-query-lead">
-            Tra cứu tính hợp lệ và toàn bộ lịch sử vòng đời bản quyền được ghi
-            nhận trên sổ cái Blockchain.
-          </p>
-          <label className="verification-input-label">
-            Mã xác thực
-            <Input
-              allowClear
-              aria-label="Mã xác thực"
-              placeholder="Nhập mã EMU-... hoặc khóa kích hoạt"
-              value={code}
-              onChange={(event) => {
-                setCode(event.target.value);
-                if (verification.isPending || verification.isError || verification.data) {
-                  verification.reset();
-                }
-              }}
-              onPressEnter={() => {
-                if (code.trim() && !verification.isPending) {
-                  verification.mutate(code.trim());
-                }
-              }}
-            />
-          </label>
-          <div className="verification-actions">
-            <Button
-              block
-              disabled={!code.trim() || verification.isPending}
-              type="primary"
-              onClick={() => verification.mutate(code.trim())}
-            >
-              Xác minh
-            </Button>
+      <main className="pub-container pub-verify-main page-enter" id="main-content" tabIndex={-1}>
+        <section aria-labelledby="verify-title" className="pub-verify-search-card">
+          <div className="pub-verify-hero-head">
+            <span aria-hidden="true" className="pub-verify-hero-icon">
+              <SafetyCertificateOutlined />
+            </span>
+            <h1 className="heading-display" id="verify-title">
+              Xác minh Blockchain
+            </h1>
+            <p className="pub-verify-hero-lead">
+              Tra cứu tính hợp lệ và toàn bộ lịch sử vòng đời bản quyền được ghi nhận trên sổ cái
+              Blockchain.
+            </p>
+          </div>
+
+          <form className="pub-verify-form" onSubmit={handleSubmit}>
+            <label className="pub-verify-label" htmlFor="verify-code-input">
+              Mã xác thực
+            </label>
+            <div className="pub-verify-input-row">
+              <Input
+                allowClear
+                aria-describedby={emptyHint ? 'verify-code-hint' : undefined}
+                aria-label="Mã xác thực"
+                autoComplete="off"
+                className="pub-verify-input"
+                id="verify-code-input"
+                placeholder="Nhập mã EMU-... hoặc khóa kích hoạt"
+                prefix={<SearchOutlined aria-hidden="true" />}
+                ref={inputRef}
+                size="large"
+                spellCheck={false}
+                status={emptyHint ? 'warning' : ''}
+                value={code}
+                onChange={(event) => {
+                  setCode(event.target.value);
+                  if (emptyHint) setEmptyHint(false);
+                  if (verification.isPending || verification.isError || verification.data) {
+                    verification.reset();
+                  }
+                }}
+              />
+              <Button
+                className="pub-verify-submit"
+                disabled={verification.isPending}
+                htmlType="submit"
+                loading={verification.isPending}
+                size="large"
+                type="primary"
+              >
+                Xác minh
+              </Button>
+            </div>
+            {emptyHint ? (
+              <p className="pub-verify-hint" id="verify-code-hint" role="status">
+                Vui lòng nhập mã bản quyền công khai (EMU-...) hoặc khóa kích hoạt để tra cứu.
+              </p>
+            ) : null}
             <LoadingOverlay
               active={verification.isPending}
               label="Đang xử lý yêu cầu: Xác minh"
             />
-          </div>
+          </form>
         </section>
 
-        {/* Cột phải: Kết quả xác minh */}
-        <section className="verification-result" aria-label="Kết quả xác minh">
-          {verification.isPending ? <LoadingOverlay /> : null}
+        <section aria-label="Kết quả xác minh" className="pub-verify-result-zone">
+          {verification.isPending ? (
+            <LoadingState label="Đang xác minh bản quyền" rows={4} variant="detail" />
+          ) : null}
 
           {!verification.isPending && !result && !verification.error ? (
-            <div className="verification-placeholder" role="status">
-              <h2>Kết quả xác minh sẽ hiển thị tại đây</h2>
-              <p>
-                Nhập mã License Key ở khung bên trái để truy xuất thông tin tổng
-                quan và dòng thời gian sự kiện Blockchain.
-              </p>
+            <div className="pub-verify-guide" role="status">
+              <div className="pub-verify-guide-head">
+                <h2 className="heading-display">Kết quả xác minh sẽ hiển thị tại đây</h2>
+                <p>
+                  Nhập mã License Key ở ô tra cứu phía trên để truy xuất thông tin tổng quan và dòng
+                  thời gian sự kiện Blockchain.
+                </p>
+              </div>
+              <ul className="pub-verify-guide-steps">
+                <li>
+                  <span aria-hidden="true" className="pub-verify-guide-num">1</span>
+                  <span>Nhập mã công khai dạng <span className="pub-verify-code-sample">EMU-...</span> hoặc khóa kích hoạt</span>
+                </li>
+                <li>
+                  <span aria-hidden="true" className="pub-verify-guide-num">2</span>
+                  <span>Đối chiếu trạng thái hiệu lực và số thiết bị được phép</span>
+                </li>
+                <li>
+                  <span aria-hidden="true" className="pub-verify-guide-num">3</span>
+                  <span>Xem dòng thời gian kích hoạt, gia hạn hoặc thu hồi mà không lộ dữ liệu người mua</span>
+                </li>
+              </ul>
             </div>
           ) : null}
 
           {verification.error ? (
-            <Alert
-              showIcon
-              role="alert"
-              type="error"
-              title="Không thể kết nối hoặc xác minh dữ liệu Blockchain."
-              description={publicVerificationErrorLabel(verification.error)}
+            <ErrorState
               action={
                 <Button
                   onClick={() => {
@@ -343,317 +414,304 @@ export function PublicVerificationScreen() {
                   Thử lại
                 </Button>
               }
+              message={publicVerificationErrorLabel(verification.error)}
+              title="Không thể kết nối hoặc xác minh dữ liệu Blockchain."
             />
           ) : null}
 
           {result?.state === 'NOT_FOUND' ? (
-            <Alert
-              showIcon
-              role="alert"
-              type="error"
-              title="Không tìm thấy License phù hợp với mã xác thực."
-              description="Vui lòng kiểm tra lại mã bản quyền công khai hoặc khóa kích hoạt."
-            />
+            <div className="pub-verify-banner pub-verify-banner--error" role="alert">
+              <span aria-hidden="true" className="pub-verify-banner-icon">
+                <CloseCircleFilled />
+              </span>
+              <div className="pub-verify-banner-body">
+                <strong className="heading-display">
+                  Không tìm thấy License phù hợp với mã xác thực.
+                </strong>
+                <p>Vui lòng kiểm tra lại mã bản quyền công khai hoặc khóa kích hoạt.</p>
+              </div>
+            </div>
           ) : null}
 
           {found ? (
-            <>
+            <div className="pub-verify-found-stack">
               {result.state === 'REORGED' ? (
-                <Alert type="warning" showIcon title="Dữ liệu blockchain cần đối soát" description="Hash block hiện tại khác với dữ liệu đã ghi nhận." />
+                <Alert
+                  description="Hash block hiện tại khác với dữ liệu đã ghi nhận."
+                  showIcon
+                  title="Dữ liệu blockchain cần đối soát"
+                  type="warning"
+                />
               ) : null}
-              {result.rpcStatus === 'INDEXED_FALLBACK' ? (
-                <Alert type="info" showIcon title="Nguồn dữ liệu đã lập chỉ mục" description={result.historyNote} />
-              ) : null}
-              {result.historySource === 'ONCHAIN_VERIFIED' && result.state !== 'REORGED' ? (
-                <p>Block gần nhất đã được đối chiếu trực tiếp qua RPC.</p>
-              ) : null}
-              {/* 1. Thông báo xác minh */}
-              <Alert
-                showIcon
-                role="alert"
-                type={
-                  isRevoked
-                    ? 'error'
-                    : !isConfirmed || isSuspended || isExpired
-                      ? 'warning'
-                      : 'success'
-                }
-                title={
-                  <span>
-                    <span>Đã tìm thấy License</span>
-                    {!isConfirmed
-                      ? ' — Chưa xác nhận tính hợp lệ'
-                      : isRevoked
-                      ? ' — Bản quyền đã bị thu hồi'
-                      : isSuspended
-                        ? ' — Bản quyền đang bị tạm khóa'
-                        : isExpired
-                          ? ' — Bản quyền đã hết hạn'
-                          : ' — Đã xác thực trên Blockchain'}
-                  </span>
-                }
-                description={
-                  !isConfirmed
-                    ? 'Chưa xác nhận tính hợp lệ: đang chờ xác nhận hoặc đối soát Blockchain. Không sử dụng kết quả này để khẳng định bản quyền có hiệu lực.'
-                    : isRevoked
-                    ? 'Bản quyền đã bị thu hồi vĩnh viễn trên Blockchain và không còn giá trị sử dụng.'
-                    : isSuspended
-                      ? 'Bản quyền đang trong trạng thái tạm ngưng hoạt động trên hệ thống.'
-                      : isExpired
-                        ? 'Thời hạn sử dụng của bản quyền này đã kết thúc.'
-                        : `Bản quyền hợp lệ và đã xác thực tính toàn vẹn dữ liệu trên Blockchain.${
-                            result.matchedBy === 'HISTORICAL_ROTATED_KEY'
-                              ? ` Đã tra cứu qua Key cũ (v${result.matchedKeyVersion ?? 1}) — Key này đã được nâng cấp lên v${result.keyVersion ?? 'mới'} trong cùng vòng đời.`
-                              : result.matchedBy === 'CURRENT_KEY'
-                                ? ` Đã đối chiếu khớp với khóa kích hoạt hiện hành (v${result.matchedKeyVersion ?? result.keyVersion ?? 1}).`
-                                : ''
-                          }`
-                }
-              />
 
-              {/* 2. Card Tổng quan bản quyền */}
+              {result.rpcStatus === 'INDEXED_FALLBACK' ? (
+                <Alert
+                  description={result.historyNote}
+                  showIcon
+                  title="Nguồn dữ liệu đã lập chỉ mục"
+                  type="info"
+                />
+              ) : null}
+
+              {/* Thẻ kết quả xác minh (DESIGN.md mục 4) */}
               <article
-                className="modern-overview-card"
                 aria-labelledby="overview-title"
+                className="pub-verify-license-card"
               >
-                <header className="modern-overview-header">
-                  <h2 id="overview-title" className="modern-overview-title">
-                    Tổng quan bản quyền
-                  </h2>
-                </header>
-                <div className="modern-overview-inner">
-                  <div className="modern-overview-left">
-                    <div className="modern-overview-icon-box" aria-hidden="true">
-                      <SafetyCertificateFilled />
-                    </div>
-                    <div className="modern-overview-product-meta">
-                      <h3 className="modern-overview-product-name">
+                <div
+                  className={`pub-verify-banner pub-verify-banner--${bannerTone}`}
+                  role="alert"
+                >
+                  <span aria-hidden="true" className="pub-verify-banner-icon">
+                    {bannerTone === 'error' ? (
+                      <CloseCircleFilled />
+                    ) : bannerTone === 'warning' ? (
+                      <ExclamationCircleFilled />
+                    ) : (
+                      <CheckCircleFilled />
+                    )}
+                  </span>
+                  <div className="pub-verify-banner-body">
+                    <strong className="heading-display">
+                      <span>Đã tìm thấy License</span>
+                      {!isConfirmed
+                        ? ' — Chưa xác nhận tính hợp lệ'
+                        : isRevoked
+                          ? ' — Bản quyền đã bị thu hồi'
+                          : isSuspended
+                            ? ' — Bản quyền đang bị tạm khóa'
+                            : isExpired
+                              ? ' — Bản quyền đã hết hạn'
+                              : ' — Đã xác thực trên Blockchain'}
+                    </strong>
+                    <p>
+                      {!isConfirmed
+                        ? 'Chưa xác nhận tính hợp lệ: đang chờ xác nhận hoặc đối soát Blockchain. Không sử dụng kết quả này để khẳng định bản quyền có hiệu lực.'
+                        : isRevoked
+                          ? 'Bản quyền đã bị thu hồi vĩnh viễn trên Blockchain và không còn giá trị sử dụng.'
+                          : isSuspended
+                            ? 'Bản quyền đang trong trạng thái tạm ngưng hoạt động trên hệ thống.'
+                            : isExpired
+                              ? 'Thời hạn sử dụng của bản quyền này đã kết thúc.'
+                              : `Bản quyền hợp lệ và đã xác thực tính toàn vẹn dữ liệu trên Blockchain.${
+                                  result.matchedBy === 'HISTORICAL_ROTATED_KEY'
+                                    ? ` Đã tra cứu qua Key cũ (v${result.matchedKeyVersion ?? 1}) — Key này đã được nâng cấp lên v${result.keyVersion ?? 'mới'} trong cùng vòng đời.`
+                                    : result.matchedBy === 'CURRENT_KEY'
+                                      ? ` Đã đối chiếu khớp với khóa kích hoạt hiện hành (v${result.matchedKeyVersion ?? result.keyVersion ?? 1}).`
+                                      : ''
+                                }`}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="pub-verify-overview-body">
+                  <div className="pub-verify-overview-head">
+                    <div>
+                      <h2 className="pub-verify-section-kicker" id="overview-title">
+                        Tổng quan bản quyền
+                      </h2>
+                      <h3 className="pub-verify-product-name heading-display">
                         {result.productName ?? '—'}
                       </h3>
-                      <div className="modern-overview-plan">
-                        {result.plan?.name
-                          ? `${result.plan.name} (v${result.plan.version})`
-                          : 'Chưa có thông tin'}
-                      </div>
-                      <div className="modern-overview-provider">
-                        Nhà phát hành: <span>{result.provider?.organizationName || result.provider?.displayName || 'Chưa có thông tin'}</span>
-                      </div>
-                      <div className="modern-overview-badge-row">
-                        <span
-                          className={`modern-status-badge badge--${
-                            isRevoked
-                              ? 'error'
-                              : !isConfirmed || isSuspended || isExpired
-                                ? 'warning'
-                                : 'success'
-                          }`}
-                        >
-                          {!isConfirmed
-                            ? 'Chưa xác nhận tính hợp lệ'
-                            : isRevoked
-                            ? 'Đã thu hồi'
-                            : isSuspended
-                              ? 'Tạm khóa'
-                              : isExpired
-                                ? 'Đã hết hạn'
-                                : 'Đang hoạt động'}
-                        </span>
-                        {result.licenseId ? (
-                          <span className="modern-license-id-badge">
-                            Mã: {result.licenseId}
-                          </span>
-                        ) : null}
-                      </div>
                     </div>
+                    <StatusChip tone={bannerTone}>
+                      {!isConfirmed
+                        ? 'Chưa xác nhận tính hợp lệ'
+                        : isRevoked
+                          ? 'Đã thu hồi'
+                          : isSuspended
+                            ? 'Tạm khóa'
+                            : isExpired
+                              ? 'Đã hết hạn'
+                              : 'Đang hoạt động'}
+                    </StatusChip>
                   </div>
 
-                  <div className="modern-overview-right">
-                    <div className="modern-overview-stat">
-                      <span className="stat-label">Ngày kích hoạt</span>
-                      <strong className="stat-value">
-                        {formatDateOnlyVi(issuedAtValue)}
-                      </strong>
-                    </div>
-                    <div className="modern-overview-stat">
-                      <span className="stat-label">Ngày hết hạn</span>
-                      <strong className="stat-value">
-                        {result.expiresAt
+                  <KeyValueList
+                    items={[
+                      ...(result.licenseId
+                        ? [
+                            {
+                              key: 'licenseId',
+                              label: 'Mã bản quyền',
+                              value: (
+                                <span className="pub-verify-code-wrap">
+                                  <span className="sr-only">Mã: </span>
+                                  <CodeValue
+                                    copyLabel="Sao chép mã bản quyền"
+                                    truncate={false}
+                                    value={result.licenseId}
+                                  />
+                                </span>
+                              ),
+                            },
+                          ]
+                        : []),
+                      {
+                        key: 'plan',
+                        label: 'Gói bản quyền',
+                        value: result.plan?.name
+                          ? `${result.plan.name} (v${result.plan.version})`
+                          : 'Chưa có thông tin',
+                      },
+                      {
+                        key: 'provider',
+                        label: 'Nhà phát hành',
+                        value:
+                          result.provider?.organizationName ||
+                          result.provider?.displayName ||
+                          'Chưa có thông tin',
+                      },
+                      {
+                        key: 'issuedAt',
+                        label: 'Ngày kích hoạt',
+                        value: formatDateOnlyVi(issuedAtValue),
+                      },
+                      {
+                        key: 'expiresAt',
+                        label: 'Ngày hết hạn',
+                        value: result.expiresAt
                           ? formatDateOnlyVi(result.expiresAt)
-                          : 'Chưa có thông tin'}
-                      </strong>
-                    </div>
-                    <div className="modern-overview-stat">
-                      <span className="stat-label">Thiết bị</span>
-                      <strong className="stat-value">
-                        {result.fulfillmentMode === 'PROVIDER_HANDOFF'
-                          ? `Bên bán quản lý${result.maxActiveDevices != null ? ` · tối đa ${result.maxActiveDevices} thiết bị` : ''}`
-                          : result.activeDeviceCount != null
-                            ? result.maxActiveDevices != null
-                              ? `${result.activeDeviceCount} / ${result.maxActiveDevices} thiết bị`
-                              : `${result.activeDeviceCount} thiết bị`
-                            : 'Chưa có thông tin'}
-                      </strong>
-                    </div>
-                  </div>
+                          : 'Chưa có thông tin',
+                      },
+                      {
+                        key: 'devices',
+                        label: 'Thiết bị',
+                        value:
+                          result.fulfillmentMode === 'PROVIDER_HANDOFF'
+                            ? `Bên bán quản lý${result.maxActiveDevices != null ? ` · tối đa ${result.maxActiveDevices} thiết bị` : ''}`
+                            : result.activeDeviceCount != null
+                              ? result.maxActiveDevices != null
+                                ? `${result.activeDeviceCount} / ${result.maxActiveDevices} thiết bị`
+                                : `${result.activeDeviceCount} thiết bị`
+                              : 'Chưa có thông tin',
+                      },
+                    ]}
+                  />
+
+                  {result.historySource === 'ONCHAIN_VERIFIED' && result.state !== 'REORGED' ? (
+                    <p className="pub-verify-rpc-note">
+                      <SafetyCertificateOutlined aria-hidden="true" />
+                      Block gần nhất đã được đối chiếu trực tiếp qua RPC.
+                    </p>
+                  ) : null}
                 </div>
               </article>
 
-              {/* 3. Card Lịch sử bản quyền */}
-              <article
-                className="modern-history-card"
-                aria-labelledby="history-title"
+              {/* Lịch sử bản quyền */}
+              <Section
+                actions={<StatusChip tone="neutral">{sortedEvents.length} sự kiện</StatusChip>}
+                description="Các thay đổi được ghi nhận trên Blockchain"
+                id="history-section"
+                title={
+                  <span className="pub-verify-history-title" id="history-title">
+                    <HistoryOutlined aria-hidden="true" />
+                    Lịch sử bản quyền
+                  </span>
+                }
               >
-                <header className="modern-history-header">
-                  <div className="modern-history-header-left">
-                    <HistoryOutlined
-                      className="modern-history-icon"
-                      aria-hidden="true"
-                    />
-                    <div>
-                      <h2 id="history-title" className="modern-history-title">
-                        Lịch sử bản quyền
-                      </h2>
-                      <p className="modern-history-subtitle">
-                        Các thay đổi được ghi nhận trên Blockchain
-                      </p>
-                    </div>
-                  </div>
-                  <div className="modern-history-pill">
-                    {sortedEvents.length} sự kiện
-                  </div>
-                </header>
-
                 {sortedEvents.length === 0 ? (
-                  <div className="modern-history-empty" role="status">
+                  <div className="pub-verify-history-empty" role="status">
                     <HistoryOutlined aria-hidden="true" />
                     <p>
-                      Chưa có sự kiện giao dịch nào được ghi nhận trên
-                      Blockchain cho License này.
+                      Chưa có sự kiện giao dịch nào được ghi nhận trên Blockchain cho License này.
                     </p>
                   </div>
                 ) : (
                   <ol
-                    className="modern-timeline"
                     aria-label="Dòng thời gian sự kiện Blockchain"
+                    className="pub-verify-timeline"
                   >
                     {sortedEvents.map((event, index) => {
                       const visual = eventVisualMeta(event.eventType);
                       const title = getEventTitle(event);
                       const description = getEventDescription(event);
                       const isExpanded = expandedEventId === event.id;
-                      const changes: PublicLicenseHistoryChangeDto[] =
-                        event.changes ?? [];
+                      const changes: PublicLicenseHistoryChangeDto[] = event.changes ?? [];
 
                       return (
                         <li
-                          key={event.id || `${event.eventType}-${index}`}
-                          className="modern-timeline-item"
+                          className="pub-verify-timeline-item"
                           data-testid="blockchain-timeline-item"
+                          key={event.id || `${event.eventType}-${index}`}
                         >
-                          <div className="modern-timeline-rail">
-                            <span
-                              className={`modern-timeline-node ${visual.toneClass}`}
-                            >
+                          <div className="pub-verify-timeline-rail">
+                            <span className={`pub-verify-node ${visual.toneClass}`}>
                               {visual.icon}
                             </span>
                             {index < sortedEvents.length - 1 ? (
-                              <span
-                                className="modern-timeline-line"
-                                aria-hidden="true"
-                              />
+                              <span aria-hidden="true" className="pub-verify-line" />
                             ) : null}
                           </div>
 
                           <div
-                            className={`modern-timeline-box ${
-                              isExpanded ? 'is-expanded' : ''
-                            }`}
-                            onClick={() =>
-                              setExpandedEventId((prev) =>
-                                prev === event.id ? null : event.id,
-                              )
-                            }
-                            role="button"
-                            tabIndex={0}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter' || e.key === ' ') {
-                                e.preventDefault();
+                            className={`pub-verify-event-card${isExpanded ? ' is-expanded' : ''}`}
+                          >
+                            <button
+                              aria-expanded={isExpanded}
+                              className="pub-verify-event-trigger"
+                              type="button"
+                              onClick={() =>
                                 setExpandedEventId((prev) =>
                                   prev === event.id ? null : event.id,
-                                );
+                                )
                               }
-                            }}
-                            aria-expanded={isExpanded}
-                          >
-                            <div className="modern-timeline-box-header">
-                              <h3 className="modern-timeline-box-title">
-                                {title}
-                              </h3>
-                              <span
-                                className="modern-timeline-box-chevron"
-                                aria-hidden="true"
-                              >
-                                {isExpanded ? (
-                                  <UpOutlined />
-                                ) : (
-                                  <DownOutlined />
-                                )}
-                              </span>
-                            </div>
-                            <time
-                              className="modern-timeline-box-time"
-                              dateTime={event.occurredAt}
                             >
-                              {formatDateTimeDotVi(event.occurredAt)}
-                            </time>
-                            <p className="modern-timeline-box-desc">
-                              {description}
-                            </p>
+                              <div className="pub-verify-event-head">
+                                <h3 className="pub-verify-event-title">{title}</h3>
+                                <span
+                                  aria-hidden="true"
+                                  className="pub-verify-event-chevron"
+                                >
+                                  {isExpanded ? <UpOutlined /> : <DownOutlined />}
+                                </span>
+                              </div>
+                              <time
+                                className="pub-verify-event-time"
+                                dateTime={event.occurredAt}
+                              >
+                                {formatDateTimeDotVi(event.occurredAt)}
+                              </time>
+                              <p className="pub-verify-event-desc">{description}</p>
+                            </button>
 
                             {isExpanded ? (
-                              <div
-                                className="modern-timeline-changes"
-                                onClick={(e) => e.stopPropagation()}
-                              >
+                              <div className="pub-verify-changes">
                                 {changes.length > 0 ? (
                                   changes.map((change) => (
                                     <div
+                                      className="pub-verify-change-row"
                                       key={`${event.id}-${change.field}`}
-                                      className="modern-change-row"
                                     >
-                                      <span className="modern-change-label">
+                                      <span className="pub-verify-change-label">
                                         {change.label}:
                                       </span>
-                                      <span className="modern-change-values">
+                                      <span className="pub-verify-change-values">
                                         {change.previousValue ? (
                                           <>
-                                            <span className="modern-change-prev">
+                                            <span className="pub-verify-change-prev">
                                               {formatChangeValue(
                                                 change.field,
                                                 change.previousValue,
                                               )}
                                             </span>
                                             <span
-                                              className="modern-change-arrow"
                                               aria-hidden="true"
+                                              className="pub-verify-change-arrow"
                                             >
                                               →
                                             </span>
                                           </>
                                         ) : null}
-                                        <strong className="modern-change-curr">
-                                          {formatChangeValue(
-                                            change.field,
-                                            change.currentValue,
-                                          )}
+                                        <strong className="pub-verify-change-curr">
+                                          {formatChangeValue(change.field, change.currentValue)}
                                         </strong>
                                       </span>
                                     </div>
                                   ))
                                 ) : (
-                                  <div className="modern-change-empty">
-                                    Không có thay đổi cấu hình bổ sung trong
-                                    sự kiện này.
+                                  <div className="pub-verify-change-empty">
+                                    Không có thay đổi cấu hình bổ sung trong sự kiện này.
                                   </div>
                                 )}
                               </div>
@@ -664,11 +722,12 @@ export function PublicVerificationScreen() {
                     })}
                   </ol>
                 )}
-              </article>
-            </>
+              </Section>
+            </div>
           ) : null}
         </section>
       </main>
+      <PublicFooter />
     </div>
   );
 }

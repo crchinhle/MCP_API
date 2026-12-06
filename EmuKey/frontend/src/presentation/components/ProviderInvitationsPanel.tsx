@@ -6,7 +6,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ApiRequestError, describeApiError, requestJson } from '../../application/auth/authContext';
 import { useProviderInvitations } from '../../application/auth/identityQueries';
 import type { InviteProviderDto, ProviderInvitationDto } from '../../infrastructure/api/generated/types.gen';
-import { FactList, StatusChip } from './WorkspacePrimitives';
+import { DataTableFrame, EmptyState, ErrorState, FormActions, KeyValueList, LoadingState, Section, StatusChip } from './WorkspacePrimitives';
 
 const invitationKey = ['identity', 'provider-invitations'] as const;
 const formatDate = (value: string | null) => value ? new Date(value).toLocaleString('vi-VN') : 'Chưa xác nhận';
@@ -41,32 +41,30 @@ export function ProviderInvitationsPanel({ open: controlledOpen, onOpenChange }:
     ? 'Lời mời đã lưu nhưng chưa xác nhận gửi email thành công. Hãy kiểm tra danh sách và gửi lại.'
     : describeApiError(invite.error, 'Không thể gửi lời mời. Vui lòng thử lại.');
 
-  return <section id="provider-invitations" tabIndex={-1} aria-label="Lời mời nhà cung cấp" className="workspace-card system-section spaced-card">
-    <div className="section-heading">
-      <h2 className="section-title">Lời mời nhà cung cấp</h2>
-      {controlledOpen === undefined ? <Button type="primary" onClick={() => { invite.reset(); form.resetFields(); setOpen(true); }}>Mời nhà cung cấp</Button> : null}
-    </div>
-    <p className="muted-copy">Nhà cung cấp tự thiết lập tài khoản và thông tin tổ chức. Gửi lại lời mời sẽ vô hiệu hóa liên kết cũ.</p>
+  return <section id="provider-invitations" tabIndex={-1} aria-label="Lời mời nhà cung cấp" className="provider-invitations-panel">
+    <Section title="Lời mời nhà cung cấp" description="Nhà cung cấp tự thiết lập tài khoản và thông tin tổ chức. Gửi lại lời mời sẽ vô hiệu hóa liên kết cũ."
+      actions={controlledOpen === undefined ? <Button type="primary" onClick={() => { invite.reset(); form.resetFields(); setOpen(true); }}>Mời nhà cung cấp</Button> : undefined}>
     {invite.isSuccess ? <Alert showIcon type="success" title={invite.data.sentAt ? 'Đã gửi email mời nhà cung cấp.' : 'Lời mời đã được tạo; chưa có xác nhận gửi email.'} /> : null}
-    {invite.isError && !open ? <Alert role="alert" showIcon type="error" title={error} /> : null}
-    {invitations.isError ? <Alert type="error" title="Không thể tải lời mời." action={<Button loading={invitations.isFetching} onClick={() => void invitations.refetch()}>Thử lại</Button>} /> : null}
-    {invitations.isPending ? <p role="status">Đang tải lời mời…</p> : invitations.data?.length ? <Table<ProviderInvitationDto> pagination={paginationTextControls} rowKey="id" dataSource={invitations.data} scroll={{ x: 740 }} columns={[
+    {invite.isError && !open ? <ErrorState message="" title={error} /> : null}
+    {invitations.isError ? <ErrorState message="" title="Không thể tải lời mời." action={<Button loading={invitations.isFetching} onClick={() => void invitations.refetch()}>Thử lại</Button>} /> : null}
+    {invitations.isPending ? <LoadingState variant="table" label="Đang tải lời mời…" /> : invitations.data?.length ? <DataTableFrame ariaLabel="Danh sách lời mời"><Table<ProviderInvitationDto> pagination={paginationTextControls} rowKey="id" dataSource={invitations.data} scroll={{ x: 760 }} columns={[
       { title: 'Email', dataIndex: 'email' },
-      { title: 'Ngày gửi', dataIndex: 'sentAt', render: formatDate },
-      { title: 'Hết hạn', dataIndex: 'expiresAt', render: formatDate },
+      { title: 'Ngày gửi', dataIndex: 'sentAt', render: (value: string | null) => <span className="provider-nowrap">{formatDate(value)}</span> },
+      { title: 'Hết hạn', dataIndex: 'expiresAt', render: (value: string | null) => <span className="provider-nowrap">{formatDate(value)}</span> },
       { title: 'Trạng thái', render: (_, row) => <StatusChip tone={row.status === 'ACCEPTED' ? 'success' : row.status === 'EXPIRED' ? 'neutral' : 'warning'}>{statusLabel(row)}</StatusChip> },
       { title: 'Thao tác', render: (_, row) => <div className="table-actions"><Button onClick={() => setSelectedId(row.id)}>Xem chi tiết</Button>{row.status !== 'ACCEPTED' ? <Button disabled={invite.isPending} onClick={() => { invite.reset(); submit({ email: row.email }); }}>Gửi lại lời mời</Button> : null}</div> },
-    ]} /> : !invitations.isError ? <p>Chưa có lời mời nhà cung cấp.</p> : null}
-    <Drawer className="system-drawer" title="Chi tiết lời mời" size={480} open={Boolean(selected)} onClose={() => setSelectedId(undefined)}>
-      {selected ? <FactList facts={[{ label: 'Email', value: selected.email }, { label: 'Trạng thái', value: statusLabel(selected) }, { label: 'Ngày tạo', value: formatDate(selected.createdAt) }, { label: 'Ngày gửi', value: formatDate(selected.sentAt) }, { label: 'Hết hạn', value: formatDate(selected.expiresAt) }]} /> : null}
+    ]} /></DataTableFrame> : !invitations.isError ? <EmptyState compact title="Chưa có lời mời nhà cung cấp." /> : null}
+    <Drawer className="system-drawer" title="Chi tiết lời mời" size="min(560px, 100vw)" open={Boolean(selected)} onClose={() => setSelectedId(undefined)}>
+      {selected ? <KeyValueList items={[{ label: 'Email', value: selected.email }, { label: 'Trạng thái', value: statusLabel(selected) }, { label: 'Ngày tạo', value: formatDate(selected.createdAt) }, { label: 'Ngày gửi', value: formatDate(selected.sentAt) }, { label: 'Hết hạn', value: formatDate(selected.expiresAt) }]} /> : null}
     </Drawer>
     <Modal className="provider-invitation-modal" title="Mời nhà cung cấp" width={480} open={open} footer={null} mask={{ closable: !invite.isPending }} closable={!invite.isPending} onCancel={cancel}>
       <p>Gửi lời mời để nhà cung cấp thiết lập tài khoản và thông tin tổ chức.</p>
       <Form form={form} name="invite-provider" layout="vertical" disabled={invite.isPending} onFinish={submit}>
-        {invite.isError ? <Alert showIcon role="alert" type="error" title={error} /> : null}
+        {invite.isError ? <ErrorState message="" title={error} /> : null}
         <Form.Item label="Email nhà cung cấp" name="email" extra="Người được mời sẽ nhận email hướng dẫn thiết lập tài khoản." rules={[{ required: true, message: 'Vui lòng nhập email nhà cung cấp.' }, { type: 'email', max: 254, message: 'Email chưa đúng định dạng.' }]} normalize={(value: string) => value.trim()}><Input autoComplete="email" inputMode="email" placeholder="name@company.com" maxLength={254} /></Form.Item>
-        <div className="provider-invitation-actions"><Button disabled={invite.isPending} onClick={cancel}>Hủy</Button><Button type="primary" htmlType="submit" loading={invite.isPending}>Gửi lời mời</Button></div>
+        <FormActions className="provider-invitation-actions"><Button disabled={invite.isPending} onClick={cancel}>Hủy</Button><Button type="primary" htmlType="submit" loading={invite.isPending}>Gửi lời mời</Button></FormActions>
       </Form>
     </Modal>
+    </Section>
   </section>;
 }

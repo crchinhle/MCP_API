@@ -1,0 +1,377 @@
+/* Group C: provider presentation only. Loaded after the shared foundation. */
+.provider-workspace {
+  display: grid;
+  gap: 24px;
+  min-width: 0;
+}
+.provider-workspace > .workspace-page-header { margin: 0; }
+.provider-workspace .workspace-page-header h1 { font-size: 32px; line-height: 1.2; }
+.provider-workspace .ui-section { box-shadow: none; margin: 0; }
+.provider-workspace .ui-section-header { align-items: center; }
+.provider-workspace .ui-section-heading h2 { margin: 0; font-size: 18px; line-height: 1.4; }
+.provider-workspace .ui-section-body { min-width: 0; }
+.provider-workspace .status-chip,
+.provider-invitations-panel .status-chip,
+.provider-license-drawer .status-chip,
+.provider-nowrap { white-space: nowrap; overflow-wrap: normal; font-variant-numeric: tabular-nums; }
+.provider-workspace .ant-table-cell { padding: 16px; vertical-align: middle; overflow-wrap: normal; }
+.provider-workspace .ant-table-thead > tr > th { font-size: 14px; font-weight: 500; }
+.provider-workspace .ant-table-cell small { display: block; margin-top: 4px; font-size: 13px; color: var(--text-secondary); }
+.provider-workspace .ant-table-cell :is(.money-value, .code-value, .status-chip) { white-space: nowrap; }
+.provider-workspace .ant-pagination,
+.provider-invitations-panel .ant-pagination { flex-wrap: nowrap; max-width: 100%; overflow-x: auto; padding-block: 4px; }
+.provider-workspace .ant-btn,
+.provider-invitations-panel .ant-btn,
+.provider-license-drawer .ant-btn,
+.provider-catalog-modal .ant-btn { min-height: 44px; }
+.provider-workspace .ant-table-cell .ant-btn { height: 36px; min-height: 36px; }
+.provider-workspace .ui-filter-bar-controls { align-items: flex-start; }
+.provider-workspace .ui-filter-bar-controls > .ant-select { min-width: 180px; }
+.provider-workspace :is(button, a, summary, input, textarea, [tabindex]):focus-visible,
+.provider-license-drawer :is(button, a, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+/* Dashboard: equal metric cards and a connected action list. */
+.provider-dashboard-screen .provider-summary-metrics { gap: 16px; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.provider-dashboard-screen .ui-stat-card { padding: 24px; min-height: 0; }
+.provider-dashboard-screen .ui-stat-card-top { align-items: flex-start; }
+.provider-dashboard-screen .ui-stat-card-label { font-size: 14px; line-height: 1.5; }
+.provider-dashboard-screen .ui-stat-card-footer { margin-top: auto; padding-top: 8px; }
+.provider-dashboard-screen .ui-stat-card-footer a { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; font-size: 14px; }
+.provider-dashboard-screen .ui-stat-card-value strong { font-weight: 600; }
+.provider-dashboard-screen .ui-stat-card .ant-alert {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  align-items: start;
+  gap: 12px;
+  padding: 12px;
+}
+.provider-dashboard-screen .ui-stat-card .ant-alert-icon { margin: 0; grid-column: 1; }
+.provider-dashboard-screen .ui-stat-card .ant-alert-section { grid-column: 2; min-width: 0; }
+.provider-dashboard-screen .ui-stat-card .ant-alert-actions { grid-column: 2; justify-self: start; margin: 0; }
+.provider-dashboard-screen .ui-stat-card :is(.ant-alert-title, .ant-alert-description) { font-size: 14px; line-height: 1.5; overflow-wrap: normal; word-break: normal; }
+.provider-workspace .ui-error-state + .ui-error-state { margin-top: 12px; }
+.provider-task-list { list-style: none; margin: 0; padding: 0; }
+.provider-task-list > li { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; align-items: center; gap: 16px; padding-block: 20px; }
+.provider-task-list > li:first-child { padding-top: 0; }
+.provider-task-list > li:last-child { padding-bottom: 0; }
+.provider-task-list > li + li { border-top: 1px solid var(--border); }
+.provider-task-list h3 { margin: 0 0 4px; font-size: 16px; font-weight: 600; line-height: 1.5; }
+.provider-task-list strong { font-size: 14px; font-weight: 500; }
+.provider-task-list p { margin: 4px 0 0; font-size: 14px; color: var(--text-secondary); }
+.provider-task-list .ui-loading-state { grid-column: 1 / -1; }
+.provider-task-icon { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 12px; color: var(--primary-text); background: var(--primary-surface); font-size: 20px; }
+.provider-action-link { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 8px 16px; border: 1px solid var(--control); border-radius: 10px; color: var(--link); font-size: 14px; font-weight: 500; white-space: nowrap; }
+.provider-action-link:hover { border-color: var(--primary); background: var(--primary-surface); }
+.provider-dashboard-screen a.provider-action-link--primary { background: var(--primary); color: var(--on-primary); border-color: var(--primary); }
+.provider-dashboard-screen a.provider-action-link--primary:hover { background: var(--primary-hover); color: var(--on-primary); }
+.provider-recent-frame .provider-recent-table { width: 100%; min-width: 640px; }
+.provider-recent-frame .provider-recent-table :is(th, td) { padding: 16px; overflow-wrap: normal; }
+.provider-recent-frame .provider-recent-table th { font-size: 14px; background: var(--canvas); color: var(--text-secondary); font-weight: 500; text-align: left; }
+.provider-recent-frame .provider-recent-date { white-space: nowrap; }
+.provider-recent-frame .provider-recent-action a { min-height: 44px; white-space: nowrap; }
+/* C-R8: "Xem chi tiết" in the table is a 36px secondary action, like the buttons in other provider tables. */
+.provider-recent-frame .provider-recent-action a.provider-action-link--table { min-height: 36px; padding: 6px 12px; gap: 8px; font-size: 14px; }
+.provider-recent-frame .provider-recent-table th:nth-child(1) { width: 15%; }
+.provider-recent-frame .provider-recent-table th:nth-child(3) { width: 22%; }
+
+/* Catalog, forms and document upload. */
+.provider-product-link.ant-btn-link,
+.provider-document-link.ant-btn-link { padding-inline: 0; height: auto; min-height: 44px; text-decoration: underline; text-underline-offset: 4px; font-weight: 600; white-space: normal; text-align: left; }
+.provider-product-link > span,
+.provider-document-link > span { white-space: normal; }
+.provider-list-label { margin: 0 0 16px; font-size: 16px; }
+.provider-product-detail { display: grid; gap: 16px; min-width: 0; }
+.provider-product-detail > h2,
+.provider-product-detail > p { margin: 0; }
+.provider-catalog-modal .ant-modal-body,
+.knowledge-upload-modal .ant-modal-body { max-height: calc(100dvh - 240px); overflow-y: auto; padding-right: 4px; }
+.provider-catalog-modal .ui-form-section,
+.knowledge-upload-modal .ui-form-section { grid-template-columns: minmax(140px, 1fr) minmax(0, 2fr); gap: 24px; }
+.provider-catalog-modal .ui-form-section-intro h2,
+.knowledge-upload-modal .ui-form-section-intro h2 { font-size: 18px; }
+.provider-catalog-modal .ui-form-actions { margin-top: 0; }
+.provider-catalog-modal .ui-form-actions--sticky,
+.knowledge-upload-modal .ui-form-actions--sticky { margin: 0; padding: 12px 0 0; border-radius: 0; }
+.provider-catalog-modal .form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.provider-catalog-modal .ui-form-section-fields,
+.provider-knowledge-upload .ui-form-section-fields { min-width: 0; }
+.provider-knowledge-upload .ui-form-section-fields { display: grid; gap: 24px; }
+/* C-R14: visible field labels in the document upload modal (replaces inline styles). */
+.provider-field-label { display: block; margin-bottom: 8px; color: var(--text); font-size: 14px; font-weight: 500; line-height: 20px; }
+.provider-field-required { color: var(--error-text); }
+.provider-field-control { width: 100%; }
+/* C-R6: explain why a primary action is disabled. */
+.provider-action-hint { margin: 0; color: var(--text-secondary); font-size: 14px; line-height: 20px; }
+.provider-integration-panel .provider-action-hint { margin-top: 16px; }
+.knowledge-upload-modal .ui-form-actions .provider-action-hint { flex: 1 1 200px; margin-right: auto; text-align: left; }
+.provider-selected-file { display: block; margin-top: 12px; overflow-wrap: anywhere; font-size: 14px; }
+.provider-onboarding .ui-form-section { grid-template-columns: minmax(0, 1fr); gap: 16px; padding-block: 24px; }
+.provider-onboarding .ui-form-section-intro h2 { font-size: 18px; margin: 0; }
+.provider-onboarding .ui-form-actions { margin-top: 16px; }
+
+/* Licenses: bounded status notes, consistent actions, readable device cards. */
+.provider-licenses-screen .provider-license-toolbar { margin-bottom: 16px; }
+.provider-license-summary-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 16px;
+  padding: 10px 14px;
+  margin-bottom: 16px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--canvas);
+}
+.provider-license-summary-bar .provider-license-results {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.provider-license-summary-bar .provider-license-results--primary {
+  color: var(--text);
+  font-weight: 600;
+}
+.provider-license-summary-bar .provider-license-results--secondary {
+  color: var(--text-secondary);
+  font-weight: 400;
+}
+.provider-license-toolbar .ui-filter-bar-controls { width: 100%; }
+.provider-license-toolbar .provider-license-search { flex: 1 1 280px; min-width: 0; }
+.provider-license-advanced { flex: 0 1 240px; }
+.provider-license-advanced summary { width: 100%; justify-content: center; border-color: var(--control); border-radius: 10px; }
+.provider-license-table .provider-license-actions { gap: 8px; }
+.provider-license-status-note { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: help; }
+.provider-license-status-note > span { display: block; overflow: hidden; text-overflow: ellipsis; }
+.provider-license-status-note .provider-license-handoff-label { color: var(--text-secondary); font-size: 13px; font-weight: 400; }
+.provider-license-table .provider-license-status { width: 100%; }
+.provider-license-table .provider-license-devices { display: inline-flex; flex-direction: column; align-items: flex-start; justify-content: center; min-height: 36px; font-weight: 600; }
+.provider-license-device-unknown { color: var(--text-secondary); font-size: 13px; font-weight: 400; line-height: 1.4; white-space: nowrap; }
+.provider-license-table .ant-table-tbody > tr > td { height: auto; }
+.provider-license-id-button { min-height: 44px; }
+.provider-license-id .code-value-text { font-size: 13px; }
+.provider-license-product { display: inline-flex; align-items: center; color: var(--link); min-height: 36px; text-decoration: underline; text-underline-offset: 4px; }
+.provider-license-pagination { justify-content: flex-end; }
+.provider-license-mobile-list { border: 0; background: transparent; display: grid; gap: 12px; }
+.provider-license-mobile-list > li { border: 1px solid var(--border); border-radius: 16px; padding: 14px 16px; gap: 10px; background: var(--surface); }
+.provider-license-mobile-list .provider-license-product { min-height: 44px; font-size: 16px; line-height: 1.35; }
+.provider-license-card-sub { display: grid; gap: 4px; min-width: 0; }
+.provider-license-card-sub .provider-license-id-button { min-height: 36px; display: inline-flex; align-items: center; }
+/* C-R2: keep "—/1" and "Chưa xác định" apart in the mobile card. */
+.provider-license-mobile-list .provider-license-devices { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 6px; font-weight: 600; }
+.provider-license-mobile-list > li + li { border: 1px solid var(--border); }
+.provider-license-mobile-list .provider-license-status-note { white-space: normal; }
+.provider-license-mobile-list .provider-license-actions { padding-top: 10px; border-top: 1px solid var(--border); gap: 8px; }
+.provider-license-mobile-list .provider-license-actions > .ant-btn:first-child { flex: 1; }
+.provider-license-drawer .ant-drawer-body { background: var(--canvas); padding: 24px; }
+.provider-license-drawer-header { padding: 0 0 24px; gap: 8px; }
+.provider-license-drawer-header h2 { font-size: 24px; line-height: 1.3; }
+.provider-license-drawer-header p { margin: 0; color: var(--text-secondary); }
+.provider-license-drawer .provider-license-section { margin-top: 16px; border: 1px solid var(--border); padding: 20px; box-shadow: none; }
+.provider-license-drawer .ui-section-heading h2 { font-size: 18px; margin: 0; }
+.provider-license-drawer .ui-section-header { margin-bottom: 16px; }
+.provider-license-drawer .kv-list-value { min-width: 0; }
+.provider-drawer-verify-link { display: inline-flex; align-items: center; min-height: 44px; font-weight: 500; }
+.provider-license-technical summary { display: inline-flex; align-items: center; min-height: 44px; }
+.provider-license-drawer .provider-license-technical .code-value-text { font-size: 13px; }
+.provider-device-list { display: grid; gap: 12px; min-width: 0; }
+.provider-device-card { border: 1px solid var(--border); border-radius: 12px; padding: 16px; background: var(--surface); min-width: 0; }
+.provider-device-card > p:first-child { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; justify-content: space-between; margin-top: 0; }
+.provider-device-name { display: inline-flex; align-items: center; gap: 8px; overflow-wrap: anywhere; min-width: 0; font-weight: 600; }
+.provider-device-card .provider-license-meta { margin: 8px 0 0; font-size: 13px; }
+.provider-handoff-notice { margin-block: 12px; }
+
+/* Operations uses the existing shared payment component; styles stay inside C's owner. */
+.provider-operations-screen > .ant-tabs { margin: 0; }
+.provider-operations-screen > div { min-width: 0; }
+.provider-operations-screen .ant-tabs-nav { margin: 0; }
+.provider-integration-workspace { display: grid; gap: 24px; min-width: 0; }
+.provider-connection-status { margin: 0 0 24px; color: var(--text-secondary); font-size: 14px; }
+.provider-integration-panel .ui-form-actions { gap: 12px; }
+.provider-integration-panel .ui-form-section { grid-template-columns: minmax(160px, 1fr) minmax(0, 2fr); }
+/* C-R5: checkbox aligned with the first line of a multi-line label; no empty gap before the action bar. */
+.provider-integration-panel .ant-checkbox-wrapper { align-items: flex-start; line-height: 1.5; }
+.provider-integration-panel .ant-checkbox { align-self: flex-start; margin-top: 4px; }
+.provider-integration-panel .ui-form-section-fields > .ant-form-item:last-child { margin-bottom: 0; }
+.provider-integration-panel .ui-form-section:last-of-type { padding-bottom: 8px; }
+.provider-integration-panel .ui-form-actions { margin-top: 0; padding-top: 16px; }
+.provider-integration-status { margin: 12px 0 0; color: var(--success-text); font-size: 14px; font-weight: 500; }
+.provider-delivery-panel .ui-filter-bar { margin-bottom: 20px; }
+.provider-delivery-pagination { display: flex; justify-content: flex-end; margin-top: 20px; }
+.provider-payment-history .buyer-history-section { padding: 0; border: 0; border-radius: 0; }
+.provider-payment-history .inline-filter { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 20px; }
+.provider-payment-history .inline-filter > .ant-input-search { flex: 1 1 280px; min-width: 0; }
+.provider-payment-history .inline-filter > .ant-picker-range { flex: 1 1 320px; min-width: 280px; }
+.provider-payment-history .ant-picker-range .ant-picker-input { min-width: 100px; }
+.provider-payment-history .operations-card { border: 0; padding: 0; margin: 0; box-shadow: none; }
+.provider-payment-history .ant-table-cell:nth-child(1),
+.provider-payment-history .ant-table-cell:nth-child(3),
+.provider-payment-history .ant-table-cell:nth-child(4) { white-space: nowrap; }
+.provider-payment-history .ant-table-cell:nth-child(3) { font-variant-numeric: tabular-nums; }
+.provider-payment-history .ant-table-cell small { display: block; margin-top: 4px; }
+.provider-payment-history .ant-table-content { border: 1px solid var(--border); border-radius: 12px; }
+.provider-invitations-panel .ui-section { box-shadow: none; }
+.provider-invitations-panel .ant-table-cell { padding: 16px; }
+
+/* Knowledge content and citations also appear in the system console and buyer help. */
+.knowledge-screen .document-list { padding: 24px; }
+.knowledge-screen .ant-tag { white-space: nowrap; font-size: 13px; }
+.provider-tag-list { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.provider-tag-list--drawer { gap: 8px; margin: 0 0 12px; }
+/* D-R16: visible filter labels (shared .ops-filter-field) and room for the assistant button on the review page. */
+.knowledge-screen .ops-filter-field .ant-input-search { width: 100%; }
+.knowledge-screen--review { padding-bottom: 96px; }
+
+/* C-R3: card lists replacing wide tables below 768px. Every table field stays in the card. */
+.provider-card-list { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; }
+.provider-card { display: grid; gap: 10px; min-width: 0; padding: 14px 16px; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); }
+.provider-card-head { display: grid; gap: 4px; justify-items: start; min-width: 0; }
+.provider-card-head--split {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px 12px;
+}
+.provider-card-head-main { min-width: 0; flex: 1 1 160px; }
+.provider-card-title { font-size: 16px; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+.provider-card-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 12px;
+  margin: 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+.provider-card-grid > div { display: grid; gap: 2px; min-width: 0; align-content: start; }
+.provider-card-grid-full { grid-column: 1 / -1; }
+.provider-card-grid-inline {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+.provider-card-grid dt {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+.provider-card-grid dd {
+  margin: 0;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.45;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.provider-card-kv .kv-list-value { min-width: 0; }
+.provider-card-actions { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 10px; border-top: 1px solid var(--border); }
+.provider-card-actions > .table-actions { display: flex; flex-wrap: wrap; gap: 8px; width: 100%; }
+.provider-card-actions :is(.ant-btn, .provider-action-link) { flex: 1 1 auto; min-height: 44px; }
+.provider-card-pagination { display: flex; justify-content: center; margin-top: 16px; }
+/* C-R12: product/document name buttons: 36px inside tables, 44px in mobile cards. */
+.provider-workspace .ant-table-cell .ant-btn.ant-btn-link:is(.provider-product-link, .provider-document-link) { height: auto; min-height: 36px; }
+.provider-card :is(.provider-product-link, .provider-document-link).ant-btn-link { min-height: 44px; }
+.provider-document-identity { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 16px; }
+.provider-document-summary { padding: 16px; margin-bottom: 24px; border: 1px solid var(--border); border-radius: 12px; background: var(--canvas); }
+.knowledge-document-drawer .document-content { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.7; }
+.knowledge-document-drawer .ant-drawer-body { min-width: 0; }
+.knowledge-citations > div { padding: 12px; border: 1px solid var(--border); border-radius: 12px; }
+.knowledge-citations .ant-btn { min-height: 44px; height: auto; white-space: normal; text-align: left; justify-content: flex-start; width: 100%; }
+.knowledge-citations .ant-btn > span:last-child { white-space: normal; overflow-wrap: anywhere; }
+.knowledge-citations summary { min-height: 44px; padding-block: 12px; font-size: 13px; }
+
+@media (max-width: 1439px) {
+  .provider-workspace .data-table-frame.is-overflowing::after,
+  .provider-invitations-panel .data-table-frame.is-overflowing::after {
+    content: 'Cuộn ngang để xem đầy đủ các cột →';
+    position: sticky;
+    left: 0;
+    display: block;
+    width: 100%;
+    box-sizing: border-box;
+    padding: 12px;
+    border-top: 1px solid var(--border);
+    background: var(--canvas);
+    color: var(--text-secondary);
+    font-size: 13px;
+    line-height: 20px;
+    text-align: right;
+    white-space: nowrap;
+  }
+}
+@media (min-width: 768px) {
+  /* Restore horizontal wrapping filters at 768px tablet (styles.css stacks at max-width: 768px). */
+  .provider-workspace .ui-filter-bar { flex-direction: row; flex-wrap: wrap; align-items: flex-start; }
+  .provider-workspace .ui-filter-bar-controls > .ant-input-search,
+  .provider-workspace .ui-filter-bar-controls > .ant-input-affix-wrapper { flex: 1 1 240px; width: auto; }
+  .provider-workspace .ui-filter-bar-controls > .ant-select { flex: 0 1 200px; width: auto; min-width: 160px; }
+}
+@media (min-width: 768px) and (max-width: 1023px) {
+  /* Keep 4-5 column provider tables fitting cleanly on 768px tablet without clipping actions. */
+  .provider-workspace .ant-table-cell { padding: 12px 10px; }
+  .provider-recent-frame .provider-recent-table { min-width: 0; }
+  .provider-recent-frame .provider-recent-table :is(th, td) { padding: 12px 8px; }
+  .provider-license-table .ant-table-thead > tr > th,
+  .provider-license-table .ant-table-tbody > tr > td { padding: 12px 8px; }
+  .provider-recent-frame .provider-recent-table th:nth-child(1) { width: 96px; }
+  .provider-recent-frame .provider-recent-table th:nth-child(2) { width: auto; }
+  .provider-recent-frame .provider-recent-table th:nth-child(3) { width: 136px; }
+  .provider-recent-frame .provider-recent-table th:nth-child(4) { width: 156px; }
+  .provider-recent-frame .provider-recent-table th:nth-child(5) { width: 128px; }
+  .provider-recent-frame .provider-recent-action { text-align: right; }
+}
+@media (min-width: 768px) and (max-width: 1279px) {
+  .provider-dashboard-screen .provider-summary-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .provider-task-list > li { grid-template-columns: 44px minmax(0, 1fr); }
+  .provider-task-list .provider-action-link { grid-column: 2; justify-self: start; }
+}
+@media (max-width: 991px) {
+  .provider-catalog-modal .ui-form-section,
+  .knowledge-upload-modal .ui-form-section,
+  .provider-integration-panel .ui-form-section { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+}
+@media (max-width: 767px) {
+  .provider-workspace .ui-error-state .ant-alert { display: grid; grid-template-columns: 24px minmax(0, 1fr); align-items: start; gap: 12px; }
+  .provider-workspace .ui-error-state .ant-alert-icon { grid-column: 1; margin: 0; }
+  .provider-workspace .ui-error-state .ant-alert-section { grid-column: 2; min-width: 0; }
+  .provider-workspace .ui-error-state .ant-alert-actions { grid-column: 2; justify-self: start; margin: 0; }
+  .provider-catalog-modal,
+  .knowledge-upload-modal { top: 24px; padding-bottom: 24px; max-width: calc(100vw - 32px); }
+  .provider-workspace .workspace-page-header h1 { font-size: 28px; }
+  .provider-dashboard-screen .provider-summary-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  /* C-R4: the shared payment history Section keeps its own padding: 0. */
+  .provider-workspace .ui-section:not(.buyer-history-section) { padding: 16px; }
+  .provider-workspace .ui-filter-bar-controls > * { width: 100%; flex-basis: 100%; min-width: 0; }
+  .provider-license-advanced { width: 100%; }
+  .provider-task-list > li { grid-template-columns: 44px minmax(0, 1fr); align-items: start; gap: 12px; }
+  .provider-task-list .provider-action-link { grid-column: 1 / -1; }
+  .provider-license-pagination { justify-content: center; }
+  .provider-catalog-modal .form-grid { grid-template-columns: minmax(0, 1fr); }
+  .provider-catalog-modal .ant-modal-body,
+  .knowledge-upload-modal .ant-modal-body { max-height: calc(100dvh - 200px); }
+  .provider-integration-panel .ui-form-actions { display: grid; grid-template-columns: minmax(0, 1fr); }
+  .provider-integration-panel .ui-form-actions .ant-btn { width: 100%; }
+  .provider-license-drawer .ant-drawer-body { padding: 16px; }
+  .provider-license-drawer .ant-drawer-close { min-height: 44px; min-width: 44px; }
+  .provider-license-drawer .provider-license-section { padding: 16px; }
+  .provider-payment-history .inline-filter > * { width: 100%; flex-basis: 100%; min-width: 0; }
+  .provider-payment-history .inline-filter > .ant-picker-range { min-width: 0; }
+  /* Override the legacy dashboard's mobile table display so every header stays available. */
+  .provider-recent-frame .provider-recent-table { display: table; min-width: 980px; }
+  .provider-recent-frame .provider-recent-table thead { display: table-header-group; position: static; width: auto; height: auto; clip-path: none; overflow: visible; }
+  .provider-recent-frame .provider-recent-table tbody { display: table-row-group; }
+  .provider-recent-frame .provider-recent-table tbody tr { display: table-row; }
+  .provider-recent-frame .provider-recent-table td { display: table-cell; }
+  .provider-recent-frame .provider-recent-date::before { content: none; }
+}
+@media (max-width: 380px) {
+  .provider-dashboard-screen .provider-summary-metrics { gap: 12px; }
+  .provider-dashboard-screen .ui-stat-card { padding: 16px; }
+}

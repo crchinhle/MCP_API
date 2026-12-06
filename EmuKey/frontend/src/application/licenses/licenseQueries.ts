@@ -145,7 +145,7 @@ export function providerFinalityLabel(finality: string): string {
 
 export type ProviderLifecycleAction = 'SUSPEND_LICENSE' | 'RESUME_LICENSE' | 'REVOKE_LICENSE';
 export const providerActionLabels: Record<ProviderLifecycleAction, string> = {
-  SUSPEND_LICENSE: 'Tạm ngưng', RESUME_LICENSE: 'Tiếp tục', REVOKE_LICENSE: 'Thu hồi',
+  SUSPEND_LICENSE: 'Tạm ngưng', RESUME_LICENSE: 'Khôi phục', REVOKE_LICENSE: 'Thu hồi',
 };
 
 export function providerLicenseActions(license: LicenseProjectionDto): ProviderLifecycleAction[] {
@@ -273,15 +273,61 @@ export function useRemoveProviderDevice(scope: 'provider' | 'customer' = 'provid
   });
 }
 
+export interface LicenseLifecycleHistoryItem {
+  commandId: string;
+  action: ProviderLifecycleAction;
+  reason: string | null;
+  actorUserId: string | null;
+  actorName: string | null;
+  requestedAt: string;
+  status:
+    | 'PENDING'
+    | 'SUBMITTED'
+    | 'SUBMITTED_UNKNOWN'
+    | 'CONFIRMED'
+    | 'RETRYABLE_FAILED'
+    | 'DEAD_LETTER'
+    | 'ABANDONED'
+    | 'SUPERSEDED';
+  confirmedAt: string | null;
+  transactionHash: string | null;
+}
+
+export function useLicenseLifecycleHistory(licenseId: string | undefined) {
+  return useQuery({
+    enabled: Boolean(licenseId),
+    queryKey: ['licenses', 'lifecycle-history', licenseId],
+    queryFn: () =>
+      requestJson<LicenseLifecycleHistoryItem[]>(
+        `/licenses/${encodeURIComponent(licenseId!)}/lifecycle-history`,
+      ),
+  });
+}
+
 export function useLicenseLifecycle() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ licenseId, command, reason }: { licenseId: string; command: 'SUSPEND_LICENSE' | 'RESUME_LICENSE' | 'REVOKE_LICENSE'; reason?: string }) =>
+    mutationFn: ({
+      licenseId,
+      command,
+      reason,
+      confirmed,
+    }: {
+      licenseId: string;
+      command: ProviderLifecycleAction;
+      reason: string;
+      confirmed: true;
+    }) =>
       requestJson<Phase6CommandDto>(`/licenses/${encodeURIComponent(licenseId)}/lifecycle`, {
-        body: JSON.stringify({ command, ...(reason ? { reason } : {}) }),
+        body: JSON.stringify({ command, reason, confirmed }),
         method: 'POST',
       }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['licenses', 'provider'] }),
+    onSuccess: (_data, variables) => {
+      void queryClient.invalidateQueries({ queryKey: ['licenses', 'provider'] });
+      void queryClient.invalidateQueries({
+        queryKey: ['licenses', 'lifecycle-history', variables.licenseId],
+      });
+    },
   });
 }
 

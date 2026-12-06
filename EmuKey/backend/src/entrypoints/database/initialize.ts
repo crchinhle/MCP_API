@@ -8,6 +8,7 @@ import {
   withDatabase,
 } from '../../platform/database/database-cli.js';
 import { verifyBaselineDatabase } from '../../platform/database/verify-baseline-database.js';
+import { enqueueFreshDemoIssues } from '../../platform/database/seed-license-issuance.js';
 
 const schemaPath = resolve(process.cwd(), 'database', 'schema.sql');
 const { values } = parseArgs({ options: { demo: { type: 'boolean', default: false }, 'allow-destructive': { type: 'boolean', default: false } } });
@@ -25,6 +26,7 @@ await withDatabase(async (database) => {
     if (existing.rows.length && !values['allow-destructive']) throw new Error('Database is not empty; explicitly pass --allow-destructive to recreate the public schema and discard its data.');
     if (values.demo) await database.query("SET LOCAL emukey.seed_environment='development'");
     await database.query(schema);
+    if (values.demo) await enqueueFreshDemoIssues(database);
     const report = await verifyBaselineDatabase(database);
     if (!report.matchesBaseline) {
       throw new Error(`Initialized database does not match baseline: ${JSON.stringify(report)}`);

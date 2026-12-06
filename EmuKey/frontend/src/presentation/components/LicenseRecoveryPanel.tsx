@@ -1,14 +1,27 @@
-import { LoadingOverlay } from './WorkspacePrimitives';
+import { useQueryClient } from '@tanstack/react-query';
 import { Alert, Button, Input, Popconfirm } from 'antd';
 import { useEffect, useState } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+
 import {
-  activationKeyErrorLabel, providerLicenseReady, usePhase6Command, useRecoverActivationKey,
-  useRequestLicensingActionVerification, useRetrieveActivationKey,
+  activationKeyErrorLabel,
+  providerLicenseReady,
+  usePhase6Command,
+  useRecoverActivationKey,
+  useRequestLicensingActionVerification,
+  useRetrieveActivationKey,
 } from '../../application/licenses/licenseQueries';
 import type { LicenseProjectionDto } from '../../infrastructure/api/generated';
+import { FormActions, LoadingOverlay, Section } from './WorkspacePrimitives';
 
-export function LicenseRecoveryPanel({ license, initialToken, commandId, onRecoveryAccepted, onKey, onViewKey, licenseRefreshing }: {
+export function LicenseRecoveryPanel({
+  license,
+  initialToken,
+  commandId,
+  onRecoveryAccepted,
+  onKey,
+  onViewKey,
+  licenseRefreshing,
+}: {
   readonly license: LicenseProjectionDto;
   readonly initialToken: string;
   readonly commandId: string | undefined;
@@ -29,6 +42,7 @@ export function LicenseRecoveryPanel({ license, initialToken, commandId, onRecov
   const queryClient = useQueryClient();
   const commandStatus = status.data?.status;
   const confirmed = commandStatus === 'CONFIRMED';
+
   useEffect(() => {
     if (confirmed) void queryClient.invalidateQueries({ queryKey: ['licenses'], exact: true });
   }, [confirmed, queryClient]);
@@ -36,10 +50,14 @@ export function LicenseRecoveryPanel({ license, initialToken, commandId, onRecov
   const token = initialToken || code.trim();
   const confirmVisible = Boolean(initialToken) || enterCode || email.isSuccess;
   const requestEmail = () => email.mutate({ licenseId, action: 'KEY_RECOVERY' });
+
   const submit = async () => {
     setError('');
     try {
-      const result = await recover.mutateAsync({ licenseId, input: { actionToken: token, currentPassword: password } });
+      const result = await recover.mutateAsync({
+        licenseId,
+        input: { actionToken: token, currentPassword: password },
+      });
       onRecoveryAccepted(result.licenseId, result.commandId);
       setPassword('');
       setCode('');
@@ -54,15 +72,28 @@ export function LicenseRecoveryPanel({ license, initialToken, commandId, onRecov
     let action;
     const providerReady = providerLicenseReady(license);
     const viewKey = confirmed ? onViewKey : undefined;
-    const canReceive = confirmed && providerReady && Boolean(license.activationKeyAvailable) && !licenseRefreshing;
+    const canReceive =
+      confirmed && providerReady && Boolean(license.activationKeyAvailable) && !licenseRefreshing;
+
     if (status.isError) {
       tone = 'error';
       title = 'Không thể tải trạng thái yêu cầu';
-      action = <Button size="small" onClick={() => void status.refetch()}>Thử lại</Button>;
-    } else if (['DEAD_LETTER', 'ABANDONED', 'SUPERSEDED'].includes(commandStatus ?? '') || (confirmed && license.providerDeliveryStatus === 'FAILED')) {
+      action = (
+        <Button size="small" onClick={() => void status.refetch()}>
+          Thử lại
+        </Button>
+      );
+    } else if (
+      ['DEAD_LETTER', 'ABANDONED', 'SUPERSEDED'].includes(commandStatus ?? '') ||
+      (confirmed && license.providerDeliveryStatus === 'FAILED')
+    ) {
       tone = 'warning';
       title = 'Yêu cầu khôi phục cần hỗ trợ';
-      action = <Button size="small" href={`/buyer/support?licenseId=${encodeURIComponent(licenseId)}`}>Liên hệ hỗ trợ</Button>;
+      action = (
+        <Button size="small" href={`/buyer/support?licenseId=${encodeURIComponent(licenseId)}`}>
+          Liên hệ hỗ trợ
+        </Button>
+      );
     } else if (confirmed) {
       if (viewKey || canReceive) {
         tone = retrieve.isError ? 'error' : 'success';
@@ -77,48 +108,129 @@ export function LicenseRecoveryPanel({ license, initialToken, commandId, onRecov
     } else if (commandStatus === 'RETRYABLE_FAILED') {
       title = 'Đang thử lại yêu cầu';
     }
+
     return (
-      <section className="buyer-license-action-panel buyer-license-recovery" aria-label="Khôi phục mã bản quyền">
-        <Alert showIcon type={tone} title={title} action={action} />
-        {!action && viewKey ? <Button type="primary" onClick={viewKey}>Xem mã mới</Button> : !action && canReceive ? (
-          <Button type="primary" loading={retrieve.isPending} onClick={() => retrieve.mutate({ id: licenseId }, {
-            onSuccess: (result) => onKey(licenseId, result.activationKey, result.keyVersion),
-          })}>Nhận mã khôi phục</Button>
-        ) : null}
-        <LoadingOverlay active={retrieve.isPending} label="Đang nhận mã khôi phục" />
-      </section>
+      <Section
+        padding="compact"
+        className="buyer-license-action-panel buyer-license-recovery"
+        ariaLabel="Khôi phục mã bản quyền"
+      >
+        <div className="buyer-license-recovery-stack">
+          <Alert showIcon type={tone} title={title} action={action} />
+          {!action && viewKey ? (
+            <Button type="primary" onClick={viewKey}>
+              Xem mã mới
+            </Button>
+          ) : !action && canReceive ? (
+            <Button
+              type="primary"
+              loading={retrieve.isPending}
+              onClick={() =>
+                retrieve.mutate(
+                  { id: licenseId },
+                  {
+                    onSuccess: (result) =>
+                      onKey(licenseId, result.activationKey, result.keyVersion),
+                  },
+                )
+              }
+            >
+              Nhận mã khôi phục
+            </Button>
+          ) : null}
+          <LoadingOverlay active={retrieve.isPending} label="Đang nhận mã khôi phục" />
+        </div>
+      </Section>
     );
   }
 
   return (
-    <section className="buyer-license-action-panel buyer-license-recovery" aria-label="Khôi phục mã bản quyền">
-      {!initialToken ? <>
-        <h3>Khôi phục mã bị mất</h3>
-        {email.isSuccess ? <p role="status">Đã gửi email. Mở liên kết hoặc nhập mã bên dưới.</p> : (
-          <div className="workspace-actions">
-            <Button loading={email.isPending} onClick={requestEmail}>Gửi email khôi phục</Button>
-            {!enterCode ? <Button type="link" onClick={() => setEnterCode(true)}>Nhập mã từ email</Button> : null}
+    <Section
+      padding="compact"
+      className="buyer-license-action-panel buyer-license-recovery"
+      ariaLabel="Khôi phục mã bản quyền"
+    >
+      <div className="buyer-license-recovery-stack">
+        {!initialToken ? (
+          <>
+            <div className="buyer-license-recovery-header">
+              <h3 className="heading-display">Khôi phục mã bị mất</h3>
+              <p className="buyer-license-recovery-desc">
+                Yêu cầu cấp mã mới qua email xác nhận. Mã cũ sẽ hết hiệu lực sau khi hoàn tất.
+              </p>
+            </div>
+            {email.isSuccess ? (
+              <p className="buyer-license-recovery-status" role="status">
+                Đã gửi email. Mở liên kết hoặc nhập mã bên dưới.
+              </p>
+            ) : (
+              <div className="buyer-license-recovery-actions">
+                <Button loading={email.isPending} onClick={requestEmail}>
+                  Gửi email khôi phục
+                </Button>
+                {!enterCode ? (
+                  <Button type="link" onClick={() => setEnterCode(true)}>
+                    Nhập mã từ email
+                  </Button>
+                ) : null}
+              </div>
+            )}
+            {email.isError ? (
+              <Alert
+                showIcon
+                type="error"
+                title="Không thể gửi email khôi phục. Vui lòng thử lại."
+                action={
+                  <Button size="small" disabled={email.isPending} onClick={requestEmail}>
+                    Thử lại
+                  </Button>
+                }
+              />
+            ) : null}
+          </>
+        ) : null}
+
+        {confirmVisible ? (
+          <div className="buyer-license-recovery-form">
+            {!initialToken ? (
+              <label className="buyer-license-recovery-field">
+                <span>Mã xác nhận từ email</span>
+                <Input
+                  aria-label="Mã xác nhận khôi phục"
+                  autoComplete="off"
+                  value={code}
+                  onChange={(event) => setCode(event.target.value)}
+                />
+              </label>
+            ) : null}
+            <label className="buyer-license-recovery-field">
+              <span>Mật khẩu hiện tại</span>
+              <Input.Password
+                aria-label="Mật khẩu xác nhận khôi phục"
+                autoComplete="current-password"
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+              />
+            </label>
+            <FormActions>
+              <Popconfirm
+                title="Thay thế mã bản quyền cũ?"
+                description="Mã cũ sẽ hết hiệu lực khi giao dịch được xác nhận."
+                okText="Khôi phục"
+                cancelText="Giữ lại"
+                onConfirm={() => void submit()}
+              >
+                <Button type="primary" disabled={!token || !password} loading={recover.isPending}>
+                  Xác nhận khôi phục
+                </Button>
+              </Popconfirm>
+            </FormActions>
+            <LoadingOverlay active={recover.isPending} label="Đang xác nhận khôi phục" />
           </div>
-        )}
-        {email.isError ? <Alert showIcon type="error" title="Không thể gửi email khôi phục. Vui lòng thử lại."
-          action={<Button size="small" disabled={email.isPending} onClick={requestEmail}>Thử lại</Button>} /> : null}
-      </> : null}
-      {confirmVisible ? <>
-        {!initialToken ? <label>
-          <span>Mã xác nhận từ email</span>
-          <Input aria-label="Mã xác nhận khôi phục" autoComplete="off" value={code} onChange={(event) => setCode(event.target.value)} />
-        </label> : null}
-        <label>
-          <span>Mật khẩu hiện tại</span>
-          <Input.Password aria-label="Mật khẩu xác nhận khôi phục" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} />
-        </label>
-        <Popconfirm title="Thay thế mã bản quyền cũ?" description="Mã cũ sẽ hết hiệu lực khi giao dịch được xác nhận."
-          okText="Khôi phục" cancelText="Giữ lại" onConfirm={() => void submit()}>
-          <Button type="primary" disabled={!token || !password} loading={recover.isPending}>Xác nhận khôi phục</Button>
-        </Popconfirm>
-        <LoadingOverlay active={recover.isPending} label="Đang xác nhận khôi phục" />
-      </> : null}
-      {error ? <Alert showIcon type="error" title={error} /> : null}
-    </section>
+        ) : null}
+
+        {error ? <Alert showIcon type="error" title={error} /> : null}
+      </div>
+    </Section>
   );
 }

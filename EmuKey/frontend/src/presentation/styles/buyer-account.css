@@ -1,0 +1,1767 @@
+/* Styles owned by group: buyer-account (B2) */
+
+/* ==========================================================================
+   Shared B2 Page Rhythm & AppShell Reset
+   ========================================================================== */
+
+.buyer-account-page {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  min-width: 0;
+}
+
+.role-shell.app-shell .buyer-home-screen,
+.role-shell.app-shell .buyer-licenses-screen,
+.role-shell.app-shell .buyer-support,
+.role-shell.app-shell .buyer-renewal-screen,
+.role-shell.app-shell .account-profile-screen {
+  width: 100%;
+  min-height: auto;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+}
+
+.role-shell.app-shell .buyer-home-main,
+.role-shell.app-shell .buyer-licenses-main {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  width: 100%;
+  max-width: 100%;
+  margin: 0;
+  padding: 0;
+}
+
+.buyer-account-page .workspace-page-header {
+  margin: 0;
+}
+
+/* ==========================================================================
+   1. BuyerHomeScreen (/buyer) — B5
+   ========================================================================== */
+
+.buyer-home-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  align-items: stretch;
+}
+
+.buyer-home-stat-trigger {
+  display: flex;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 16px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.buyer-home-stat-trigger .ui-stat-card {
+  width: 100%;
+  height: 100%;
+  gap: 12px;
+  padding: 20px 24px;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.buyer-home-stat-trigger:hover .ui-stat-card {
+  border-color: var(--border-hover);
+  background: var(--surface);
+}
+
+.buyer-home-stat-trigger:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.buyer-home-stat-trigger--attention .ui-stat-card {
+  border-color: var(--warning-border);
+}
+
+.buyer-home-stat-grid .ui-stat-card-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  font-size: 22px;
+}
+
+.buyer-home-stat-grid .ui-stat-card-value {
+  font-size: 34px;
+  line-height: 1.1;
+}
+
+.buyer-home-stat-grid .ui-stat-card-helper {
+  margin-top: auto;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.buyer-home-overview-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px;
+  align-items: start;
+}
+
+.buyer-home-section {
+  display: flex;
+  flex-direction: column;
+}
+
+.buyer-home-section .ui-section-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+/* B-R14: 44px touch target; the negative block margin re-centres the link on
+   the 18px section title line instead of pushing the header taller. */
+.buyer-home-section-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  margin-block: -10px;
+  margin-inline-end: -10px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  color: var(--link);
+  font-size: 14px;
+  font-weight: 500;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.buyer-home-section-link:hover {
+  color: var(--link-hover);
+  background: var(--primary-surface);
+}
+
+.buyer-home-section-link:focus-visible,
+.buyer-home-item-link:focus-visible,
+.buyer-licenses-section .buyer-licenses-tabs button:focus-visible,
+.buyer-license-modal-content .buyer-license-detail-tabs button:focus-visible,
+.buyer-support__threads button:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.buyer-home-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.buyer-home-list-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--canvas);
+  min-width: 0;
+}
+
+.buyer-home-list-main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+}
+
+.buyer-home-list-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.4;
+}
+
+.buyer-home-list-sub {
+  font-size: 13px;
+  color: var(--text-secondary);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.buyer-home-order-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.buyer-home-list-aside {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.buyer-home-list-date {
+  font-size: 13px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+/* B-R6: amount is a MoneyValue (sans + tabular figures); no mono font here. */
+.buyer-home-order-amount {
+  font-size: 15px;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.buyer-home-list-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.buyer-home-item-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 4px 10px;
+  border: 1px solid var(--control);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+
+.buyer-home-item-link:hover {
+  border-color: var(--border-hover);
+  background: var(--subtle);
+  color: var(--text);
+}
+
+.buyer-home-item-link--primary {
+  border-color: var(--primary-border);
+  background: var(--primary-surface);
+  color: var(--primary-text);
+}
+
+.buyer-home-item-link--primary:hover {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: var(--on-primary);
+}
+
+.buyer-home-shortcut-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.buyer-home-shortcut-card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-height: 76px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--canvas);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.buyer-home-shortcut-card:hover {
+  border-color: var(--primary);
+  background: var(--surface);
+}
+
+.buyer-home-shortcut-card:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.buyer-home-shortcut-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  font-size: 20px;
+  flex-shrink: 0;
+}
+
+.buyer-home-shortcut-badge--primary {
+  background: var(--primary-surface);
+  color: var(--primary-text);
+}
+
+.buyer-home-shortcut-badge--info {
+  background: var(--info-surface);
+  color: var(--info-text);
+}
+
+.buyer-home-shortcut-badge--neutral {
+  background: var(--subtle);
+  color: var(--text);
+}
+
+.buyer-home-shortcut-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.buyer-home-shortcut-copy h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.35;
+}
+
+.buyer-home-shortcut-copy p {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-secondary);
+  line-height: 1.4;
+}
+
+.buyer-home-shortcut-arrow {
+  color: var(--muted);
+  font-size: 14px;
+  flex-shrink: 0;
+}
+
+/* ==========================================================================
+   2. BuyerLicenseHubScreen (/buyer/licenses) & Panels — B2, F7
+   ========================================================================== */
+
+.buyer-licenses-section .ui-section-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.buyer-licenses-section .buyer-licenses-tabs {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.buyer-licenses-section .buyer-licenses-tabs button {
+  min-height: 40px;
+  padding: 6px 14px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-secondary);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.3;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.buyer-licenses-section .buyer-licenses-tabs button:hover {
+  border-color: var(--border-hover);
+  color: var(--text);
+  background: var(--subtle);
+}
+
+.buyer-licenses-section .buyer-licenses-tabs button.active {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: var(--on-primary);
+}
+
+.buyer-licenses-section .ui-filter-bar {
+  margin-bottom: 0;
+}
+
+/* B-R18: wider search so the placeholder is not clipped, plus a visible hint. */
+.buyer-licenses-section .ui-filter-bar-controls > .buyer-license-search-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1 1 480px;
+  max-width: 560px;
+  min-width: 0;
+}
+
+.buyer-license-search-field .ant-input-search {
+  width: 100%;
+}
+
+.buyer-license-search-hint {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+
+.buyer-licenses-count {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.buyer-license-product-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+}
+
+.buyer-license-product-cell strong {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.35;
+}
+
+.buyer-license-plan-name {
+  display: block;
+  font-size: 13px;
+  color: var(--text-secondary);
+  line-height: 1.35;
+}
+
+.buyer-license-key-mask {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--subtle);
+  color: var(--text);
+  font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.buyer-license-key-empty {
+  position: relative;
+  display: inline-block;
+  color: var(--muted);
+  font-size: 15px;
+  cursor: help;
+  padding: 2px 4px;
+}
+
+/* B-R16: same "Mã tra cứu" caption on desktop as on the mobile card. */
+.buyer-license-lookup-caption {
+  display: block;
+  margin-top: 2px;
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--text-secondary);
+}
+
+.buyer-license-scope {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  white-space: nowrap;
+}
+
+.buyer-license-scope-primary {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.buyer-home-list-item .code-value-copy {
+  min-width: 32px;
+  min-height: 32px;
+}
+
+.buyer-license-scope-note {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+/* R4-B-6: tighten desktop table cell horizontal padding so all 6 columns fit 1440px without clipping actions. */
+.buyer-licenses-section .ant-table-thead > tr > th,
+.buyer-licenses-section .ant-table-tbody > tr > td {
+  padding-inline: 12px;
+}
+
+.buyer-license-date {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+.buyer-license-table-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+/* B-R4: "Gia hạn" uses the standard secondary button (DESIGN 4), not a third style. */
+.buyer-license-renew-btn.ant-btn {
+  border-color: var(--control);
+  background: var(--surface);
+  color: var(--text);
+}
+
+.buyer-license-renew-btn.ant-btn:hover {
+  border-color: var(--primary);
+  background: var(--surface);
+  color: var(--primary-text);
+}
+
+/* Mobile card list for BuyerLicenseHubScreen (<= 768px) */
+.buyer-license-card-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.buyer-license-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.buyer-license-card-head {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.buyer-license-card-title {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.buyer-license-card-title strong {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.35;
+}
+
+.buyer-license-card-title small {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.buyer-license-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.buyer-license-card-actions .buyer-license-table-actions {
+  flex-wrap: wrap;
+}
+
+.buyer-license-card-pagination {
+  display: flex;
+  justify-content: center;
+  padding-top: 8px;
+}
+
+/* License Detail Modal */
+.buyer-license-modal-content {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding-top: 8px;
+}
+
+.buyer-license-detail-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.buyer-license-detail-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.buyer-license-detail-heading h2 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.3;
+}
+
+.buyer-license-detail-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.buyer-license-modal-content .buyer-license-detail-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--canvas);
+}
+
+.buyer-license-modal-content .buyer-license-detail-tabs button {
+  flex: 1 1 auto;
+  min-height: 40px;
+  padding: 8px 14px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.buyer-license-modal-content .buyer-license-detail-tabs button:hover {
+  color: var(--text);
+  background: var(--subtle);
+}
+
+.buyer-license-modal-content .buyer-license-detail-tabs button.active {
+  background: var(--surface);
+  color: var(--primary-text);
+  font-weight: 600;
+  border: 1px solid var(--primary-border);
+}
+
+.buyer-license-modal-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.buyer-license-overview-note {
+  margin: 12px 0 0;
+  font-size: 14px;
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+.buyer-license-recent-devices {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.buyer-license-device-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--canvas);
+}
+
+.buyer-license-device-ref {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.buyer-license-modal-footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.activation-key-dialog-content {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 4px;
+}
+
+.activation-key-product {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.activation-key-hint {
+  margin: 0;
+  font-size: 14px;
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+.activation-key-copy-status {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--success-text);
+}
+
+.buyer-license-recovery-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.buyer-license-recovery-header h3 {
+  margin: 0 0 4px;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.buyer-license-recovery-desc {
+  margin: 0;
+  font-size: 14px;
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+.buyer-license-recovery-status {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--success-border);
+  border-radius: 10px;
+  background: var(--success-surface);
+  color: var(--success-text);
+  font-size: 14px;
+}
+
+.buyer-license-recovery-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.buyer-license-recovery-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.buyer-license-recovery-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.buyer-license-support-row {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 4px;
+}
+
+.licensing-email-action-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.licensing-email-action-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* ==========================================================================
+   3. BuyerRenewalScreen (/buyer/licenses/:id/renew) — B3
+   ========================================================================== */
+
+.renewal-top-banner.ant-alert {
+  border-radius: 12px;
+}
+
+.renewal-steps-card {
+  padding: 18px 24px;
+}
+
+.renewal-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(320px, 1fr);
+  gap: 24px;
+  align-items: start;
+}
+
+.renewal-main-col {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  min-width: 0;
+}
+
+.renewal-info-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 20px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--canvas);
+}
+
+.renewal-info-notes p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+
+.renewal-terms-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* R4-B-5: offset below the 61px sticky AppShell topbar so the summary never slides underneath it. */
+.renewal-summary-aside {
+  position: sticky;
+  top: 84px;
+  min-width: 0;
+}
+
+.renewal-summary-card .ui-section-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.renewal-summary-package {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--canvas);
+}
+
+.renewal-summary-package strong {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.renewal-summary-package span {
+  font-size: 14px;
+  color: var(--text-secondary);
+}
+
+.renewal-summary-pending-note {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.renewal-summary-total {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.renewal-summary-total > span:first-child {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.renewal-summary-total-amount {
+  font-family: 'Bricolage Grotesque Variable', 'Inter Variable', sans-serif;
+  font-size: 24px;
+  line-height: 1.2;
+  color: var(--primary-text);
+}
+
+.renewal-summary-price-note {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.renewal-summary-actions {
+  margin-top: 4px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+
+/* ==========================================================================
+   4. BuyerAssistanceScreen (/buyer/support) & ConversationPanel — B6
+   ========================================================================== */
+
+.buyer-support-alert-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.buyer-support-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.buyer-support__layout {
+  display: grid;
+  grid-template-columns: 304px minmax(0, 1fr);
+  height: clamp(540px, calc(100dvh - 230px), 740px);
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface);
+}
+
+.buyer-support__threads {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border-inline-end: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.buyer-support__threads-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 16px 16px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.buyer-support__threads-header h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.buyer-support__thread-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--subtle);
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.buyer-support__threads ul {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: none;
+  margin: 0;
+  padding: 12px;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.buyer-support__threads button {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  min-height: 60px;
+  padding: 12px;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.buyer-support__threads button:hover {
+  background: var(--canvas);
+  border-color: var(--border);
+}
+
+.buyer-support__threads button[aria-current='true'] {
+  background: var(--primary-surface);
+  border-color: var(--primary-border);
+  color: var(--text);
+}
+
+.buyer-support__thread-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  background: var(--subtle);
+  color: var(--text-secondary);
+  font-size: 15px;
+  flex-shrink: 0;
+}
+
+.buyer-support__threads button[aria-current='true'] .buyer-support__thread-icon {
+  background: var(--surface);
+  color: var(--primary);
+}
+
+.buyer-support__thread-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.buyer-support__threads strong {
+  display: block;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.buyer-support__thread-meta .status-chip {
+  min-height: 24px;
+  padding: 2px 8px;
+  font-size: 13px;
+}
+
+.buyer-support__thread-chevron {
+  align-self: center;
+  color: var(--muted);
+  font-size: 13px;
+  flex-shrink: 0;
+}
+
+.buyer-support__chat {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  background: var(--surface);
+}
+
+.buyer-support__chat-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  flex-shrink: 0;
+}
+
+.buyer-support__chat-identity {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex: 1 1 200px;
+}
+
+.buyer-support__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 42px;
+  height: 42px;
+  border-radius: 12px;
+  background: var(--primary-surface);
+  color: var(--primary-text);
+  font-size: 20px;
+}
+
+.buyer-support__title {
+  min-width: 0;
+  flex: 1;
+}
+
+.buyer-support__title h2 {
+  margin: 0 0 4px;
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.buyer-support__mobile-back {
+  width: fit-content;
+}
+
+/* ConversationPanel refinements (shared safely with SupportConsoleScreen) */
+.buyer-support__chat .conversation-panel {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  gap: 0;
+}
+
+.buyer-support__chat .conversation-timeline {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.buyer-support__chat .conversation-timeline .message-list {
+  flex: 1;
+  height: auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 20px;
+  background: var(--canvas);
+  overflow-y: auto;
+}
+
+.conversation-panel .message {
+  max-width: min(100%, 64ch);
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 14px 14px 14px 4px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.conversation-panel .message-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 4px;
+}
+
+.conversation-panel .message small {
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.conversation-panel .message time {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.conversation-panel .message p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.conversation-panel .message--ai {
+  border-color: var(--primary-border);
+  border-inline-start: 1px solid var(--primary-border);
+  background: var(--surface);
+}
+
+.conversation-panel .message--ai small {
+  color: var(--primary-text);
+}
+
+.conversation-panel .message--outgoing {
+  align-self: flex-end;
+  justify-self: end;
+  border-color: var(--primary-border);
+  border-radius: 14px 14px 4px 14px;
+  background: var(--primary-surface);
+}
+
+.conversation-panel .message--system {
+  align-self: center;
+  justify-self: center;
+  padding: 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--subtle);
+  font-size: 13px;
+}
+
+.conversation-panel .message-catalog-sources {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.conversation-panel .message-catalog-sources a {
+  color: var(--link);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.conversation-panel .conversation-readonly {
+  margin: 0;
+  padding: 14px 20px;
+  border-top: 1px solid var(--border);
+  background: var(--canvas);
+  font-size: 14px;
+}
+
+.conversation-panel .message-composer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 10px 12px;
+  padding: 14px 20px 16px;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+  flex-shrink: 0;
+}
+
+.conversation-panel .message-composer label {
+  grid-column: 1 / -1;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.conversation-panel .message-composer textarea.ant-input {
+  width: 100%;
+  min-height: 76px;
+  padding: 10px 12px;
+  border-color: var(--control);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.conversation-panel .composer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.conversation-panel .composer-submit-btn.ant-btn-primary:disabled {
+  border-color: var(--control);
+  background: var(--subtle);
+  color: var(--text-secondary);
+}
+
+/* ==========================================================================
+   5. NotificationCenter Popover Interior
+   ========================================================================== */
+
+.notification-popover {
+  display: flex;
+  flex-direction: column;
+  width: min(400px, calc(100vw - 32px));
+  max-height: min(500px, calc(100vh - 104px));
+  overflow: hidden;
+}
+
+.notification-popover-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 4px 12px;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.notification-popover-title {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.notification-popover-body {
+  flex: 1;
+  overflow-y: auto;
+  padding-top: 8px;
+}
+
+.notification-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.notification-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.notification-item--unread {
+  border-color: var(--primary-border);
+  background: var(--primary-surface);
+}
+
+.notification-item-dot {
+  width: 8px;
+  height: 8px;
+  margin-top: 7px;
+  border-radius: 999px;
+  background: var(--border);
+  flex-shrink: 0;
+}
+
+.notification-item-dot--unread {
+  background: var(--primary);
+}
+
+.notification-item-content {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+}
+
+.notification-item-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.notification-item-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.notification-item-title a {
+  color: var(--text);
+  text-decoration: none;
+}
+
+.notification-item-title a:hover {
+  color: var(--primary);
+  text-decoration: underline;
+}
+
+.notification-item-time {
+  font-size: 13px;
+  color: var(--muted);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.notification-item-desc {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.notification-item-action {
+  flex-shrink: 0;
+}
+
+.notification-item-action .ant-btn {
+  padding-inline: 6px;
+  min-height: 32px;
+  font-size: 13px;
+}
+
+.notification-popover-alert {
+  margin-top: 8px;
+}
+
+.notification-popover-footer {
+  display: flex;
+  justify-content: center;
+  padding-top: 8px;
+  margin-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+/* ==========================================================================
+   6. AccountProfileScreen (All 4 Roles) — B7
+   ========================================================================== */
+
+.account-profile-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(300px, 1fr);
+  gap: 24px;
+  align-items: start;
+}
+
+.account-profile-form-section .ui-form-section.account-profile-form-group {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  padding-block: 0;
+  border-bottom: 0;
+}
+
+.account-profile-field-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 16px;
+}
+
+.account-profile-alert {
+  margin-bottom: 16px;
+}
+
+.account-profile-form-actions {
+  margin-top: 8px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+
+.account-profile-aside {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+}
+
+.account-profile-hint {
+  margin: 14px 0 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+/* ==========================================================================
+   Responsive Breakpoints (1280, 991, 768, 375)
+   ========================================================================== */
+
+@media (max-width: 1120px) {
+  .buyer-home-overview-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 991px) {
+  .buyer-home-stat-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+  }
+
+  .buyer-home-stat-trigger .ui-stat-card {
+    padding: 16px;
+    gap: 8px;
+  }
+
+  .buyer-home-stat-grid .ui-stat-card-icon {
+    width: 36px;
+    height: 36px;
+    font-size: 18px;
+  }
+
+  .buyer-home-stat-grid .ui-stat-card-value {
+    font-size: 28px;
+  }
+
+  .buyer-home-shortcut-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .renewal-layout,
+  .account-profile-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .renewal-summary-aside {
+    position: static;
+  }
+
+  .buyer-support__layout {
+    grid-template-columns: 260px minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 768px) {
+  .buyer-account-page,
+  .role-shell.app-shell .buyer-home-main,
+  .role-shell.app-shell .buyer-licenses-main {
+    gap: 16px;
+  }
+
+  /* R4-B-3: keep "Xem tất cả" aligned top-right on the same header row instead of wrapping indented below description. */
+  .buyer-home-section .ui-section-header {
+    flex-wrap: nowrap;
+    align-items: flex-start;
+    gap: 12px;
+  }
+
+  .buyer-home-section .ui-section-heading {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  /* R4-B-4: 44px touch targets on tablet/mobile for item action links and copy buttons. */
+  .buyer-home-item-link {
+    min-height: 44px;
+    padding: 6px 14px;
+    font-size: 14px;
+  }
+
+  .buyer-account-page .code-value-copy {
+    min-width: 36px;
+    min-height: 36px;
+  }
+
+  .buyer-account-page .code-value-copy::after {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .buyer-home-list-item {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .buyer-home-list-aside {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .buyer-license-detail-header {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .buyer-licenses-section .ui-filter-bar-controls > .buyer-license-search-field {
+    flex: 1 1 100%;
+    max-width: none;
+  }
+
+  /* B-R4: full-width 44px actions on the mobile licence card. */
+  .buyer-license-card-actions .buyer-license-table-actions {
+    width: 100%;
+  }
+
+  .buyer-license-card-actions .ant-btn {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 44px;
+    padding-inline: 12px;
+    font-size: 14px;
+  }
+
+  .account-profile-field-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .buyer-support__layout,
+  .buyer-support__layout--mobile {
+    grid-template-columns: minmax(0, 1fr);
+    height: auto;
+    min-height: 460px;
+  }
+
+  .buyer-support__threads {
+    border-inline-end: 0;
+  }
+
+  .buyer-support__chat-header {
+    padding: 14px 16px;
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  /* R4-B-11: ensure mobile back and alert action buttons meet 44px touch target. */
+  .buyer-support__mobile-back,
+  .buyer-support__chat-header > .ant-btn,
+  .renewal-top-banner .ant-btn {
+    min-height: 44px;
+    padding-inline: 14px;
+    font-size: 14px;
+  }
+
+  .buyer-support__chat .conversation-timeline .message-list {
+    min-height: 300px;
+    max-height: 55dvh;
+    padding: 14px;
+  }
+
+  .conversation-panel .message-composer {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 12px 16px 14px;
+  }
+
+  .conversation-panel .composer-actions {
+    justify-content: stretch;
+  }
+
+  .conversation-panel .composer-submit-btn {
+    width: 100%;
+  }
+
+  .renewal-steps-card {
+    padding: 14px 16px;
+  }
+}
+
+/* R4-B-2: compact 2-row stat cards on mobile so 3 cards stay scannable above the fold without dropping info. */
+@media (max-width: 640px) {
+  .buyer-home-stat-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+
+  .buyer-home-stat-trigger .ui-stat-card {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 6px 12px;
+    padding: 12px 14px;
+  }
+
+  .buyer-home-stat-trigger .ui-stat-card-top {
+    grid-column: 1;
+    grid-row: 1;
+    min-width: 0;
+  }
+
+  .buyer-home-stat-grid .ui-stat-card-value {
+    grid-column: 2;
+    grid-row: 1;
+    font-size: 26px;
+    line-height: 1.1;
+    text-align: right;
+  }
+
+  .buyer-home-stat-grid .ui-stat-card-helper {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    margin-top: 0;
+    line-height: 1.4;
+  }
+}
+
+@media (max-width: 575px) {
+  /* B-R15: the licence cards carry their own border; drop the outer Section frame. */
+  .buyer-licenses-section.ui-section:has(> .ui-section-body > .buyer-license-card-list) {
+    border: 0;
+    padding: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+
+  /* R4-B-7: wrap status filter chips instead of hiding 4/7 chips in horizontal scroll (chip-collection-reflow). */
+  .buyer-licenses-section .buyer-licenses-tabs {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .buyer-licenses-section .buyer-licenses-tabs button {
+    min-height: 44px;
+    padding: 6px 12px;
+    font-size: 13px;
+  }
+
+  /* Integration 5.2: the three detail tabs stay on one row at 375px. */
+  .buyer-license-modal-content .buyer-license-detail-tabs {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 4px;
+  }
+
+  .buyer-license-modal-content .buyer-license-detail-tabs button {
+    min-width: 0;
+    min-height: 44px;
+    padding: 6px 4px;
+    font-size: 13px;
+    line-height: 1.3;
+    text-align: center;
+  }
+
+  /* Raised specificity to win over antd's runtime `:where(.css-…).ant-modal .ant-modal-container`. */
+  .buyer-license-detail-modal.ant-modal .ant-modal-container {
+    padding: 16px;
+  }
+}

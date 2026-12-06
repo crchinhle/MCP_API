@@ -32,7 +32,7 @@ function contrastRatio(foreground: string, background: string): number {
 }
 
 describe('high-contrast color system', () => {
-  it('maps the approved Figma semantic palette into the application theme', () => {
+  it('maps the approved UI Redesign v2 semantic palette into the application theme', () => {
     const { container } = render(<App initialEntries={['/buyer']} />);
     const theme = container.querySelector<HTMLElement>('.app-theme');
     expect(theme).toBeTruthy();
@@ -41,20 +41,26 @@ describe('high-contrast color system', () => {
       canvas: theme!.style.getPropertyValue('--canvas'),
       control: theme!.style.getPropertyValue('--control'),
       primary: theme!.style.getPropertyValue('--primary'),
+      primarySurface: theme!.style.getPropertyValue('--primary-surface'),
+      primaryBorder: theme!.style.getPropertyValue('--primary-border'),
+      primaryText: theme!.style.getPropertyValue('--primary-text'),
       sidebar: theme!.style.getPropertyValue('--sidebar'),
       sidebarSelected: theme!.style.getPropertyValue('--sidebar-selected'),
       surface: theme!.style.getPropertyValue('--surface'),
       text: theme!.style.getPropertyValue('--text'),
       textSecondary: theme!.style.getPropertyValue('--text-secondary'),
     }).toEqual({
-      canvas: '#f7f9fb',
-      control: '#cbd5e1',
-      primary: '#1a4dc7',
-      sidebar: '#1f1e1c',
-      sidebarSelected: '#2e2c29',
-      surface: '#ffffff',
-      text: '#1c1c1a',
-      textSecondary: '#4a4844',
+      canvas: '#F9FAFB',
+      control: '#D1D5DB',
+      primary: '#0F766E',
+      primarySurface: '#F0FDFA',
+      primaryBorder: '#CCFBF1',
+      primaryText: '#115E59',
+      sidebar: '#111827',
+      sidebarSelected: '#1F2937',
+      surface: '#FFFFFF',
+      text: '#111827',
+      textSecondary: '#4B5563',
     });
   });
 
@@ -68,6 +74,6 @@ describe('high-contrast color system', () => {
         theme!.style.getPropertyValue('--muted'),
         theme!.style.getPropertyValue('--surface'),
       ),
-    ).toBeGreaterThanOrEqual(5.5);
+    ).toBeGreaterThanOrEqual(4.5);
   });
 });

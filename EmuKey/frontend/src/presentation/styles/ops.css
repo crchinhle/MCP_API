@@ -1,0 +1,226 @@
+/* Group D: scoped to operations screens; shared owners stay unchanged. */
+.ops-screen {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  min-width: 0;
+  padding-bottom: 96px;
+}
+.ops-screen > .workspace-page-header { margin: 0; }
+.ops-screen .workspace-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.role-main .ops-screen .workspace-page-header h1 { font-size: 32px; line-height: 1.2; }
+.ops-screen .ui-section { min-width: 0; box-shadow: none; }
+.ops-screen .ui-section-header { align-items: flex-start; gap: 16px; }
+.ops-screen .ui-section-heading { min-width: 0; }
+.ops-screen .ui-section-heading h2 { margin: 0; }
+.ops-screen .ui-section-body { min-width: 0; }
+.ops-screen .ui-section-actions { flex-shrink: 0; }
+.ops-screen .ui-section-body > .empty-state { padding-block: 24px; }
+.ops-screen .data-table-frame { background: var(--surface); }
+.ops-table-scroll-hint { display: none; margin: 0; padding: 8px 16px; border-bottom: 1px solid var(--border); background: var(--canvas); font-size: 13px; color: var(--text-secondary); }
+.ops-screen .data-table-frame.is-overflowing > .ops-table-scroll-hint { display: block; }
+.ops-drawer-note { margin: 16px 0; }
+.ops-drawer-actions { margin-top: 20px; display: flex; flex-wrap: wrap; gap: 8px; }
+.ops-screen .ant-table-cell { vertical-align: middle; overflow-wrap: normal; }
+.ops-screen .ant-table-tbody > tr > td { padding: 16px; }
+.ops-screen .ant-table-thead > tr > th { white-space: nowrap; color: var(--text-secondary); }
+.ops-screen .ant-table-cell .ant-btn { height: 36px; min-height: 36px; white-space: nowrap; }
+.ops-screen .table-actions { display: flex; gap: 8px; flex-wrap: nowrap; }
+.ops-screen .status-chip { white-space: nowrap; width: max-content; max-width: 100%; }
+.ops-screen .ops-time { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ops-cell-lines { display: grid; gap: 4px; min-width: 0; }
+.ops-cell-lines small { display: block; font-size: 13px; color: var(--text-secondary); }
+.ops-review-table .ops-cell-lines small { white-space: nowrap; }
+.ops-subheading { margin: 24px 0 16px; font-family: 'Bricolage Grotesque Variable', 'Inter Variable', sans-serif; font-size: 18px; }
+.ops-screen .ant-pagination { margin-bottom: 0; padding: 16px 8px; gap: 4px; }
+.ops-screen .ant-pagination :is(.ant-pagination-prev, .ant-pagination-next) { margin: 0; }
+.ops-screen .ant-pagination :is(.ant-pagination-prev, .ant-pagination-next) button { padding-inline: 8px; }
+
+/* Support queue: a bounded inbox beside the selected conversation. */
+.ops-support-screen .console-grid.support-console {
+  display: grid;
+  grid-template-columns: minmax(240px, 0.38fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 24px;
+  margin: 0;
+}
+.ops-support-screen .queue-panel { padding: 16px; }
+.ops-support-screen .support-queue-list { padding: 0; margin: 0; max-height: 600px; }
+.ops-support-screen .support-queue-list li + li { margin-top: 8px; }
+.ops-support-screen .queue-item { padding: 16px 12px; gap: 8px; border-color: var(--border); border-radius: 12px; }
+.ops-support-screen .queue-item[aria-current='true'] { background: var(--primary-surface); border-color: var(--primary-border); color: var(--text); }
+.ops-support-screen .queue-item time { font-size: 13px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.ops-support-screen .conversation-card { padding: 0; }
+.ops-support-screen .conversation-card > .ui-section-body { padding: 0; }
+.ops-support-screen .support-conversation-header { align-items: flex-start; padding: 24px; }
+.ops-support-screen .conversation-context { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ops-support-screen .conversation-panel { border: 0; border-radius: 0; }
+.ops-support-screen .conversation-panel .message-list { height: clamp(240px, 38dvh, 360px); min-height: 240px; }
+.ops-support-screen .conversation-actions { gap: 8px; }
+
+/* Overview: actionable metrics and two distinct administration sections. */
+.ops-overview-screen .ops-overview-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.ops-overview-screen .ui-stat-card-label { line-height: 1.5; }
+.ops-overview-screen .ui-stat-card-footer { margin-top: auto; }
+.ops-overview-screen .ops-overview-stats > .ui-stat-card { min-height: auto; }
+.ops-overview-screen .ui-section-header { align-items: center; }
+.ops-overview-stats .ui-stat-card-top { min-height: 64px; align-items: flex-start; }
+.ops-overview-screen .system-count { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ops-overview-screen .ui-stat-card-value .system-count > strong { font: inherit; line-height: 1.15; }
+.ops-overview-sections { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(280px, 1fr); gap: 24px; align-items: start; }
+.ops-work-grid { display: grid; gap: 16px; }
+.ops-work-grid .ui-stat-card { background: var(--surface); }
+.ops-overview-screen .empty-state { min-height: 160px; }
+.ops-overview-screen .empty-state--compact { min-height: 120px; }
+.ops-overview-screen .kv-list-label { flex-shrink: 1; }
+.ops-overview-screen .kv-list-value { font-variant-numeric: tabular-nums; }
+.ops-overview-screen .ui-section-actions a { display: inline-flex; align-items: center; min-height: 44px; }
+
+/* Filters retain the existing search, classification, date and URL behavior. */
+.ops-payment-history > .buyer-history-section { padding: 0; border: 0; border-radius: 0; }
+/* The shared payment history is owned by B1. Scope its filters to operations. */
+.ops-payment-history .ui-filter-bar-controls {
+  display: grid;
+  grid-template-columns: minmax(220px, 1fr) minmax(180px, 0.8fr) minmax(280px, 1fr);
+  align-items: end;
+  gap: 16px;
+}
+.ops-payment-history .ui-filter-bar-controls > * { position: relative; min-width: 0; width: 100%; max-width: none; }
+.ops-payment-history .ant-picker { height: 44px; }
+.ops-payment-history .ant-picker-range { gap: 8px; }
+.ops-payment-history .ant-picker-input { min-width: 0; }
+.ops-payment-history .ant-picker-range-separator { padding-inline: 0; }
+.ops-payment-history .ant-picker-input input { min-width: 0; font-size: 14px; }
+.ops-payment-history .kv-list-value { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ops-review-section .empty-state { padding-block: 24px; }
+
+/* User directory keeps a four-column table that fits tablet and desktop without clipping actions. */
+.ops-users-filters { display: block; }
+.ops-users-filters .ui-filter-bar-controls { display: grid; grid-template-columns: minmax(200px, 1.4fr) minmax(150px, 1fr) minmax(150px, 1fr); align-items: end; gap: 12px; }
+.ops-filter-field { display: grid; gap: 8px; min-width: 0; font-size: 14px; font-weight: 500; color: var(--text-secondary); }
+.ops-filter-field .ant-select { width: 100%; }
+.ops-users-table .ant-table-cell:first-child { min-width: 170px; }
+.ops-users-table .ops-cell-lines small { overflow-wrap: anywhere; }
+.ops-users-screen .provider-invitations-panel .empty-state { padding-block: 20px; min-height: 0; }
+
+/* Compact monitoring groups: keep labels close to their values. */
+.ops-blockchain-screen .ops-notification-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-bottom: 24px; }
+.ops-blockchain-screen .ops-chain-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.ops-blockchain-screen .ui-stat-card { padding: 16px; background: var(--surface); }
+.ops-blockchain-screen .ui-stat-card-top { align-items: flex-start; }
+.ops-chain-stats .ui-stat-card-top { min-height: 64px; }
+.ops-blockchain-screen .ui-stat-card-label { line-height: 1.5; }
+.ops-worker-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.ops-blockchain-screen .ops-worker-list .kv-list-row { display: flex; flex-direction: column; gap: 8px; padding: 0; border: 0; align-items: flex-start; }
+.ops-blockchain-screen .kv-list-label { flex-shrink: 1; }
+.ops-blockchain-screen .kv-list-value { text-align: left; font-variant-numeric: tabular-nums; }
+.ops-status-legend { margin: 20px 0 0; font-size: 14px; }
+.ops-result-list { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 32px; margin-block: 20px; }
+.ops-result-list .kv-list-row { justify-content: flex-start; }
+.ops-result-list .kv-list-label { flex: 1; }
+.ops-blockchain-screen .ui-form-section { margin: 0; gap: 32px; }
+.ops-recovery-form .ant-form-item-label > label { font-size: 14px; font-weight: 500; }
+.ops-recovery-form .ant-form-item { margin-bottom: 24px; }
+.ops-recovery-form .ant-select { width: 100%; height: 44px; }
+.ops-recovery-form textarea { font-size: 14px; }
+.ops-recovery-form #ops-command-id, .ops-recovery-form #ops-recovery-evidence { font-family: 'IBM Plex Mono', monospace; }
+.ops-recovery-options { max-width: calc(100vw - 32px); }
+.ops-recovery-options .ant-select-item-option-content { white-space: normal; }
+
+@media (max-width: 1279px) {
+  .ops-payment-history .ui-filter-bar-controls { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 40px 16px; }
+  .ops-payment-history .ui-filter-bar-controls > .ant-picker { grid-column: 1 / -1; max-width: 420px; }
+  .ops-blockchain-screen .ops-chain-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ops-overview-sections { grid-template-columns: minmax(0, 1fr); }
+  .ops-support-screen .console-grid.support-console { grid-template-columns: minmax(200px, 0.4fr) minmax(0, 1fr); gap: 16px; }
+  .ops-users-table .ant-table-tbody > tr > td,
+  .ops-users-table .ant-table-thead > tr > th { padding: 12px; }
+  .ops-users-table .table-actions { flex-wrap: wrap; gap: 6px; }
+}
+@media (max-width: 767px) {
+  .role-main .ops-screen .workspace-page-header h1 { font-size: 28px; }
+  .ops-screen .workspace-page-actions { width: 100%; }
+  .ops-screen .ui-section { padding: 16px; }
+  .ops-screen .ui-section-header { flex-wrap: wrap; }
+  .ops-screen .ui-section-actions { max-width: 100%; }
+  .ops-screen .ui-section-actions .ant-btn { height: auto; min-height: 44px; white-space: normal; }
+  .ops-screen .ant-table-wrapper .ant-table-pagination.ant-pagination { flex-wrap: nowrap; justify-content: center; padding-inline: 0; overflow-x: auto; scrollbar-width: none; }
+  .ops-screen .data-table-frame.is-overflowing > .ops-table-scroll-hint { display: none; }
+  .ops-screen .ui-error-state .ant-alert { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 12px; align-items: start; }
+  .ops-screen .ui-error-state .ant-alert-icon { grid-column: 1; grid-row: 1; margin: 0; }
+  .ops-screen .ui-error-state .ant-alert-section { grid-column: 2; grid-row: 1; min-width: 0; }
+  .ops-screen .ui-error-state .ant-alert-actions { grid-column: 2; grid-row: 2; margin: 0; }
+  .ops-screen .workspace-actions { display: grid; grid-template-columns: minmax(0, 1fr); width: 100%; align-items: stretch; }
+  .ops-screen .workspace-actions .ant-btn { width: 100%; min-height: 44px; height: auto; white-space: normal; }
+  .ops-screen .ops-payment-history > .buyer-history-section { padding: 0; }
+  .ops-support-screen .console-grid.support-console { grid-template-columns: minmax(0, 1fr); }
+  .ops-support-screen .conversation-card { padding: 0; }
+  .ops-support-screen .support-conversation-header { padding: 16px; flex-wrap: wrap; gap: 12px; }
+  .ops-support-screen .conversation-actions { width: 100%; flex-wrap: wrap; }
+  .ops-support-screen .conversation-actions .ant-btn { min-height: 44px; }
+  .ops-support-screen .support-queue-list { max-height: 260px; }
+  .ops-overview-screen .ops-overview-stats, .ops-worker-list, .ops-result-list { grid-template-columns: minmax(0, 1fr); }
+  .ops-blockchain-screen .ops-notification-stats, .ops-blockchain-screen .ops-chain-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .ops-blockchain-screen .ops-notification-stats > .ui-stat-card:last-child:nth-child(odd) { grid-column: 1 / -1; }
+  .ops-blockchain-screen .ui-stat-card { padding: 12px; min-width: 0; }
+  .ops-blockchain-screen .ui-stat-card-top { flex-direction: column; align-items: flex-start; gap: 8px; }
+  .ops-blockchain-screen .ui-stat-card-label { min-width: 0; overflow-wrap: break-word; }
+  .ops-overview-stats .ui-stat-card-top, .ops-chain-stats .ui-stat-card-top { min-height: 0; }
+  .ops-blockchain-screen .ops-worker-list .kv-list-row { flex-direction: row; justify-content: space-between; align-items: center; }
+  .ops-worker-list .kv-list-label { max-width: 72%; }
+  .ops-payment-history .ui-filter-bar-controls { grid-template-columns: minmax(0, 1fr); }
+  .ops-payment-history .ui-filter-bar-controls > .ant-picker { max-width: none; }
+  .ops-users-filters .ui-filter-bar-controls { grid-template-columns: minmax(0, 1fr); }
+  .ops-recovery-form .ant-select { height: auto; min-height: 44px; }
+  .ops-recovery-form .ant-select .ant-select-content { white-space: normal; min-height: 42px; height: auto; padding-block: 8px; }
+  .ops-recovery-form .ant-select .ant-select-content-value { white-space: normal; text-overflow: clip; line-height: 1.5; }
+  .ops-recovery-form .ui-form-actions .ant-btn { width: 100%; white-space: normal; height: auto; min-height: 44px; }
+
+  /* Six-column payment tables become cards. All cells and actions stay present.
+     !important overrides only Ant Table's inline width/min-width from scroll.x. */
+  :is(.ops-review-table, .ops-users-table) .ant-table table { display: block; width: 100% !important; min-width: 0 !important; table-layout: auto !important; }
+  :is(.ops-review-table, .ops-users-table) .ant-table colgroup { display: none; }
+  :is(.ops-review-table, .ops-users-table) .ant-table-thead {
+    position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+  }
+  :is(.ops-review-table, .ops-users-table) .ant-table-tbody { display: block; width: 100%; }
+  :is(.ops-review-table, .ops-users-table) .ant-table-measure-row { display: none; }
+  :is(.ops-review-table, .ops-users-table) .ant-table-tbody > tr.ant-table-row { display: grid; grid-template-columns: minmax(0, 1fr); box-sizing: border-box; width: 100%; padding: 16px; gap: 12px; border: 1px solid var(--border); border-radius: 12px; margin-bottom: 16px; }
+  :is(.ops-review-table, .ops-users-table) .ant-table-tbody > tr.ant-table-row > td { display: block; padding: 0; border: 0; text-align: left; width: auto; min-width: 0; }
+  :is(.ops-review-table, .ops-users-table) .ant-table-row > td::before { display: block; margin-bottom: 4px; color: var(--text-secondary); font-size: 13px; font-weight: 500; }
+  .ops-review-table .ant-table-row > td:nth-child(1)::before { content: 'Giao dịch / đơn hàng'; }
+  .ops-review-table .ant-table-row > td:nth-child(2)::before { content: 'Phân loại'; }
+  .ops-review-table .ant-table-row > td:nth-child(3)::before { content: 'Số tiền'; }
+  .ops-review-table .ant-table-row > td:nth-child(3)::before { text-align: left; }
+  .ops-review-table .ant-table-row > td:nth-child(4)::before { content: 'Thời gian'; }
+  .ops-review-table .ant-table-row > td:nth-child(5)::before { content: 'Rà soát'; }
+  .ops-review-table .ant-table-row > td:nth-child(6)::before { content: 'Thao tác'; }
+  .ops-users-table .ant-table-tbody > tr.ant-table-row { padding: 12px 14px; gap: 6px; border-radius: 14px; margin-bottom: 10px; }
+  .ops-users-table .ant-table-tbody > tr.ant-table-row > td:nth-child(1) { order: 1; }
+  .ops-users-table .ant-table-tbody > tr.ant-table-row > td:nth-child(1)::before { content: none; }
+  .ops-users-table .ant-table-tbody > tr.ant-table-row > td:nth-child(1) .ops-cell-lines { gap: 2px; }
+  .ops-users-table .ant-table-tbody > tr.ant-table-row > td:nth-child(3) { order: 2; }
+  .ops-users-table .ant-table-tbody > tr.ant-table-row > td:nth-child(3)::before { content: none; }
+  .ops-users-table .ant-table-tbody > tr.ant-table-row > td:nth-child(2) {
+    order: 3;
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    padding-top: 6px;
+    border-top: 1px solid var(--border);
+    font-size: 14px;
+    font-weight: 500;
+    text-align: right;
+  }
+  .ops-users-table .ant-table-tbody > tr.ant-table-row > td:nth-child(2)::before { content: 'Vai trò'; display: inline; margin-bottom: 0; flex-shrink: 0; text-align: left; }
+  .ops-users-table .ant-table-tbody > tr.ant-table-row > td:nth-child(4) { order: 4; padding-top: 6px; border-top: 1px solid var(--border); }
+  .ops-users-table .ant-table-tbody > tr.ant-table-row > td:nth-child(4)::before { content: none; }
+  .ops-users-table .ant-table-cell:first-child { min-width: 0; }
+  .ops-users-table .ant-table-tbody > tr.ant-table-placeholder { display: block; }
+  .ops-users-table .ant-table-tbody > tr.ant-table-placeholder > td { display: block; width: auto; padding: 0; border: 0; }
+  .ops-screen .ops-users-table .table-actions { display: flex; flex-wrap: nowrap; gap: 8px; width: 100%; }
+  .ops-screen .ops-users-table .table-actions > .ant-btn { flex: 1 1 0; min-width: 0; width: auto; min-height: 44px; height: auto; }
+  :is(.ops-review-table, .ops-users-table).data-table-frame { border: 0; border-radius: 0; }
+  .ops-screen .ops-review-table .ant-table-cell .ant-btn { height: auto; min-height: 44px; width: 100%; }
+}

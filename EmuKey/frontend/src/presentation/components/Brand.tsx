@@ -8,7 +8,7 @@ export function Brand({ inverted = false }: BrandProps) {
   return (
     <Link
       aria-label="Về trang chủ EmuKey"
-      className={`brand-wordmark brand-wordmark--header${inverted ? ' brand-wordmark--inverted' : ''}`}
+      className={`brand-wordmark brand-wordmark--header heading-display${inverted ? ' brand-wordmark--inverted' : ''}`}
       to="/"
     >
       EmuKey

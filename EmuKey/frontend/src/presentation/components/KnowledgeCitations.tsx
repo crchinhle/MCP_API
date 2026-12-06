@@ -1,4 +1,5 @@
 import type { CitationDetailDto } from '../../infrastructure/api/generated';
+import { FileTextOutlined } from '@ant-design/icons';
 import { Button } from 'antd';
 
 export function KnowledgeCitations({
@@ -18,7 +19,7 @@ export function KnowledgeCitations({
         )
         .map((citation) => (
           <div key={citation.documentId}>
-            <Button href={`/help/${encodeURIComponent(citation.documentId)}`}>
+            <Button icon={<FileTextOutlined aria-hidden="true" />} href={`/help/${encodeURIComponent(citation.documentId)}`}>
               Xem nguồn: {citation.documentTitle}
             </Button>
             <details>

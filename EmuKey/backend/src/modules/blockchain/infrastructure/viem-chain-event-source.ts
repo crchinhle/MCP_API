@@ -7,7 +7,7 @@ import {
 } from 'viem';
 
 import { licenseRegistryAbi } from './license-registry-contract.js';
-import { createViemRpcTransport } from '../../../platform/blockchain/viem-rpc-transport.js';
+import { ChainRpcError, createViemRpcTransport } from '../../../platform/blockchain/viem-rpc-transport.js';
 
 const INDEXED_EVENT_NAMES = new Set([
   'ActivationKeyRotated',
@@ -45,15 +45,6 @@ export interface ViemChainEventSourceOptions {
   rpcUrl: string;
 }
 
-function sanitizeRpcError(operation: string, error: unknown): Error {
-  const message = error instanceof Error ? error.message : String(error);
-  const sanitized = message.replaceAll(
-    /https?:\/\/[^\s]+/g,
-    '[REDACTED_RPC_URL]',
-  );
-  return new Error(`${operation}: ${sanitized}`);
-}
-
 export class ViemChainEventSource implements ChainEventRpcPort {
   private readonly client;
 
@@ -76,7 +67,7 @@ export class ViemChainEventSource implements ChainEventRpcPort {
     try {
       return Number(await this.client.getBlockNumber());
     } catch (error) {
-      throw sanitizeRpcError('CHAIN_RPC_LATEST_BLOCK_FAILED', error);
+      throw new ChainRpcError('CHAIN_RPC_LATEST_BLOCK_FAILED', error);
     }
   }
 
@@ -88,7 +79,7 @@ export class ViemChainEventSource implements ChainEventRpcPort {
       if (!block.hash) throw new Error('CHAIN_BLOCK_HASH_UNAVAILABLE');
       return block.hash;
     } catch (error) {
-      throw sanitizeRpcError('CHAIN_RPC_BLOCK_HASH_FAILED', error);
+      throw new ChainRpcError('CHAIN_RPC_BLOCK_HASH_FAILED', error);
     }
   }
 
@@ -97,7 +88,7 @@ export class ViemChainEventSource implements ChainEventRpcPort {
       const block = await this.client.getBlock({ blockNumber: BigInt(blockNumber) });
       return new Date(Number(block.timestamp) * 1_000);
     } catch (error) {
-      throw sanitizeRpcError('CHAIN_RPC_BLOCK_TIMESTAMP_FAILED', error);
+      throw new ChainRpcError('CHAIN_RPC_BLOCK_TIMESTAMP_FAILED', error);
     }
   }
 
@@ -140,7 +131,7 @@ export class ViemChainEventSource implements ChainEventRpcPort {
           };
         });
     } catch (error) {
-      throw sanitizeRpcError('CHAIN_RPC_GET_EVENTS_FAILED', error);
+      throw new ChainRpcError('CHAIN_RPC_GET_EVENTS_FAILED', error);
     }
   }
 }

@@ -1,19 +1,14 @@
 import {
-  CopyableId,
-  PageHeader,
-  PageLoading,
-  StatusChip,
-  formatMoney,
-} from '../components/WorkspacePrimitives';
-import { Alert, Button, Spin } from 'antd';
-import { Link, useNavigate } from 'react-router-dom';
-import {
-  SafetyCertificateOutlined,
-  DesktopOutlined,
-  CalendarOutlined,
   BookOutlined,
+  CalendarOutlined,
+  DesktopOutlined,
+  RightOutlined,
+  SafetyCertificateOutlined,
   SearchOutlined,
+  ShoppingOutlined,
 } from '@ant-design/icons';
+import { Button } from 'antd';
+import { Link, useNavigate } from 'react-router-dom';
 
 import { useLicenses } from '../../application/licenses/licenseQueries';
 import {
@@ -25,6 +20,18 @@ import {
   selectBuyerHomeMetrics,
   selectExpiringLicenses,
 } from '../../domain/buyerHome';
+import {
+  CodeValue,
+  EmptyState,
+  ErrorState,
+  LoadingState,
+  MoneyValue,
+  PageHeader,
+  Section,
+  StatCard,
+  StatusChip,
+  formatMoney,
+} from '../components/WorkspacePrimitives';
 
 function formatMetric(value: number): string {
   return String(value);
@@ -62,21 +69,39 @@ export function BuyerHomeScreen() {
   const initialLoading = licenses.isLoading && orders.isLoading;
   const bothFailed = licenses.isError && orders.isError && !licenses.data && !orders.data;
 
-  if (initialLoading) return <PageLoading />;
+  if (initialLoading) {
+    return (
+      <div className="buyer-home-screen buyer-account-page">
+        <main className="buyer-home-main" id="main-content" tabIndex={-1}>
+          <PageHeader
+            title="Tổng quan tài khoản"
+            description="Theo dõi bản quyền, thiết bị đang dùng và các đơn hàng gần đây."
+          />
+          <LoadingState variant="cards" rows={3} label="Đang tải tổng quan tài khoản" />
+          <div className="buyer-home-overview-grid">
+            <LoadingState variant="list" rows={3} label="Đang tải bản quyền sắp hết hạn" />
+            <LoadingState variant="list" rows={3} label="Đang tải đơn hàng gần đây" />
+          </div>
+        </main>
+      </div>
+    );
+  }
+
   if (bothFailed) {
     return (
-      <div className="buyer-home-screen">
+      <div className="buyer-home-screen buyer-account-page">
         <main className="buyer-home-main" id="main-content" tabIndex={-1}>
-          <PageHeader title="Tổng quan tài khoản" />
-          <Alert
-            showIcon
+          <PageHeader
+            title="Tổng quan tài khoản"
+            description="Theo dõi bản quyền, thiết bị đang dùng và các đơn hàng gần đây."
+          />
+          <ErrorState
             title="Không thể tải dữ liệu trang chủ."
-            type="error"
-            action={
-              <Button onClick={() => { void licenses.refetch(); void orders.refetch(); }}>
-                Thử lại
-              </Button>
-            }
+            message="Kết nối tạm thời gián đoạn. Thử tải lại để cập nhật bản quyền và đơn hàng của bạn."
+            onRetry={() => {
+              void licenses.refetch();
+              void orders.refetch();
+            }}
           />
         </main>
       </div>
@@ -85,93 +110,108 @@ export function BuyerHomeScreen() {
 
   const licensesReady = !licenses.isLoading && !licenses.isError;
   const hasExpiring = licensesReady && metrics.licensesExpiringWithin30Days > 0;
+  const deviceHelper =
+    licensesReady && metrics.activeDevices === null
+      ? 'Số thiết bị do bên bán quản lý chưa được xác minh.'
+      : 'Thiết bị đang kích hoạt trên các bản quyền hiện có.';
 
   return (
-    <div className="buyer-home-screen">
+    <div className="buyer-home-screen buyer-account-page">
       <main className="buyer-home-main" id="main-content" tabIndex={-1}>
-        <PageHeader title="Tổng quan tài khoản" />
+        <PageHeader
+          title="Tổng quan tài khoản"
+          description="Theo dõi bản quyền, thiết bị đang dùng và các đơn hàng gần đây."
+        />
 
-        <section aria-label="Tóm tắt tài khoản" className="buyer-home-metrics">
+        <section aria-label="Tóm tắt tài khoản" className="stat-grid buyer-home-stat-grid">
           <button
             type="button"
-            className="buyer-home-metric"
+            className="buyer-home-stat-trigger"
             onClick={() => void navigate('/buyer/licenses?filter=ACTIVE')}
             aria-label={`Bản quyền đang hoạt động: ${!licensesReady ? 'chưa có dữ liệu' : metrics.activeLicenses}`}
           >
-            <div className="buyer-home-metric-icon buyer-home-metric-icon--primary">
-              <SafetyCertificateOutlined />
-            </div>
-            <strong>{!licensesReady ? '—' : formatMetric(metrics.activeLicenses)}</strong>
-            <span>Bản quyền đang hoạt động</span>
+            <StatCard
+              icon={<SafetyCertificateOutlined />}
+              tone="primary"
+              label="Bản quyền đang hoạt động"
+              value={!licensesReady ? '—' : formatMetric(metrics.activeLicenses)}
+              helper="Xem danh sách bản quyền còn hiệu lực."
+              loading={licenses.isLoading}
+            />
           </button>
 
           <button
             type="button"
-            className="buyer-home-metric"
+            className="buyer-home-stat-trigger"
             onClick={() => void navigate('/buyer/licenses')}
             aria-label={`Thiết bị đang sử dụng: ${!licensesReady || metrics.activeDevices === null ? 'chưa có dữ liệu' : metrics.activeDevices}`}
           >
-            <div className="buyer-home-metric-icon buyer-home-metric-icon--neutral">
-              <DesktopOutlined />
-            </div>
-            <strong>{!licensesReady || metrics.activeDevices === null ? '—' : formatMetric(metrics.activeDevices)}</strong>
-            <span>Thiết bị đang sử dụng</span>
-            {licensesReady && metrics.activeDevices === null && (
-              <small>Số thiết bị do bên bán quản lý chưa được xác minh.</small>
-            )}
+            <StatCard
+              icon={<DesktopOutlined />}
+              tone="neutral"
+              label="Thiết bị đang sử dụng"
+              value={!licensesReady || metrics.activeDevices === null ? '—' : formatMetric(metrics.activeDevices)}
+              helper={deviceHelper}
+              loading={licenses.isLoading}
+            />
           </button>
 
           <button
             type="button"
-            className={`buyer-home-metric ${hasExpiring ? 'buyer-home-metric--attention' : ''}`}
+            className={`buyer-home-stat-trigger${hasExpiring ? ' buyer-home-stat-trigger--attention' : ''}`}
             onClick={() => void navigate('/buyer/licenses?filter=expiring')}
             aria-label={`Sắp hết hạn trong 30 ngày: ${!licensesReady ? 'chưa có dữ liệu' : metrics.licensesExpiringWithin30Days}`}
           >
-            <div className="buyer-home-metric-icon buyer-home-metric-icon--warning">
-              <CalendarOutlined />
-            </div>
-            <strong>{!licensesReady ? '—' : formatMetric(metrics.licensesExpiringWithin30Days)}</strong>
-            <span>Sắp hết hạn trong 30 ngày</span>
-            {hasExpiring ? <span className="buyer-home-attention-chip">Cần chú ý</span> : null}
+            <StatCard
+              icon={<CalendarOutlined />}
+              tone={hasExpiring ? 'warning' : 'neutral'}
+              label="Sắp hết hạn trong 30 ngày"
+              value={!licensesReady ? '—' : formatMetric(metrics.licensesExpiringWithin30Days)}
+              badge={hasExpiring ? <StatusChip tone="warning">Cần chú ý</StatusChip> : undefined}
+              helper={hasExpiring ? 'Gia hạn sớm để tránh gián đoạn sử dụng.' : 'Chưa có bản quyền nào sắp hết hạn.'}
+              loading={licenses.isLoading}
+            />
           </button>
         </section>
 
         <section aria-label="Hoạt động gần đây" className="buyer-home-overview-grid">
-          <article aria-labelledby="buyer-expiring-title" className="workspace-card buyer-home-panel">
-            <header className="buyer-home-panel-header">
-              <h2 id="buyer-expiring-title">Bản quyền sắp hết hạn</h2>
-              <Link className="buyer-home-panel-link" to="/buyer/licenses?filter=expiring">
+          <Section
+            className="buyer-home-section"
+            title={<span id="buyer-expiring-title">Bản quyền sắp hết hạn</span>}
+            description="Tối đa 3 bản quyền gần ngày hết hạn nhất."
+            actions={
+              <Link className="buyer-home-section-link" to="/buyer/licenses?filter=expiring">
                 Xem tất cả
               </Link>
-            </header>
-
+            }
+          >
             {licenses.isLoading ? (
-              <div className="buyer-home-panel-state" role="status" aria-label="Đang tải bản quyền sắp hết hạn">
-                <Spin size="small" />
-                <span>Đang tải bản quyền...</span>
-              </div>
+              <LoadingState variant="list" rows={2} label="Đang tải bản quyền sắp hết hạn" />
             ) : licenses.isError ? (
-              <Alert
-                showIcon
-                type="error"
+              <ErrorState
                 title="Không thể tải danh sách bản quyền."
+                message="Vui lòng thử lại để kiểm tra hạn sử dụng bản quyền."
+                onRetry={() => void licenses.refetch()}
+              />
+            ) : licenseRows.length === 0 ? (
+              <EmptyState
+                compact
+                icon={<SafetyCertificateOutlined />}
+                title="Bạn chưa có bản quyền nào."
+                description="Chọn gói phần mềm phù hợp để nhận mã bản quyền."
                 action={
-                  <Button size="small" onClick={() => void licenses.refetch()}>
-                    Thử lại
+                  <Button type="primary" onClick={() => void navigate('/buyer/products')}>
+                    Khám phá sản phẩm
                   </Button>
                 }
               />
-            ) : licenseRows.length === 0 ? (
-              <div className="buyer-home-panel-empty">
-                <p>Bạn chưa có bản quyền nào.</p>
-                <Button size="small" type="primary" onClick={() => void navigate('/buyer/products')}>
-                  Khám phá sản phẩm
-                </Button>
-              </div>
             ) : expiringLicenses.length === 0 ? (
-              <p className="buyer-home-panel-empty-text">
-                Không có bản quyền sắp hết hạn trong 30 ngày tới.
-              </p>
+              <EmptyState
+                compact
+                icon={<CalendarOutlined />}
+                title="Không có bản quyền sắp hết hạn trong 30 ngày tới."
+                description="Các bản quyền đang hoạt động của bạn đều còn thời hạn dài."
+              />
             ) : (
               <ul className="buyer-home-list">
                 {expiringLicenses.map((license) => {
@@ -190,14 +230,14 @@ export function BuyerHomeScreen() {
                         </span>
                         <div className="buyer-home-list-actions">
                           <Link
-                            className="buyer-home-item-action"
+                            className="buyer-home-item-link"
                             to={`/buyer/licenses?licenseId=${encodeURIComponent(license.id)}`}
                           >
                             Xem chi tiết
                           </Link>
                           {canRenew ? (
                             <Link
-                              className="buyer-home-item-action buyer-home-item-action--primary"
+                              className="buyer-home-item-link buyer-home-item-link--primary"
                               to={`/buyer/licenses/${encodeURIComponent(license.id)}/renew`}
                             >
                               Gia hạn
@@ -210,39 +250,38 @@ export function BuyerHomeScreen() {
                 })}
               </ul>
             )}
-          </article>
+          </Section>
 
-          <article aria-labelledby="buyer-recent-orders-title" className="workspace-card buyer-home-panel">
-            <header className="buyer-home-panel-header">
-              <h2 id="buyer-recent-orders-title">Đơn hàng gần đây</h2>
-              <Link className="buyer-home-panel-link" to="/buyer/orders">
+          <Section
+            className="buyer-home-section"
+            title={<span id="buyer-recent-orders-title">Đơn hàng gần đây</span>}
+            description="3 đơn mua mới hoặc gia hạn mới nhất."
+            actions={
+              <Link className="buyer-home-section-link" to="/buyer/orders">
                 Xem tất cả
               </Link>
-            </header>
-
+            }
+          >
             {orders.isLoading ? (
-              <div className="buyer-home-panel-state" role="status" aria-label="Đang tải đơn hàng gần đây">
-                <Spin size="small" />
-                <span>Đang tải đơn hàng...</span>
-              </div>
+              <LoadingState variant="list" rows={3} label="Đang tải đơn hàng gần đây" />
             ) : orders.isError ? (
-              <Alert
-                showIcon
-                type="error"
+              <ErrorState
                 title="Không thể tải đơn hàng gần đây."
+                message="Vui lòng thử lại để xem lịch sử giao dịch của bạn."
+                onRetry={() => void orders.refetch()}
+              />
+            ) : orderRows.length === 0 ? (
+              <EmptyState
+                compact
+                icon={<ShoppingOutlined />}
+                title="Bạn chưa có đơn hàng."
+                description="Đơn mua mới và gia hạn bản quyền sẽ xuất hiện tại đây."
                 action={
-                  <Button size="small" onClick={() => void orders.refetch()}>
-                    Thử lại
+                  <Button type="primary" onClick={() => void navigate('/buyer/products')}>
+                    Khám phá sản phẩm
                   </Button>
                 }
               />
-            ) : orderRows.length === 0 ? (
-              <div className="buyer-home-panel-empty">
-                <p>Bạn chưa có đơn hàng.</p>
-                <Button size="small" type="primary" onClick={() => void navigate('/buyer/products')}>
-                  Khám phá sản phẩm
-                </Button>
-              </div>
             ) : (
               <ul className="buyer-home-list">
                 {recentOrders.map((order) => {
@@ -252,7 +291,7 @@ export function BuyerHomeScreen() {
                     <li className="buyer-home-list-item buyer-home-list-item--order" key={order.id}>
                       <div className="buyer-home-list-main">
                         <div className="buyer-home-order-top">
-                          <CopyableId copyLabel="Sao chép mã đơn" value={order.orderNumber} />
+                          <CodeValue copyLabel="Sao chép mã đơn" value={order.orderNumber} />
                           <StatusChip tone={tone}>{label}</StatusChip>
                         </div>
                         <span className="buyer-home-list-sub">
@@ -260,11 +299,13 @@ export function BuyerHomeScreen() {
                         </span>
                       </div>
                       <div className="buyer-home-list-aside">
-                        <strong className="buyer-home-order-amount">
-                          {formatMoney(order.priceVndSnapshot)}
-                        </strong>
+                        <MoneyValue
+                          amount={formatMoney(order.priceVndSnapshot)}
+                          className="buyer-home-order-amount"
+                          strong
+                        />
                         <Link
-                          className="buyer-home-item-action"
+                          className="buyer-home-item-link"
                           to={`/buyer/orders?orderId=${encodeURIComponent(order.id)}`}
                         >
                           Chi tiết
@@ -275,56 +316,64 @@ export function BuyerHomeScreen() {
                 })}
               </ul>
             )}
-          </article>
+          </Section>
         </section>
 
-        <section aria-labelledby="buyer-shortcuts-title" className="buyer-home-shortcuts buyer-home-shortcuts--compact">
-          <h2 id="buyer-shortcuts-title">Lối tắt</h2>
-          <div className="buyer-home-shortcut-grid">
+        <Section
+          className="buyer-home-shortcuts-section"
+          title={<span id="buyer-shortcuts-title">Lối tắt</span>}
+          description="Truy cập nhanh các thao tác thường dùng."
+        >
+          <div className="buyer-home-shortcut-grid" role="group" aria-labelledby="buyer-shortcuts-title">
             <button
               type="button"
-              className="buyer-home-shortcut"
+              className="buyer-home-shortcut-card"
               onClick={() => void navigate('/buyer/licenses')}
               aria-label="Quản lý bản quyền: Xem và gia hạn"
             >
-              <div className="buyer-home-shortcut-icon">
+              <span className="buyer-home-shortcut-badge buyer-home-shortcut-badge--primary" aria-hidden="true">
                 <SafetyCertificateOutlined />
-              </div>
-              <div>
+              </span>
+              <span className="buyer-home-shortcut-copy">
                 <h3>Quản lý bản quyền</h3>
                 <p>Xem và gia hạn</p>
-              </div>
+              </span>
+              <RightOutlined className="buyer-home-shortcut-arrow" aria-hidden="true" />
             </button>
+
             <button
               type="button"
-              className="buyer-home-shortcut"
+              className="buyer-home-shortcut-card"
               onClick={() => void navigate('/help')}
               aria-label="Đọc hướng dẫn: Cài đặt và sử dụng"
             >
-              <div className="buyer-home-shortcut-icon">
+              <span className="buyer-home-shortcut-badge buyer-home-shortcut-badge--info" aria-hidden="true">
                 <BookOutlined />
-              </div>
-              <div>
+              </span>
+              <span className="buyer-home-shortcut-copy">
                 <h3>Đọc hướng dẫn</h3>
                 <p>Cài đặt và sử dụng</p>
-              </div>
+              </span>
+              <RightOutlined className="buyer-home-shortcut-arrow" aria-hidden="true" />
             </button>
+
             <button
               type="button"
-              className="buyer-home-shortcut"
+              className="buyer-home-shortcut-card"
               onClick={() => void navigate('/verify')}
               aria-label="Xác minh: Kiểm tra bản quyền"
             >
-              <div className="buyer-home-shortcut-icon">
+              <span className="buyer-home-shortcut-badge buyer-home-shortcut-badge--neutral" aria-hidden="true">
                 <SearchOutlined />
-              </div>
-              <div>
+              </span>
+              <span className="buyer-home-shortcut-copy">
                 <h3>Xác minh</h3>
                 <p>Kiểm tra bản quyền</p>
-              </div>
+              </span>
+              <RightOutlined className="buyer-home-shortcut-arrow" aria-hidden="true" />
             </button>
           </div>
-        </section>
+        </Section>
       </main>
     </div>
   );

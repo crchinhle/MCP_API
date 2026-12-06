@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { keccak256, stringToHex, type Hex } from 'viem';
 import { Pool, type PoolClient } from 'pg';
 import { canonicalizeEntitlements } from '../../../platform/crypto/license-crypto.js';
-import type { LicenseLifecycleCommand } from '../licensing.types.js';
+import { LICENSE_LIFECYCLE_COMMANDS, type LicenseLifecycleCommand, type LicenseLifecycleHistoryItem } from '../licensing.types.js';
 
 export interface LicenseCommandConfig {
   chainId: number;
@@ -88,6 +88,41 @@ export class LicensingRepository {
       status: String(row.status),
       transactionHash: typeof row.transaction_hash === 'string' ? row.transaction_hash : null,
     } : null;
+  }
+
+  async lifecycleHistory(
+    licenseId: string,
+    actorUserId: string,
+    role: 'PROVIDER_ADMIN' | 'CUSTOMER',
+  ): Promise<LicenseLifecycleHistoryItem[] | null> {
+    type HistoryRow = Omit<LicenseLifecycleHistoryItem, 'requestedAt' | 'confirmedAt'> & {
+      requestedAt: Date;
+      confirmedAt: Date | null;
+    };
+    const { rows } = await this.pool.query<HistoryRow | { commandId: null }>(
+      `SELECT command.id AS "commandId", command.command_type AS action,
+              command.payload->>'reason' AS reason,
+              command.payload->>'actorUserId' AS "actorUserId", actor.display_name AS "actorName",
+              command.created_at AS "requestedAt", command.status,
+              command.confirmed_at AS "confirmedAt", command.transaction_hash AS "transactionHash"
+       FROM licenses license
+       LEFT JOIN chain_commands command ON command.license_id=license.id
+         AND command.command_type=ANY($4::text[])
+       LEFT JOIN users actor ON actor.id=command.provider_user_id
+         AND actor.id::text=command.payload->>'actorUserId'
+       WHERE license.id=$1 AND (
+         ($3='PROVIDER_ADMIN' AND license.provider_user_id=$2) OR
+         ($3='CUSTOMER' AND license.customer_user_id=$2)
+       )
+       ORDER BY command.created_at DESC, command.license_command_sequence DESC`,
+      [licenseId, actorUserId, role, LICENSE_LIFECYCLE_COMMANDS],
+    );
+    if (rows.length === 0) return null;
+    return rows.flatMap((row) => row.commandId === null ? [] : [{
+      ...row,
+      requestedAt: row.requestedAt.toISOString(),
+      confirmedAt: row.confirmedAt?.toISOString() ?? null,
+    }]);
   }
 
   async findSecurity(
@@ -336,7 +371,7 @@ export class LicensingRepository {
     licenseId: string,
     commandType: LicenseLifecycleCommand,
     config: LicenseCommandConfig,
-    reason?: string,
+    reason: string,
   ): Promise<LicenseCommandResult> {
     return this.transaction(async (client) => {
       const license = await this.lockLicense(client, licenseId);
@@ -353,7 +388,7 @@ export class LicensingRepository {
       );
       if (existing.rows[0]) return mapCommand(existing.rows[0]);
       const commandId = randomUUID();
-      const payload = { commandId, licenseId, protocolVersion: 1, ...(reason ? { reason } : {}) };
+      const payload = { commandId, licenseId, protocolVersion: 1, actorUserId, reason };
       const command = await this.insertCommand(client, commandId, commandType, license, null, payload, config);
       return command;
     });

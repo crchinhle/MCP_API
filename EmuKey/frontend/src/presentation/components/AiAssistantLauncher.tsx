@@ -467,6 +467,8 @@ function AssistantSession() {
         aria-controls={panelId}
         aria-expanded={open}
         icon={<CustomerServiceOutlined />}
+        content={<span className="ai-launcher-label" aria-hidden="true">Trợ lý AI</span>}
+        shape="square"
         type="primary"
         onClick={() => (open ? close() : setOpen(true))}
       />

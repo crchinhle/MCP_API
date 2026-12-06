@@ -41,6 +41,7 @@ describe('Support staff payment history (UC2)', () => {
 
       expect(await screen.findByRole('heading', { name: 'Lịch sử thanh toán' })).toBeTruthy();
       expect(await screen.findByText('ORD-SUP-001')).toBeTruthy();
+      expect(screen.getByRole('region', { name: 'Lịch sử giao dịch thanh toán' })).toBeTruthy();
 
       expect(screen.queryByText(/Rà soát thanh toán/i)).toBeNull();
       expect(screen.queryByRole('button', { name: /Ghi kết luận|Rematch|Đối soát/i })).toBeNull();

@@ -609,14 +609,66 @@ export type BlockchainProjectionRepairDto = {
   commandRepairs: number;
   licenseIds: Array<string>;
   licenseRepairs: number;
+  licenseFailures: number;
   remainingMismatches: number;
 };
 
 export type BlockchainReconciliationDto = {
   health: BlockchainHealthDto;
+  canonicalTime: string;
+  expiredLicenseIds: Array<string>;
   indexedEvents: number;
   processed: boolean;
   projection: BlockchainProjectionRepairDto;
+  reconciledCommandIds: Array<string>;
+};
+
+export type Object = {
+  [key: string]: unknown;
+};
+
+export type OperationsChainCommandDto = {
+  commandId: string;
+  licenseId: string;
+  publicLicenseId: string;
+  commandType: string;
+  status:
+    | 'PENDING'
+    | 'SUBMITTED'
+    | 'SUBMITTED_UNKNOWN'
+    | 'RETRYABLE_FAILED'
+    | 'DEAD_LETTER'
+    | 'CONFIRMED'
+    | 'ABANDONED'
+    | 'SUPERSEDED';
+  attemptCount: number;
+  lastError: string | null;
+  transactionHash: string | null;
+  updatedAt: string;
+};
+
+export type OperationsChainCommandPageDto = {
+  items: Array<OperationsChainCommandDto>;
+  page: number;
+  pageSize: number;
+  hasNextPage: boolean;
+};
+
+export type OperationsReconciledLicenseDto = {
+  licenseId: string;
+  publicLicenseId: string;
+  status: string;
+  expiresAt: string;
+  lastAppliedChainEventId: string | null;
+};
+
+export type ChainCommandReconciliationDto = {
+  command: OperationsChainCommandDto;
+  license: OperationsReconciledLicenseDto;
+};
+
+export type LicenseReconciliationDto = {
+  license: OperationsReconciledLicenseDto;
   reconciledCommandIds: Array<string>;
 };
 
@@ -1204,7 +1256,34 @@ export type ActivationKeyRecoveryDto = {
 
 export type LicenseLifecycleDto = {
   command: 'SUSPEND_LICENSE' | 'RESUME_LICENSE' | 'REVOKE_LICENSE';
-  reason?: string;
+  /**
+   * Reason for the action, measured after trimming whitespace.
+   */
+  reason: string;
+  /**
+   * Explicit confirmation to perform the action.
+   */
+  confirmed: true;
+};
+
+export type LicenseLifecycleHistoryItemDto = {
+  commandId: string;
+  action: 'SUSPEND_LICENSE' | 'RESUME_LICENSE' | 'REVOKE_LICENSE';
+  reason: string | null;
+  actorUserId: string | null;
+  actorName: string | null;
+  requestedAt: string;
+  status:
+    | 'PENDING'
+    | 'SUBMITTED'
+    | 'SUBMITTED_UNKNOWN'
+    | 'CONFIRMED'
+    | 'RETRYABLE_FAILED'
+    | 'DEAD_LETTER'
+    | 'ABANDONED'
+    | 'SUPERSEDED';
+  confirmedAt: string | null;
+  transactionHash: string | null;
 };
 
 export type EntitlementRefreshDto = {
@@ -1243,6 +1322,10 @@ export type EntitlementValidationDto = {
   rights: {
     [key: string]: unknown;
   };
+};
+
+export type ObjectWritable = {
+  [key: string]: unknown;
 };
 
 export type SaveProviderIntegrationDtoWritable = {
@@ -2398,12 +2481,114 @@ export type BlockchainOperationsControllerReconcileData = {
   url: '/api/v1/operations/blockchain/reconcile';
 };
 
+export type BlockchainOperationsControllerReconcileErrors = {
+  /**
+   * CHAIN_DB_MIGRATION_REQUIRED, CHAIN_RPC_UNAVAILABLE, or CHAIN_RPC_QUOTA_EXCEEDED
+   */
+  503: ApiErrorEnvelopeDto;
+};
+
+export type BlockchainOperationsControllerReconcileError =
+  BlockchainOperationsControllerReconcileErrors[keyof BlockchainOperationsControllerReconcileErrors];
+
 export type BlockchainOperationsControllerReconcileResponses = {
   200: BlockchainReconciliationDto;
 };
 
 export type BlockchainOperationsControllerReconcileResponse =
   BlockchainOperationsControllerReconcileResponses[keyof BlockchainOperationsControllerReconcileResponses];
+
+export type BlockchainOperationsControllerListCommandsData = {
+  body?: never;
+  path?: never;
+  query?: {
+    page?: ObjectWritable;
+    pageSize?: ObjectWritable;
+    licenseId?: string;
+  };
+  url: '/api/v1/operations/blockchain/commands';
+};
+
+export type BlockchainOperationsControllerListCommandsErrors = {
+  400: ApiErrorEnvelopeDto;
+};
+
+export type BlockchainOperationsControllerListCommandsError =
+  BlockchainOperationsControllerListCommandsErrors[keyof BlockchainOperationsControllerListCommandsErrors];
+
+export type BlockchainOperationsControllerListCommandsResponses = {
+  200: OperationsChainCommandPageDto;
+};
+
+export type BlockchainOperationsControllerListCommandsResponse =
+  BlockchainOperationsControllerListCommandsResponses[keyof BlockchainOperationsControllerListCommandsResponses];
+
+export type BlockchainOperationsControllerReconcileCommandData = {
+  body?: never;
+  path: {
+    commandId: string;
+  };
+  query?: never;
+  url: '/api/v1/operations/blockchain/commands/{commandId}/reconcile';
+};
+
+export type BlockchainOperationsControllerReconcileCommandErrors = {
+  400: ApiErrorEnvelopeDto;
+  /**
+   * CHAIN_COMMAND_NOT_FOUND
+   */
+  404: ApiErrorEnvelopeDto;
+  /**
+   * CHAIN_COMMAND_NOT_RECONCILABLE, CHAIN_COMMAND_RECONCILIATION_BUSY or CHAIN_COMMAND_REGISTRY_UNSUPPORTED
+   */
+  409: ApiErrorEnvelopeDto;
+  /**
+   * CHAIN_DB_MIGRATION_REQUIRED, CHAIN_RPC_UNAVAILABLE, or CHAIN_RPC_QUOTA_EXCEEDED
+   */
+  503: ApiErrorEnvelopeDto;
+};
+
+export type BlockchainOperationsControllerReconcileCommandError =
+  BlockchainOperationsControllerReconcileCommandErrors[keyof BlockchainOperationsControllerReconcileCommandErrors];
+
+export type BlockchainOperationsControllerReconcileCommandResponses = {
+  200: ChainCommandReconciliationDto;
+};
+
+export type BlockchainOperationsControllerReconcileCommandResponse =
+  BlockchainOperationsControllerReconcileCommandResponses[keyof BlockchainOperationsControllerReconcileCommandResponses];
+
+export type BlockchainOperationsControllerReconcileLicenseData = {
+  body?: never;
+  path: {
+    licenseId: string;
+  };
+  query?: never;
+  url: '/api/v1/operations/blockchain/licenses/{licenseId}/reconcile';
+};
+
+export type BlockchainOperationsControllerReconcileLicenseErrors = {
+  400: ApiErrorEnvelopeDto;
+  /**
+   * LICENSE_NOT_FOUND
+   */
+  404: ApiErrorEnvelopeDto;
+  409: ApiErrorEnvelopeDto;
+  /**
+   * CHAIN_DB_MIGRATION_REQUIRED, CHAIN_RPC_UNAVAILABLE, or CHAIN_RPC_QUOTA_EXCEEDED
+   */
+  503: ApiErrorEnvelopeDto;
+};
+
+export type BlockchainOperationsControllerReconcileLicenseError =
+  BlockchainOperationsControllerReconcileLicenseErrors[keyof BlockchainOperationsControllerReconcileLicenseErrors];
+
+export type BlockchainOperationsControllerReconcileLicenseResponses = {
+  200: LicenseReconciliationDto;
+};
+
+export type BlockchainOperationsControllerReconcileLicenseResponse =
+  BlockchainOperationsControllerReconcileLicenseResponses[keyof BlockchainOperationsControllerReconcileLicenseResponses];
 
 export type BlockchainOperationsControllerRecoverDeadLetterData = {
   body: DeadLetterRecoveryDto;
@@ -3163,12 +3348,54 @@ export type LicensingControllerLifecycleData = {
   url: '/api/v1/licenses/{licenseId}/lifecycle';
 };
 
+export type LicensingControllerLifecycleErrors = {
+  /**
+   * Invalid request. REASON_REQUIRED indicates an invalid reason. CONFIRMATION_REQUIRED indicates that confirmed was not the boolean true.
+   */
+  400: ApiErrorEnvelopeDto;
+};
+
+export type LicensingControllerLifecycleError =
+  LicensingControllerLifecycleErrors[keyof LicensingControllerLifecycleErrors];
+
 export type LicensingControllerLifecycleResponses = {
   201: Phase6CommandDto;
 };
 
 export type LicensingControllerLifecycleResponse =
   LicensingControllerLifecycleResponses[keyof LicensingControllerLifecycleResponses];
+
+export type LicensingControllerLifecycleHistoryData = {
+  body?: never;
+  path: {
+    licenseId: string;
+  };
+  query?: never;
+  url: '/api/v1/licenses/{licenseId}/lifecycle-history';
+};
+
+export type LicensingControllerLifecycleHistoryErrors = {
+  /**
+   * The license ID is invalid.
+   */
+  400: ApiErrorEnvelopeDto;
+  401: ApiErrorEnvelopeDto;
+  403: ApiErrorEnvelopeDto;
+  /**
+   * The license was not found for the caller.
+   */
+  404: ApiErrorEnvelopeDto;
+};
+
+export type LicensingControllerLifecycleHistoryError =
+  LicensingControllerLifecycleHistoryErrors[keyof LicensingControllerLifecycleHistoryErrors];
+
+export type LicensingControllerLifecycleHistoryResponses = {
+  200: Array<LicenseLifecycleHistoryItemDto>;
+};
+
+export type LicensingControllerLifecycleHistoryResponse =
+  LicensingControllerLifecycleHistoryResponses[keyof LicensingControllerLifecycleHistoryResponses];
 
 export type LicensingControllerIssueEntitlementData = {
   body: EntitlementRefreshDto;

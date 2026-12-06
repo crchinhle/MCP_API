@@ -1,3 +1,4 @@
+import type { PoolClient } from 'pg';
 import type {
   ChainCommandEventContext,
   ChainIndexerCheckpointRepository,
@@ -11,25 +12,34 @@ import type { ChainIndexerService } from './chain-indexer.service.js';
 import type { ChainEventType } from '../infrastructure/chain-event.repository.js';
 
 export const CHAIN_RPC_INDEXER = Symbol('CHAIN_RPC_INDEXER');
+const LOG_SCAN_SAFETY_BLOCKS = 2;
 
 export interface ChainRpcIndexerPort {
   canonicalTime(): Promise<Date>;
   poll(workerId: string): Promise<number | null>;
 }
 
-export interface RegistryIndexerRegistration {
-  owner: CheckpointOwner;
-  indexer: ChainRpcIndexerPort;
+export interface RegistryChainIndexer extends ChainRpcIndexerPort {
+  indexCommand(commandId: string, transactionHash: string, receiptBlock?: number): Promise<void>;
 }
 
-export class CompositeChainRpcIndexer implements ChainRpcIndexerPort {
-  private readonly indexers = new Map<string, ChainRpcIndexerPort>();
+export interface ReconciliationIndexer extends ChainRpcIndexerPort {
+  registry(owner: CheckpointOwner, client?: PoolClient): Promise<RegistryChainIndexer | undefined>;
+}
+
+export interface RegistryIndexerRegistration {
+  owner: CheckpointOwner;
+  indexer: RegistryChainIndexer;
+}
+
+export class CompositeChainRpcIndexer implements ReconciliationIndexer {
+  private readonly indexers = new Map<string, RegistryChainIndexer>();
 
   constructor(
     private readonly configured: readonly [RegistryIndexerRegistration, ...RegistryIndexerRegistration[]],
     private readonly discovery?: {
-      knownRegistries(): Promise<CheckpointOwner[]>;
-      createIndexer(owner: CheckpointOwner): ChainRpcIndexerPort;
+      knownRegistries(client?: PoolClient): Promise<CheckpointOwner[]>;
+      createIndexer(owner: CheckpointOwner): RegistryChainIndexer;
     },
   ) {
     for (const entry of configured) this.indexers.set(this.key(entry.owner), entry.indexer);
@@ -37,13 +47,23 @@ export class CompositeChainRpcIndexer implements ChainRpcIndexerPort {
 
   canonicalTime(): Promise<Date> { return this.configured[0].indexer.canonicalTime(); }
 
-  async poll(workerId: string): Promise<number | null> {
+  async registry(owner: CheckpointOwner, client?: PoolClient): Promise<RegistryChainIndexer | undefined> {
+    const key = this.key(owner);
+    if (!this.indexers.has(key)) await this.discoverRegistries(client);
+    return this.indexers.get(key);
+  }
+
+  private async discoverRegistries(client?: PoolClient) {
     if (this.discovery) {
-      for (const owner of await this.discovery.knownRegistries()) {
+      for (const owner of await this.discovery.knownRegistries(client)) {
         const key = this.key(owner);
         if (!this.indexers.has(key)) this.indexers.set(key, this.discovery.createIndexer(owner));
       }
     }
+  }
+
+  async poll(workerId: string): Promise<number | null> {
+    await this.discoverRegistries();
     // Give every registry a chance to progress even when another RPC scan fails.
     const results = await Promise.allSettled([...this.indexers.values()].map((indexer) => indexer.poll(workerId)));
     const failure = results.find((result) => result.status === 'rejected');
@@ -63,6 +83,7 @@ export class CompositeChainRpcIndexer implements ChainRpcIndexerPort {
 export interface RpcChainIndexerOptions extends CheckpointOwner {
   batchSize: number;
   deploymentBlock: number;
+  maxBatchSize?: number;
   requiredConfirmations: number;
 }
 
@@ -131,15 +152,17 @@ function identity(transactionHash: string, logIndex: number): string {
   return `${transactionHash.toLowerCase()}:${logIndex}`;
 }
 
-export class RpcChainIndexerService implements ChainRpcIndexerPort {
+export class RpcChainIndexerService implements RegistryChainIndexer {
   private lastCompletedBlock: number | undefined;
   private rpcBlockRangeLimit: number | undefined;
+  private batchSize: number;
 
   constructor(
     private readonly checkpoints: Pick<
       ChainIndexerCheckpointRepository,
       | 'claimRange'
       | 'commandContext'
+      | 'commandEventBlocks'
       | 'completeRange'
       | 'eventIdentities'
       | 'release'
@@ -150,11 +173,31 @@ export class RpcChainIndexerService implements ChainRpcIndexerPort {
     >,
     private readonly rpc: ChainEventRpcPort,
     private readonly options: RpcChainIndexerOptions,
-  ) {}
+  ) {
+    this.batchSize = Math.min(options.batchSize, options.maxBatchSize ?? options.batchSize);
+  }
+
+  async indexCommand(commandId: string, transactionHash: string, receiptBlock?: number): Promise<void> {
+    const [latestBlock, observedBlocks] = await Promise.all([
+      this.rpc.latestBlock(),
+      this.checkpoints.commandEventBlocks(this.options, commandId),
+    ]);
+    const scanHead = this.finalizedBlock(latestBlock) - LOG_SCAN_SAFETY_BLOCKS;
+    // Revisit old observations before ingesting a receipt from a different block.
+    const blocks = new Set(observedBlocks);
+    if (receiptBlock !== undefined) {
+      blocks.delete(receiptBlock);
+      blocks.add(receiptBlock);
+    }
+    for (const block of blocks) {
+      if (block >= this.options.deploymentBlock && block <= scanHead) {
+        await this.indexRange(block, block, latestBlock, { commandId, transactionHash });
+      }
+    }
+  }
 
   async canonicalTime(): Promise<Date> {
-    const latestBlock = await this.rpc.latestBlock();
-    const finalizedBlock = latestBlock - this.options.requiredConfirmations + 1;
+    const finalizedBlock = this.finalizedBlock(await this.rpc.latestBlock());
     if (finalizedBlock < this.options.deploymentBlock) {
       throw new Error('CHAIN_FINALIZED_HEAD_UNAVAILABLE');
     }
@@ -163,32 +206,40 @@ export class RpcChainIndexerService implements ChainRpcIndexerPort {
 
   async poll(workerId: string): Promise<number | null> {
     const latestBlock = await this.rpc.latestBlock();
-    if (latestBlock < this.options.deploymentBlock) return null;
+    const scanHead = this.finalizedBlock(latestBlock) - LOG_SCAN_SAFETY_BLOCKS;
+    if (scanHead < this.options.deploymentBlock) return null;
     // Receipt lookup proves a submitted transaction's block without skipping
     // any historical range. Read its canonical logs through the same ingestion
     // path so a long offline backfill cannot delay already-paid purchases.
     let receiptEvents = 0;
     const receiptBlocks = await this.checkpoints.pendingReceiptBlocks?.(this.options) ?? [];
     for (const block of receiptBlocks) {
-      if (block >= this.options.deploymentBlock && block <= latestBlock) {
+      if (block >= this.options.deploymentBlock && block <= scanHead) {
         receiptEvents += await this.indexRange(block, block, latestBlock);
       }
     }
     if (
       this.lastCompletedBlock !== undefined &&
-      latestBlock <= this.lastCompletedBlock
+      scanHead <= this.lastCompletedBlock
     ) {
       return receiptEvents > 0 ? receiptEvents : null;
     }
+    const overlap = this.options.requiredConfirmations + 1;
+    // A provider limit smaller than the overlap still needs a claim that advances the cursor.
+    const claimSize = Math.max(overlap + 1, Math.min(this.batchSize, this.rpcBlockRangeLimit ?? this.batchSize));
     const range = await this.checkpoints.claimRange(
       this.options,
       workerId,
       this.options.deploymentBlock,
-      latestBlock,
-      this.options.batchSize,
-      this.options.requiredConfirmations + 1,
+      scanHead,
+      claimSize,
+      overlap,
     );
     if (!range) return receiptEvents > 0 ? receiptEvents : null;
+    if (range.fromBlock > range.toBlock) {
+      await this.checkpoints.release(this.options, workerId);
+      return receiptEvents > 0 ? receiptEvents : null;
+    }
     try {
       const count = await this.indexRange(range.fromBlock, range.toBlock, latestBlock);
       await this.checkpoints.completeRange(
@@ -198,6 +249,10 @@ export class RpcChainIndexerService implements ChainRpcIndexerPort {
         await this.rpc.blockHash(range.toBlock),
       );
       this.lastCompletedBlock = range.toBlock;
+      const batchLimit = Math.min(this.options.maxBatchSize ?? this.options.batchSize, this.rpcBlockRangeLimit ?? Infinity);
+      if (scanHead - range.toBlock >= claimSize && range.toBlock - range.fromBlock + 1 === claimSize) {
+        this.batchSize = Math.min(claimSize * 2, batchLimit);
+      }
       return receiptEvents + count;
     } catch (error) {
       await this.checkpoints.release(this.options, workerId);
@@ -205,11 +260,23 @@ export class RpcChainIndexerService implements ChainRpcIndexerPort {
     }
   }
 
-  private async indexRange(fromBlock: number, toBlock: number, latestBlock: number): Promise<number> {
-    const [logs, existing] = await Promise.all([
+  private finalizedBlock(latestBlock: number): number {
+    return latestBlock - this.options.requiredConfirmations + 1;
+  }
+
+  private async indexRange(
+    fromBlock: number, toBlock: number, latestBlock: number,
+    target?: { commandId: string; transactionHash: string },
+  ): Promise<number> {
+    const [blockLogs, existing] = await Promise.all([
       this.contractEvents(fromBlock, toBlock),
-      this.checkpoints.eventIdentities(this.options, fromBlock, toBlock),
+      target
+        ? this.checkpoints.eventIdentities(this.options, fromBlock, toBlock, target.commandId)
+        : this.checkpoints.eventIdentities(this.options, fromBlock, toBlock),
     ]);
+    const logs = target ? blockLogs.filter((log) =>
+      log.transactionHash.toLowerCase() === target.transactionHash.toLowerCase() &&
+      bytes16ToUuid(log.args.commandId, 'commandId') === target.commandId) : blockLogs;
     const canonical = new Map(logs.map((log) => [
       identity(log.transactionHash, log.logIndex), log.blockHash.toLowerCase(),
     ]));
@@ -226,33 +293,19 @@ export class RpcChainIndexerService implements ChainRpcIndexerPort {
     fromBlock: number,
     toBlock: number,
   ): Promise<RpcContractEvent[]> {
-    if (this.rpcBlockRangeLimit !== undefined) {
-      return this.contractEventsInChunks(
-        fromBlock,
-        toBlock,
-        this.rpcBlockRangeLimit,
-      );
-    }
-    try {
-      return await this.rpc.contractEvents(fromBlock, toBlock);
-    } catch (error) {
-      const limit = this.providerBlockRangeLimit(error);
-      const requestedSize = toBlock - fromBlock + 1;
-      if (limit === null || limit >= requestedSize) throw error;
-      this.rpcBlockRangeLimit = limit;
-      return this.contractEventsInChunks(fromBlock, toBlock, limit);
-    }
-  }
-
-  private async contractEventsInChunks(
-    fromBlock: number,
-    toBlock: number,
-    size: number,
-  ): Promise<RpcContractEvent[]> {
     const logs: RpcContractEvent[] = [];
-    for (let chunkFrom = fromBlock; chunkFrom <= toBlock; chunkFrom += size) {
-      const chunkTo = Math.min(chunkFrom + size - 1, toBlock);
-      logs.push(...(await this.rpc.contractEvents(chunkFrom, chunkTo)));
+    let chunkFrom = fromBlock;
+    while (chunkFrom <= toBlock) {
+      const size = Math.min(toBlock - chunkFrom + 1, this.options.maxBatchSize ?? Infinity, this.rpcBlockRangeLimit ?? Infinity);
+      const chunkTo = chunkFrom + size - 1;
+      try {
+        for (const log of await this.rpc.contractEvents(chunkFrom, chunkTo)) logs.push(log);
+        chunkFrom = chunkTo + 1;
+      } catch (error) {
+        const limit = this.providerBlockRangeLimit(error);
+        if (limit === null || limit >= size) throw error;
+        this.rpcBlockRangeLimit = Math.min(this.rpcBlockRangeLimit ?? limit, limit);
+      }
     }
     return logs;
   }

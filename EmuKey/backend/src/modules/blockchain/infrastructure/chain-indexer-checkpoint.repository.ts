@@ -1,4 +1,4 @@
-import { Pool } from 'pg';
+import { Pool, type PoolClient } from 'pg';
 
 export interface ClaimedBlockRange {
   fromBlock: number;
@@ -40,8 +40,11 @@ export class ChainIndexerCheckpointRepository {
     return result.rows.map((row) => Number(row.receipt_block_number));
   }
 
-  async namespaceRegistryOrigins(chain: Pick<CheckpointOwner, 'network' | 'chainId'>): Promise<CheckpointOwner[]> {
-    const result = await this.pool.query<{ contract_address: string }>(
+  async namespaceRegistryOrigins(
+    chain: Pick<CheckpointOwner, 'network' | 'chainId'>,
+    client: Pick<PoolClient, 'query'> = this.pool,
+  ): Promise<CheckpointOwner[]> {
+    const result = await client.query<{ contract_address: string }>(
       `SELECT DISTINCT lower(contract_address) AS contract_address FROM chain_commands
        WHERE network=$1 AND chain_id=$2 AND command_type='ISSUE_LICENSE'
          AND payload->>'protocolVersion'='3'
@@ -123,6 +126,7 @@ export class ChainIndexerCheckpointRepository {
     owner: CheckpointOwner,
     fromBlock: number,
     toBlock: number,
+    commandId?: string,
   ): Promise<IndexedEventIdentity[]> {
     const result = await this.pool.query<{
       block_hash: string;
@@ -133,8 +137,9 @@ export class ChainIndexerCheckpointRepository {
       `SELECT id, block_hash, transaction_hash, log_index
        FROM chain_events
        WHERE network=$1 AND chain_id=$2 AND lower(contract_address)=lower($3)
-         AND block_number BETWEEN $4 AND $5 AND finality_status <> 'REORGED'`,
-      [owner.network, owner.chainId, owner.contractAddress, fromBlock, toBlock],
+         AND block_number BETWEEN $4 AND $5 AND finality_status <> 'REORGED'
+         AND ($6::uuid IS NULL OR chain_command_id=$6)`,
+      [owner.network, owner.chainId, owner.contractAddress, fromBlock, toBlock, commandId ?? null],
     );
     return result.rows.map((row) => ({
       blockHash: row.block_hash,
@@ -142,6 +147,16 @@ export class ChainIndexerCheckpointRepository {
       logIndex: Number(row.log_index),
       transactionHash: row.transaction_hash,
     }));
+  }
+
+  async commandEventBlocks(owner: CheckpointOwner, commandId: string): Promise<number[]> {
+    const result = await this.pool.query<{ block_number: string }>(
+      `SELECT DISTINCT block_number FROM chain_events
+       WHERE chain_command_id=$1 AND network=$2 AND chain_id=$3
+         AND lower(contract_address)=lower($4) AND finality_status <> 'REORGED'`,
+      [commandId, owner.network, owner.chainId, owner.contractAddress],
+    );
+    return result.rows.map(({ block_number }) => Number(block_number));
   }
 
   async commandContext(

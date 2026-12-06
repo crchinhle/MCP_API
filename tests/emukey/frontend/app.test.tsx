@@ -31,10 +31,10 @@ describe('Emukey public web screens', () => {
     try {
       render(<App initialEntries={[path]} />);
       expect(screen.queryByRole('heading', { name: heading })).toBeNull();
-      expect(screen.getByRole('status', { name: 'Đang tải nội dung' })).toBeTruthy();
+      expect(screen.getByRole('status', { name: 'Đang tải tổng quan tài khoản' })).toBeTruthy();
       await act(async () => { release(); });
       expect(await screen.findByRole('heading', { name: heading })).toBeTruthy();
-      expect(screen.queryByRole('status', { name: 'Đang tải nội dung' })).toBeNull();
+      expect(screen.queryByRole('status', { name: 'Đang tải tổng quan tài khoản' })).toBeNull();
     } finally {
       cleanup();
       vi.mocked(fetch).mockImplementation(original);

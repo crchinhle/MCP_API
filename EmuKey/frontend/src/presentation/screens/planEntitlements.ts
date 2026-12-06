@@ -1,3 +1,21 @@
+// Customer-facing labels for canonical entitlement keys. Kept in sync with the labels in
+// components/OrderSummary.tsx so a buyer sees the same wording on the product page and the order.
+// Unknown keys fall back to the raw key, so no entitlement is ever hidden.
+const entitlementDisplayLabels: Record<string, string> = {
+  desktop: 'Ứng dụng máy tính',
+  desktopApp: 'Ứng dụng máy tính',
+  analytics: 'Báo cáo và phân tích',
+  cloudSync: 'Đồng bộ dữ liệu đám mây',
+  prioritySupport: 'Hỗ trợ ưu tiên',
+  demoSeed: 'Bộ dữ liệu demo',
+};
+
+export function entitlementDisplayLabel(key: string): string {
+  return Object.prototype.hasOwnProperty.call(entitlementDisplayLabels, key)
+    ? entitlementDisplayLabels[key]!
+    : key;
+}
+
 export interface PlanEntitlementsEditorState {
   readonly desktop: boolean;
   readonly advanced: Record<string, unknown>;

@@ -1,9 +1,23 @@
-import { Empty, Input, Pagination, Select, Spin } from 'antd';
-import { FileTextOutlined, RightOutlined, SearchOutlined } from '@ant-design/icons';
+import {
+  CloseOutlined,
+  FileTextOutlined,
+  RightOutlined,
+  SearchOutlined,
+} from '@ant-design/icons';
+import { Button, Input, Pagination, Select } from 'antd';
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { SiteHeader } from '../components/SiteHeader';
+
 import { usePublicKnowledgeDocuments } from '../../application/assistance/knowledgeQueries';
+import { PublicFooter } from '../components/PublicFooter';
+import { SiteHeader } from '../components/SiteHeader';
+import {
+  EmptyState,
+  ErrorState,
+  LoadingState,
+  PageHeader,
+} from '../components/WorkspacePrimitives';
+import { paginationTextControls } from '../theme';
 
 export function PublicHelpScreen() {
   const navigate = useNavigate();
@@ -15,9 +29,17 @@ export function PublicHelpScreen() {
   const pageParam = Math.max(1, parseInt(params.get('page') ?? '1', 10) || 1);
 
   const [searchInput, setSearchInput] = useState(searchParam);
-  useEffect(() => { setSearchInput(searchParam); }, [searchParam]);
+  useEffect(() => {
+    setSearchInput(searchParam);
+  }, [searchParam]);
 
-  const queryArgs: { search?: string; tag?: string; productId?: string; page?: number; limit?: number } = {
+  const queryArgs: {
+    search?: string;
+    tag?: string;
+    productId?: string;
+    page?: number;
+    limit?: number;
+  } = {
     page: pageParam,
     limit: 10,
   };
@@ -25,9 +47,14 @@ export function PublicHelpScreen() {
   if (tagParam && tagParam !== 'Tất cả') queryArgs.tag = tagParam;
   if (productParam) queryArgs.productId = productParam;
 
-  const { data, isLoading, isError } = usePublicKnowledgeDocuments(queryArgs);
+  const { data, isLoading, isError, refetch } = usePublicKnowledgeDocuments(queryArgs);
 
-  const updateFilters = (newFilters: { q?: string; tag?: string; product?: string; page?: number }) => {
+  const updateFilters = (newFilters: {
+    q?: string;
+    tag?: string;
+    product?: string;
+    page?: number;
+  }) => {
     const next = new URLSearchParams(params);
     if (newFilters.q !== undefined) {
       if (newFilters.q.trim()) next.set('q', newFilters.q.trim());
@@ -75,157 +102,179 @@ export function PublicHelpScreen() {
 
   const totalItems = data?.total ?? 0;
   const items = data?.items ?? [];
+  const hasFilters = Boolean(searchParam || tagParam !== 'Tất cả' || productParam);
+
+  const clearAllFilters = () => {
+    setSearchInput('');
+    setParams(new URLSearchParams());
+  };
 
   return (
-    <div className="page-shell">
+    <div className="page-shell pub-page-shell">
       <SiteHeader />
-      <main className="public-help-wrapper" id="main-content" tabIndex={-1}>
-        <div className="public-help-card-container">
-          {/* Header row */}
-          <div className="public-help-header-row">
-            <h1 className="public-help-title">Trung tâm hướng dẫn</h1>
-          </div>
+      <main className="pub-container pub-help-main page-enter" id="main-content" tabIndex={-1}>
+        <PageHeader
+          description="Tra cứu hướng dẫn cài đặt, kích hoạt bản quyền và khắc phục sự cố theo từng sản phẩm."
+          title="Trung tâm hướng dẫn"
+        />
 
-          {/* Search Bar */}
-          <div className="public-help-search-row">
-            <Input
-              allowClear
-              aria-label="Tìm tài liệu hướng dẫn"
-              className="public-help-search-input"
-              onChange={(e) => {
-                setSearchInput(e.target.value);
-                if (!e.target.value) updateFilters({ q: '' });
-              }}
-              onPressEnter={() => handleSearch(searchInput)}
-              placeholder="Tìm tài liệu hướng dẫn..."
-              prefix={<SearchOutlined style={{ color: '#9ca3af', fontSize: 16, marginRight: 8 }} />}
-              size="large"
-              value={searchInput}
-            />
-          </div>
-
-          {/* Tag Filter Pills */}
-          <div aria-label="Bộ lọc chuyên mục" className="public-help-tags-bar" role="tablist">
-            {allTags.map((tag) => {
-              const isActive = (tag === 'Tất cả' && !tagParam) || tagParam === tag;
-              return (
-                <button
-                  key={tag}
-                  aria-selected={isActive}
-                  className={`public-help-tag-pill ${isActive ? 'public-help-tag-pill--active' : ''}`}
-                  onClick={() => handleTagClick(tag)}
-                  role="tab"
-                  type="button"
-                >
-                  {tag}
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Subheader: Document Count & Product Filter */}
-          <div className="public-help-subheader-row">
-            <div className="public-help-count-label">
-              Danh sách tài liệu ({totalItems})
+        <div className="pub-help-docs-layout">
+          <aside aria-label="Danh mục và bộ lọc tài liệu" className="pub-help-sidebar">
+            <div className="pub-help-filter-group">
+              <span className="pub-help-filter-heading">Chuyên mục</span>
+              <div
+                aria-label="Bộ lọc chuyên mục"
+                className="pub-help-tags-nav"
+                role="tablist"
+              >
+                {allTags.map((tag) => {
+                  const isActive = (tag === 'Tất cả' && !tagParam) || tagParam === tag;
+                  return (
+                    <button
+                      aria-selected={isActive}
+                      className={`pub-help-tag-btn${isActive ? ' is-active' : ''}`}
+                      key={tag}
+                      onClick={() => handleTagClick(tag)}
+                      role="tab"
+                      type="button"
+                    >
+                      {tag}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-            <div className="public-help-product-filter">
+
+            <div className="pub-help-filter-group">
+              <span className="pub-help-filter-heading">Sản phẩm</span>
               <Select
                 aria-label="Lọc theo sản phẩm"
-                className="public-help-product-select"
+                className="pub-help-product-select"
                 onChange={handleProductChange}
                 options={productOptions}
                 value={productParam}
               />
             </div>
-          </div>
 
-          {/* Document List */}
-          <div className="public-help-list-region">
-            {isLoading ? (
-              <div className="public-help-loading-box">
-                <Spin size="large" />
-                <p>Đang tải tài liệu hướng dẫn...</p>
-              </div>
-            ) : isError ? (
-              <div className="public-help-empty-box">
-                <Empty description="Không thể kết nối máy chủ để tải tài liệu." />
-              </div>
-            ) : items.length === 0 ? (
-              <div className="public-help-empty-box">
-                <Empty description="Không tìm thấy tài liệu hướng dẫn phù hợp với bộ lọc." />
-                {(searchParam || tagParam !== 'Tất cả' || productParam) && (
-                  <button
-                    className="public-help-clear-btn"
-                    onClick={() => {
-                      setSearchInput('');
-                      setParams(new URLSearchParams());
-                    }}
-                    type="button"
-                  >
-                    Xóa tất cả bộ lọc
-                  </button>
-                )}
-              </div>
-            ) : (
-              <div className="public-help-items-stack">
-                {items.map((doc) => (
-                  <div
-                    key={doc.id}
-                    className="public-help-item-card"
-                    onClick={() => void navigate(`/help/${doc.id}`)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        void navigate(`/help/${doc.id}`);
-                      }
-                    }}
-                    role="button"
-                    tabIndex={0}
-                  >
-                    <div className="public-help-item-left">
-                      <div className="public-help-item-icon-box">
-                        <FileTextOutlined className="public-help-item-icon" />
-                      </div>
-                      <div className="public-help-item-content">
-                        <div className="public-help-item-product">
-                          {doc.productName}
-                          {doc.planName ? ` · ${doc.planName}` : ''}
+            {hasFilters ? (
+              <Button
+                block
+                icon={<CloseOutlined aria-hidden="true" />}
+                onClick={clearAllFilters}
+              >
+                Xóa tất cả bộ lọc
+              </Button>
+            ) : null}
+          </aside>
+
+          <div className="pub-help-content-col">
+            <div className="pub-help-search-panel">
+              <Input
+                allowClear
+                aria-label="Tìm tài liệu hướng dẫn"
+                className="pub-help-search-input"
+                placeholder="Tìm tài liệu hướng dẫn..."
+                prefix={<SearchOutlined aria-hidden="true" />}
+                size="large"
+                value={searchInput}
+                onChange={(e) => {
+                  setSearchInput(e.target.value);
+                  if (!e.target.value) updateFilters({ q: '' });
+                }}
+                onPressEnter={() => handleSearch(searchInput)}
+              />
+            </div>
+
+            <div className="pub-help-results-bar">
+              <p className="pub-help-count">Danh sách tài liệu ({totalItems})</p>
+              {hasFilters ? (
+                <Button onClick={clearAllFilters} size="small" type="link">
+                  Xóa tất cả bộ lọc
+                </Button>
+              ) : null}
+            </div>
+
+            <div className="pub-help-list-region">
+              {isLoading ? (
+                <LoadingState label="Đang tải tài liệu hướng dẫn..." rows={5} variant="list" />
+              ) : isError ? (
+                <ErrorState
+                  message="Không thể kết nối máy chủ để tải tài liệu."
+                  onRetry={() => void refetch()}
+                  title="Không thể tải tài liệu hướng dẫn"
+                />
+              ) : items.length === 0 ? (
+                <div className="pub-help-empty-card">
+                  <EmptyState
+                    action={
+                      hasFilters ? (
+                        <Button onClick={clearAllFilters}>Xóa tất cả bộ lọc</Button>
+                      ) : undefined
+                    }
+                    compact
+                    description="Không tìm thấy tài liệu hướng dẫn phù hợp với bộ lọc."
+                    icon={<FileTextOutlined />}
+                    title="Chưa có tài liệu phù hợp"
+                  />
+                </div>
+              ) : (
+                <div className="pub-help-list">
+                  {items.map((doc) => (
+                    <article
+                      className="pub-help-article-row"
+                      key={doc.id}
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => void navigate(`/help/${doc.id}`)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          void navigate(`/help/${doc.id}`);
+                        }
+                      }}
+                    >
+                      <span aria-hidden="true" className="pub-help-article-icon">
+                        <FileTextOutlined />
+                      </span>
+                      <div className="pub-help-article-body">
+                        <div className="pub-help-article-meta">
+                          <span>{doc.productName}</span>
+                          {doc.planName ? <span> · {doc.planName}</span> : null}
                         </div>
-                        <h2 className="public-help-item-title">{doc.title}</h2>
-                        {doc.tags && doc.tags.length > 0 && (
-                          <div className="public-help-item-tags">
+                        <h2 className="pub-help-article-title heading-display">{doc.title}</h2>
+                        {doc.tags && doc.tags.length > 0 ? (
+                          <div className="pub-help-article-tags">
                             {doc.tags.map((t) => (
-                              <span key={t} className="public-help-item-tag-badge">
+                              <span className="pub-help-chip" key={t}>
                                 {t}
                               </span>
                             ))}
                           </div>
-                        )}
+                        ) : null}
                       </div>
-                    </div>
-                    <div className="public-help-item-right">
-                      <RightOutlined className="public-help-item-chevron" />
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {/* Pagination */}
-          {totalItems > 10 && (
-            <div className="public-help-pagination-box">
-              <Pagination
-                current={pageParam}
-                onChange={(p) => updateFilters({ page: p })}
-                pageSize={10}
-                showSizeChanger={false}
-                total={totalItems}
-              />
+                      <RightOutlined aria-hidden="true" className="pub-help-article-chevron" />
+                    </article>
+                  ))}
+                </div>
+              )}
             </div>
-          )}
+
+            {totalItems > 10 ? (
+              <div className="pub-help-pagination">
+                <Pagination
+                  {...paginationTextControls}
+                  current={pageParam}
+                  onChange={(p) => updateFilters({ page: p })}
+                  pageSize={10}
+                  showSizeChanger={false}
+                  total={totalItems}
+                />
+              </div>
+            ) : null}
+          </div>
         </div>
       </main>
+      <PublicFooter />
     </div>
   );
 }

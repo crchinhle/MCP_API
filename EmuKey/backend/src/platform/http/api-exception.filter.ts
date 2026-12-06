@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { randomUUID } from 'node:crypto';
+import { errorDiagnostics } from '../observability/error-diagnostics.js';
 
 function errorCode(status: number): string {
   const value = HttpStatus[status];
@@ -53,9 +54,6 @@ export class ApiExceptionFilter implements ExceptionFilter {
     const payload = exception instanceof HttpException ? errorPayload(exception) : {};
     if (status >= 500) {
       const route = request.route as { path?: unknown } | undefined;
-      // Allow only machine-readable codes; raw errors may contain credentials or vendor payloads.
-      const failureCode = exception instanceof Error && /^[A-Z][A-Z0-9_]{2,79}$/.test(exception.message)
-        ? exception.message : undefined;
       request.log?.error({
         event: 'http.request.failed',
         traceId,
@@ -63,7 +61,7 @@ export class ApiExceptionFilter implements ExceptionFilter {
         method: request.method,
         route: typeof route?.path === 'string' ? route.path : 'unmatched',
         code: payload.code ?? errorCode(status),
-        ...(failureCode ? { failureCode } : {}),
+        ...errorDiagnostics(exception),
       });
     }
     if (status === 429 && exception instanceof HttpException) {

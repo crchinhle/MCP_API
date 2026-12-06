@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { requestJson } from '../auth/authContext';
 import type { BlockchainHealthDto, DeadLetterRecoveryDto, OperationsHealthDto, Phase6CommandDto } from '../../infrastructure/api/generated';
+import type { ChainCommandReconciliationDto, LicenseReconciliationDto, OperationsChainCommandPageDto } from '../../infrastructure/api/generated';
 import type {ProviderIntegrationViewDto,ProviderDeliveryViewDto,SaveProviderIntegrationDto} from '../../infrastructure/api/generated';
 
 export function useProviderIntegration() {
@@ -77,6 +78,46 @@ export function useBlockchainReconciliation() {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['licenses'] });
       void queryClient.invalidateQueries({ queryKey: ['operations'] });
+    },
+  });
+}
+
+export function useBlockchainCommands(page = 1, pageSize = 25, licenseId?: string) {
+  const search = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
+  if (licenseId) search.set('licenseId', licenseId);
+  return useQuery({
+    queryKey: ['operations', 'blockchain-commands', page, pageSize, licenseId],
+    queryFn: () => requestJson<OperationsChainCommandPageDto>(`/operations/blockchain/commands?${search}`),
+    retry: false,
+  });
+}
+
+export function useBlockchainCommandReconciliation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (commandId: string) => requestJson<ChainCommandReconciliationDto>(
+      `/operations/blockchain/commands/${encodeURIComponent(commandId)}/reconcile`,
+      { method: 'POST' },
+    ),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['operations'] });
+      void queryClient.invalidateQueries({ queryKey: ['licenses'] });
+      void queryClient.invalidateQueries({ queryKey: ['phase6-command'] });
+    },
+  });
+}
+
+export function useBlockchainLicenseReconciliation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (licenseId: string) => requestJson<LicenseReconciliationDto>(
+      `/operations/blockchain/licenses/${encodeURIComponent(licenseId)}/reconcile`,
+      { method: 'POST' },
+    ),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['operations'] });
+      void queryClient.invalidateQueries({ queryKey: ['licenses'] });
+      void queryClient.invalidateQueries({ queryKey: ['phase6-command'] });
     },
   });
 }

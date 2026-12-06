@@ -22,13 +22,18 @@ export function ProductCard({ product, to, featured = false, onPurchase }: Produ
   return (
     <Card className={`product-card${featured ? ' public-home-featured-card' : ''}`}>
       <Link className="product-card-media" to={to} tabIndex={-1}>
-        <ProductArtwork imageUrl={product.imageUrl} productName={product.name} tone={product.tone} />
+        <ProductArtwork
+          imageUrl={product.imageUrl}
+          productName={product.name}
+          tone={product.tone}
+          variant="auto"
+        />
       </Link>
       <div className="product-card-copy">
         <div className="product-card-meta">
           <span>{product.plans.length > 0 ? `${product.plans.length} gói bản quyền` : 'Đang cập nhật'}</span>
         </div>
-        <Heading title={product.name}>
+        <Heading className="heading-display" title={product.name}>
           <Link className="product-card-title-link" to={to}>{product.name}</Link>
         </Heading>
         <p>{product.summary}</p>

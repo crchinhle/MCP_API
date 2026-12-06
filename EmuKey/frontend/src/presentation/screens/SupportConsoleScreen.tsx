@@ -1,5 +1,6 @@
 import { LoadingOverlay } from '../components/WorkspacePrimitives';
-import { Alert, Button, Empty } from 'antd';
+import { Alert, Button } from 'antd';
+import { DownOutlined, UpOutlined } from '@ant-design/icons';
 import { useEffect, useState } from 'react';
 import { requestJson } from '../../application/auth/authContext';
 import { useSearchParams } from 'react-router-dom';
@@ -10,8 +11,11 @@ import { conversationContextLabels, conversationStatusLabels } from '../../appli
 import { ConversationPanel } from '../components/ConversationPanel';
 import { ProviderDeliveryPanel } from '../components/ProviderDeliveryPanel';
 import {
-  PageLoading,
+  EmptyState,
+  ErrorState,
+  LoadingState,
   PageHeader,
+  Section,
   StatusChip,
 } from '../components/WorkspacePrimitives';
 
@@ -44,6 +48,7 @@ export function SupportConsoleScreen() {
   const close = useCloseSupportConversation();
   const release = useReleaseSupportConversation();
   const view = searchParams.get('view') ?? 'all';
+  const queueTitle = view === 'active' ? 'Đang xử lý' : view === 'resolved' ? 'Đã giải quyết' : 'Hội thoại';
   const queueData = (queue.data ?? []).filter((conversation) =>
     view === 'active'
       ? conversation.status === 'SUPPORT_ACTIVE'
@@ -99,23 +104,24 @@ export function SupportConsoleScreen() {
     return () => { active = false; clearInterval(timer); document.removeEventListener('visibilitychange', visibility); window.removeEventListener('online', visibility); };
   },[selected?.id,selected?.claimVersion,selected?.status,selected?.assignedSupportUserId,assignedToMe,leaseKey,leaseRevision,refetchQueue]);
 
-  if (queue.isLoading && !queue.data) return <PageLoading />;
+  if (queue.isLoading && !queue.data) return <LoadingState variant="detail" label="Đang tải hàng đợi hỗ trợ" />;
   return (
-    <>
+    <div className="ops-screen ops-support-screen">
       <PageHeader
         title="Hàng đợi hỗ trợ"
-        action={<div className="workspace-actions"><Button aria-expanded={showDeliveries} aria-controls="support-deliveries" onClick={()=>setShowDeliveries(!showDeliveries)}>Theo dõi bàn giao bản quyền</Button><Button onClick={() => { setRefreshing(true); setLease({ key: leaseKey, state: 'CHECKING' }); void queue.refetch().finally(() => { setRefreshing(false); setLeaseRevision((value) => value + 1); }); }} disabled={refreshing}>Làm mới</Button><LoadingOverlay active={refreshing} label="Đang tải lại hàng đợi hỗ trợ" /></div>}
+        description="Tiếp nhận hội thoại, theo dõi tiến độ và phản hồi khách hàng tại một nơi."
+        action={<div className="workspace-actions"><Button aria-expanded={showDeliveries} aria-controls="support-deliveries" icon={showDeliveries ? <UpOutlined aria-hidden="true" /> : <DownOutlined aria-hidden="true" />} iconPlacement="end" onClick={()=>setShowDeliveries(!showDeliveries)}>Theo dõi bàn giao bản quyền</Button><Button onClick={() => { setRefreshing(true); setLease({ key: leaseKey, state: 'CHECKING' }); void queue.refetch().finally(() => { setRefreshing(false); setLeaseRevision((value) => value + 1); }); }} disabled={refreshing}>Làm mới</Button><LoadingOverlay active={refreshing} label="Đang tải lại hàng đợi hỗ trợ" /></div>}
       />
       {showDeliveries ? <div id="support-deliveries"><ProviderDeliveryPanel scope="operations" /></div> : null}
-      {queue.isError && !selected ? <Alert showIcon type="error" title="Không thể tải hàng đợi hỗ trợ." action={<Button onClick={() => void queue.refetch()}>Thử lại</Button>} /> : null}
+      {queue.isError && !selected ? <Section title={queueTitle}><ErrorState title="Không thể tải hàng đợi hỗ trợ." message="Kiểm tra kết nối và tải lại danh sách hội thoại." onRetry={() => void queue.refetch()} /></Section> : null}
       {selectedId && !selected && !queue.isLoading && !queue.isError ? <Alert type="warning" title="Hội thoại không có trong hàng đợi hiện tại hoặc quyền truy cập đã thay đổi." action={<Button onClick={() => setSelectedId(undefined)}>Xem hàng đợi</Button>} /> : null}
       {claim.isError ? <Alert type="warning" title="Không thể nhận hội thoại. Yêu cầu có thể đã được nhân viên khác tiếp nhận; hàng đợi đang được cập nhật." /> : null}
       {close.isError || release.isError ? <Alert type="error" title="Không thể cập nhật hội thoại. Phiên xử lý có thể đã hết hạn; vui lòng làm mới." /> : null}
-      {!queue.isLoading && !queue.isError && !selected ? <Empty description={view === 'resolved' ? 'Chưa có hội thoại đã giải quyết.' : view === 'active' ? 'Không có hội thoại đang xử lý.' : 'Hàng đợi trống'} /> : null}
+      {!queue.isLoading && !queue.isError && !selected ? <Section title={queueTitle} description={view === 'resolved' ? 'Lịch sử các yêu cầu đã hoàn tất hỗ trợ.' : view === 'active' ? 'Các hội thoại đang được nhân viên tiếp nhận.' : 'Các yêu cầu đang chờ nhân viên hỗ trợ tiếp nhận.'}><EmptyState title={view === 'resolved' ? 'Chưa có hội thoại đã giải quyết' : view === 'active' ? 'Không có hội thoại đang xử lý' : 'Hàng đợi trống'} description="Hội thoại sẽ xuất hiện tại đây khi có yêu cầu phù hợp. Bạn có thể tải lại để kiểm tra cập nhật." action={<Button onClick={() => void queue.refetch()}>Làm mới hội thoại</Button>} /></Section> : null}
       {selected ? <div className="console-grid support-console">
-        <nav className="workspace-card queue-panel" aria-labelledby="support-queue-title">
-          <h2 id="support-queue-title">Hội thoại</h2>
-          {queue.isError ? <Alert type="error" title="Không thể tải hàng đợi hỗ trợ." action={<Button onClick={() => void queue.refetch()}>Thử lại</Button>} /> : null}
+        <Section className="queue-panel" title={<span id="support-queue-title">{queueTitle}</span>} description={`${queueData.length} hội thoại trong danh sách`}>
+          <nav aria-labelledby="support-queue-title">
+          {queue.isError ? <ErrorState title="Không thể tải hàng đợi hỗ trợ." message="Danh sách hiện tại có thể chưa cập nhật." onRetry={() => void queue.refetch()} /> : null}
           <ul className="support-queue-list">
             {queueData.map((conversation) => (
               <li key={conversation.id}>
@@ -126,13 +132,16 @@ export function SupportConsoleScreen() {
                   onClick={() => setSelectedId(conversation.id)}
                 >
                   <strong>{conversation.title ?? 'Yêu cầu hỗ trợ'}</strong>
-                  <small>{conversationStatusLabels[conversation.status]}</small>
+                  <StatusChip tone={conversation.status === 'CLOSED' ? 'success' : conversation.status === 'WAITING_SUPPORT' ? 'warning' : 'info'}>{conversationStatusLabels[conversation.status]}</StatusChip>
+                  {conversation.claimExpiresAt ? <time dateTime={conversation.claimExpiresAt}>Hạn phiên xử lý: {new Date(conversation.claimExpiresAt).toLocaleString('vi-VN')}</time> : null}
                 </button>
               </li>
             ))}
           </ul>
-        </nav>
-        <section className="workspace-card conversation-card" aria-labelledby="support-conversation-title" key={selected.id}>
+          </nav>
+        </Section>
+        <Section className="conversation-card" ariaLabel={selected.title ?? 'Hội thoại hỗ trợ'} key={selected.id}>
+          <div aria-labelledby="support-conversation-title">
           <header className="support-conversation-header">
             <div className="support-conversation-title">
               <h2 id="support-conversation-title">{selected.title ?? 'Hội thoại hỗ trợ'}</h2>
@@ -145,7 +154,7 @@ export function SupportConsoleScreen() {
             </div>
             {selected.status !== 'CLOSED' ? (
               <div className="conversation-actions">
-                <Button disabled={selected.status === 'SUPPORT_ACTIVE' || claim.isPending} onClick={() => claim.mutate(selected.id)}>
+                <Button type="primary" disabled={selected.status === 'SUPPORT_ACTIVE' || claim.isPending} onClick={() => claim.mutate(selected.id)}>
                   {selected.status === 'SUPPORT_ACTIVE' ? assignedToMe ? 'Đang xử lý bởi bạn' : 'Đã có người xử lý' : 'Nhận xử lý'}
                 </Button>
                 <LoadingOverlay active={claim.isPending} label="Đang xử lý yêu cầu" />
@@ -193,8 +202,9 @@ export function SupportConsoleScreen() {
                   ? 'Chưa xác minh được phiên xử lý. Kiểm tra kết nối rồi bấm Làm mới.' : 'Đang xác minh phiên xử lý...'}
             submitLabel={selected.status === 'CLOSED' ? 'Đã hoàn tất' : selected.assignedSupportUserId === auth?.user?.id ? 'Gửi phản hồi' : 'Nhận xử lý để trả lời'}
           />
-        </section>
+          </div>
+        </Section>
       </div> : null}
-    </>
+    </div>
   );
 }

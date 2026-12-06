@@ -1,11 +1,15 @@
-import { Alert, Button, Descriptions, Drawer } from 'antd';
+import { Alert, Button, Drawer, Tag, Timeline } from 'antd';
 import { Link } from 'react-router-dom';
 import type { LicenseProjectionDto } from '../../infrastructure/api/generated';
 import {
+  providerActionLabels,
   providerFinalityLabel,
   providerLicenseDate,
   providerLicenseLabels,
+  providerHandoffStatus,
+  useLicenseLifecycleHistory,
   useProviderActivationDetail,
+  type LicenseLifecycleHistoryItem,
   type ProviderLifecycleAction,
 } from '../../application/licenses/licenseQueries';
 import {
@@ -13,7 +17,27 @@ import {
   ProviderLicenseId,
   ProviderLicenseStatus,
 } from './ProviderLicenseSummary';
+import { CodeValue, ErrorState, KeyValueList, LoadingState, Section } from './WorkspacePrimitives';
 import { ProviderRegisteredDevices } from './ProviderRegisteredDevices';
+
+const historyStatusTag: Record<
+  LicenseLifecycleHistoryItem['status'],
+  { color: string; label: string }
+> = {
+  PENDING: { color: 'processing', label: 'Đang xử lý' },
+  SUBMITTED: { color: 'processing', label: 'Đang xử lý' },
+  SUBMITTED_UNKNOWN: { color: 'processing', label: 'Đang xử lý' },
+  CONFIRMED: { color: 'success', label: 'Đã xác nhận trên blockchain' },
+  RETRYABLE_FAILED: { color: 'error', label: 'Lỗi' },
+  DEAD_LETTER: { color: 'error', label: 'Lỗi' },
+  ABANDONED: { color: 'error', label: 'Lỗi' },
+  SUPERSEDED: { color: 'default', label: 'Đã thay thế' },
+};
+
+function formatHistoryDate(value: string | null): string | null {
+  if (!value || !Number.isFinite(Date.parse(value))) return null;
+  return new Date(value).toLocaleString('vi-VN');
+}
 
 const currentSituation: Record<
   LicenseProjectionDto['status'],
@@ -70,13 +94,14 @@ export function ProviderLicenseDetailsDrawer({
   const needsSupport =
     license && ['REORGED', 'UNTRUSTED_REORG'].includes(license.finality);
   const activation = useProviderActivationDetail(license);
+  const history = useLicenseLifecycleHistory(license?.id);
   const first = activation.data?.firstActivatedAt;
   const tracking = activation.data?.trackingComplete;
   return (
     <Drawer
       rootClassName="provider-license-drawer"
       title="Chi tiết bản quyền"
-      size={fullScreen ? '100vw' : 'min(580px, 100vw)'}
+      size={fullScreen ? '100vw' : 'min(680px, 100vw)'}
       open={Boolean(license)}
       onClose={onClose}
       destroyOnHidden
@@ -108,8 +133,7 @@ export function ProviderLicenseDetailsDrawer({
             <ProviderLicenseId value={license.publicLicenseId} />
             <ProviderLicenseStatus license={license} secondary={false} />
           </header>
-          <section className="provider-license-section">
-            <h3>Tình trạng hiện tại</h3>
+          <Section className="provider-license-section" title="Tình trạng hiện tại">
             <Alert
               showIcon
               type={
@@ -140,66 +164,64 @@ export function ProviderLicenseDetailsDrawer({
               </p>
             ) : null}
             {refreshError ? (
-              <Alert
-                type="error"
-                showIcon
+              <ErrorState
+                message=""
                 title="Không thể tải lại trạng thái. Thông tin đang hiển thị có thể chưa cập nhật."
               />
             ) : null}
             <Button loading={refreshing} onClick={() => {
               onRefresh();
+              void history.refetch();
               if (license.providerCurrentKeyDelivered) void activation.refetch();
             }}>
               Tải lại trạng thái
             </Button>
-          </section>
-          <section className="provider-license-section">
-            <h3>Thông tin bản quyền</h3>
-            <Descriptions
-              column={1}
+          </Section>
+          <Section className="provider-license-section" title="Thông tin bản quyền">
+            <KeyValueList
               items={[
                 {
                   key: 'product',
                   label: 'Sản phẩm',
-                  children: license.productName,
+                  value: license.productName,
                 },
                 {
                   key: 'plan',
                   label: 'Gói cấp phép',
-                  children: license.plan.name,
+                  value: license.plan.name,
                 },
                 {
                   key: 'version',
                   label: 'Phiên bản gói',
-                  children: license.plan.version,
+                  value: license.plan.version,
                 },
                 {
                   key: 'id',
                   label: 'Mã bản quyền',
-                  children: <ProviderLicenseId value={license.publicLicenseId} />,
+                  value: <ProviderLicenseId value={license.publicLicenseId} />,
                 },
                 {
                   key: 'created',
                   label: 'Ngày phát hành / tạo',
-                  children: providerLicenseDate(license.createdAt),
+                  value: providerLicenseDate(license.createdAt),
                 },
                 {
                   key: 'expiry',
                   label: 'Ngày hết hạn',
-                  children: providerLicenseDate(license.expiresAt),
+                  value: providerLicenseDate(license.expiresAt),
                 },
                 {
                   key: 'status',
                   label: 'Trạng thái',
-                  children: providerLicenseLabels[license.status],
+                  value: providerLicenseLabels[license.status],
                 },
               ]}
             />
-          </section>
-          <section className="provider-license-section">
-            <h3>{license.fulfillmentMode === 'PROVIDER_HANDOFF' ? 'Bàn giao và sử dụng khóa' : 'Thiết bị đang kích hoạt'}</h3>
+          </Section>
+          <Section className="provider-license-section" title={license.fulfillmentMode === 'PROVIDER_HANDOFF' ? 'Bàn giao và sử dụng khóa' : 'Thiết bị đang kích hoạt'}>
             {license.fulfillmentMode === 'PROVIDER_HANDOFF' ? (
               <>
+                <p className="provider-license-meta">{providerHandoffStatus(license)?.label}</p>
                 <p><strong>Bàn giao</strong> · {
                   license.providerDeliveryStatus === 'DELIVERED' ? 'Đã bàn giao khóa'
                     : license.providerDeliveryStatus === 'FAILED' ? 'Bàn giao cần xử lý'
@@ -215,22 +237,20 @@ export function ProviderLicenseDetailsDrawer({
                 <ProviderRegisteredDevices key={license.id} license={license} activation={activation.data} scope="provider" />
               </>
             ) : <p><strong>{license.activeDeviceCount} / {license.maxActiveDevices} thiết bị</strong></p>}
-          </section>
-          <section className="provider-license-section">
-            <h3>Ghi nhận blockchain</h3>
-            <Link to={`/verify?publicLicenseId=${encodeURIComponent(license.publicLicenseId)}`}>Xem lịch sử giấy phép</Link>
-            <Descriptions
-              column={1}
+          </Section>
+          <Section className="provider-license-section" title="Ghi nhận blockchain">
+            <Link className="provider-drawer-verify-link" to={`/verify?publicLicenseId=${encodeURIComponent(license.publicLicenseId)}`}>Xem lịch sử giấy phép</Link>
+            <KeyValueList
               items={[
                 {
                   key: 'finality',
                   label: 'Trạng thái',
-                  children: providerFinalityLabel(license.finality),
+                  value: providerFinalityLabel(license.finality),
                 },
                 {
                   key: 'confirmations',
                   label: 'Số xác nhận đã ghi nhận',
-                  children: license.confirmationCount,
+                  value: license.confirmationCount,
                 },
               ]}
             />
@@ -242,19 +262,19 @@ export function ProviderLicenseDetailsDrawer({
                 {command ? (
                   <>
                     <dt>Mã yêu cầu</dt>
-                    <dd>{command.commandId}</dd>
+                    <dd><CodeValue value={command.commandId} /></dd>
                   </>
                 ) : null}
                 {license.transactionHash ? (
                   <>
                     <dt>Giao dịch bản quyền</dt>
-                    <dd>{license.transactionHash}</dd>
+                    <dd><CodeValue value={license.transactionHash} /></dd>
                   </>
                 ) : null}
                 {command?.transactionHash ? (
                   <>
                     <dt>Giao dịch yêu cầu</dt>
-                    <dd>{command.transactionHash}</dd>
+                    <dd><CodeValue value={command.transactionHash} /></dd>
                   </>
                 ) : null}
                 {license.blockNumber != null ? (
@@ -265,7 +285,60 @@ export function ProviderLicenseDetailsDrawer({
                 ) : null}
               </dl>
             </details>
-          </section>
+          </Section>
+          <Section className="provider-license-section" title="Lịch sử thao tác">
+            {history.isPending ? (
+              <LoadingState variant="list" label="Đang tải lịch sử thao tác" rows={2} />
+            ) : history.isError ? (
+              <ErrorState
+                title="Không thể tải lịch sử thao tác"
+                message="Thử lại để xem lịch sử thao tác bản quyền."
+                action={
+                  <Button loading={history.isFetching} onClick={() => void history.refetch()}>
+                    Thử lại
+                  </Button>
+                }
+              />
+            ) : !history.data?.length ? (
+              <p className="provider-license-meta">Chưa có lịch sử thao tác nào.</p>
+            ) : (
+              <Timeline
+                className="provider-license-history"
+                items={history.data.map((item) => {
+                  const statusInfo = historyStatusTag[item.status] ?? {
+                    color: 'default',
+                    label: item.status,
+                  };
+                  const requestedAt = formatHistoryDate(item.requestedAt) ?? 'Chưa có thông tin';
+                  const confirmedAt = formatHistoryDate(item.confirmedAt);
+                  return {
+                    key: item.commandId,
+                    color:
+                      item.status === 'CONFIRMED'
+                        ? 'green'
+                        : ['RETRYABLE_FAILED', 'DEAD_LETTER', 'ABANDONED'].includes(item.status)
+                          ? 'red'
+                          : 'blue',
+                    children: (
+                      <div className="provider-license-history-item">
+                        <div className="provider-license-history-head">
+                          <strong>{providerActionLabels[item.action] ?? item.action}</strong>
+                          <Tag color={statusInfo.color}>{statusInfo.label}</Tag>
+                        </div>
+                        <p className="provider-license-meta">
+                          Người thực hiện: {item.actorName || item.actorUserId || 'Hệ thống'} · {requestedAt}
+                        </p>
+                        {item.reason ? <p>Lý do: {item.reason}</p> : null}
+                        {confirmedAt ? (
+                          <p className="provider-license-meta">Xác nhận lúc: {confirmedAt}</p>
+                        ) : null}
+                      </div>
+                    ),
+                  };
+                })}
+              />
+            )}
+          </Section>
           <ProviderLicenseActions
             license={license}
             disabled={disabled}

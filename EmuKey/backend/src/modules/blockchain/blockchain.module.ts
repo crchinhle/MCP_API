@@ -16,7 +16,7 @@ import {
   CHAIN_RPC_INDEXER,
   CompositeChainRpcIndexer,
   RpcChainIndexerService,
-  type ChainRpcIndexerPort,
+  type ReconciliationIndexer,
   type RegistryIndexerRegistration,
 } from './application/rpc-chain-indexer.service.js';
 import { LicenseProjectionReader } from './application/license-projection-reader.js';
@@ -167,7 +167,7 @@ import {
         config: ConfigService,
         checkpoints: ChainIndexerCheckpointRepository,
         indexer: ChainIndexerService,
-      ): Promise<ChainRpcIndexerPort> => {
+      ): Promise<ReconciliationIndexer> => {
         const adapter = config.getOrThrow<string>('EVM_ADAPTER');
         if (adapter !== 'viem') {
           throw new Error(`EVM indexer adapter ${adapter} is not configured`);
@@ -180,6 +180,7 @@ import {
           chainId: config.getOrThrow<number>('EVM_CHAIN_ID'),
           contractAddress: config.getOrThrow<string>('EVM_CONTRACT_ADDRESS'),
           deploymentBlock: config.getOrThrow<number>('EVM_DEPLOYMENT_BLOCK'),
+          maxBatchSize: config.getOrThrow<number>('EVM_INDEXER_MAX_BATCH_SIZE'),
           network: config.getOrThrow<string>('EVM_NETWORK'),
           requiredConfirmations: config.getOrThrow<number>('EVM_CONFIRMATIONS'),
         };
@@ -196,7 +197,7 @@ import {
           configured.push({ owner: namespaceOptions, indexer: createIndexer(namespaceOptions) });
         }
         return new CompositeChainRpcIndexer(configured, {
-          knownRegistries: () => checkpoints.namespaceRegistryOrigins(options),
+          knownRegistries: (client) => checkpoints.namespaceRegistryOrigins(options, client),
           // Existing cursors resume with their normal overlap. If an origin has
           // no cursor, replay from genesis rather than invent a deployment bound.
           createIndexer: (owner) => createIndexer({ ...options, ...owner, deploymentBlock: 0 }),
@@ -254,7 +255,7 @@ import {
       useFactory: (
         pool: Pool,
         commands: ChainCommandService,
-        indexer: ChainRpcIndexerPort,
+        indexer: ReconciliationIndexer,
         projections: ChainEventRepository,
       ) =>
         new BlockchainReconciliationService(

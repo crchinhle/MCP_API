@@ -1,11 +1,15 @@
+import { ConflictException, NotFoundException } from '@nestjs/common';
+import type { PoolClient } from 'pg';
 import type { ActivationEnvelopePort } from './ports/activation-envelope.port.js';
 import {
   ChainSubmissionUnknownError,
   type ChainCommandInput,
+  type ChainReceipt,
   type ChainRelayerPort,
   type PreparedChainTransaction,
 } from './ports/chain-relayer.port.js';
 import {
+  ChainCommandBusyError,
   UnverifiedNonceReservationError,
   type ChainCommandRepository,
   type ChainCommandRecord,
@@ -21,6 +25,50 @@ export class ChainCommandService {
     private readonly recovery?: ActivationEnvelopeRecoveryService,
     private readonly handoff?: Pick<ProviderHandoffService, 'hasDurableCommandKey'>,
   ) {}
+
+  listOpen(page: number, pageSize: number, licenseId?: string) {
+    return this.repository.listOpen(page, pageSize, licenseId);
+  }
+
+  readReconciledCommand(commandId: string) {
+    return this.repository.readReconciledCommand(commandId);
+  }
+
+  async reconcileCommandReceipt<T>(
+    commandId: string,
+    resolveRegistry: (command: ChainCommandRecord, client: PoolClient) => Promise<T>,
+  ) {
+    try {
+      return await this.repository.withReconciliationClaim(commandId, async (command, client) => {
+        if (!command) {
+          throw new NotFoundException({ code: 'CHAIN_COMMAND_NOT_FOUND', message: 'Chain command was not found.' });
+        }
+        if (!['SUBMITTED', 'SUBMITTED_UNKNOWN'].includes(command.status) || !command.transactionHash ||
+            command.verifiedHistoricalNonce !== undefined || command.receiptStatus === 'REVERTED') {
+          throw new ConflictException({
+            code: 'CHAIN_COMMAND_NOT_RECONCILABLE',
+            message: 'Receipt reconciliation requires a submitted command with a transaction hash.',
+            details: { status: command.status },
+          });
+        }
+        const registry = await resolveRegistry(command, client);
+        const transactionHash = command.transactionHash;
+        const receipt = await this.relayer.receipt(transactionHash);
+        if (receipt && command.receiptStatus !== 'SUCCESS') {
+          await this.recordReceipt(commandId, receipt, client);
+          if (receipt.status === 'SUCCESS' && command.status === 'SUBMITTED_UNKNOWN') {
+            await this.repository.markSubmitted(commandId, client);
+          }
+        }
+        return { licenseId: command.licenseId, transactionHash, registry, receipt };
+      });
+    } catch (error) {
+      if (error instanceof ChainCommandBusyError) {
+        throw new ConflictException({ code: error.message, message: 'Chain command is being processed.' });
+      }
+      throw error;
+    }
+  }
 
   async processNext(workerId: string): Promise<string | null> {
     let command = await this.repository.claimNext(workerId);
@@ -79,11 +127,9 @@ export class ChainCommandService {
     try {
       const transaction = this.requirePrepared(command);
       const receipt = await this.relayer.receipt(transaction.transactionHash);
-      if (receipt?.status === 'REVERTED') {
-        await this.repository.markReverted(command.commandId, receipt);
-      } else if (receipt) {
-        await this.repository.markReceipt(command.commandId, receipt);
-        await this.repository.markSubmitted(command.commandId);
+      if (receipt) {
+        await this.recordReceipt(command.commandId, receipt);
+        if (receipt.status !== 'REVERTED') await this.repository.markSubmitted(command.commandId);
       } else {
         await this.relayer.broadcast(transaction);
         await this.repository.markSubmitted(command.commandId);
@@ -117,16 +163,25 @@ export class ChainCommandService {
           await this.relayer.broadcast(transaction);
         }
         await this.repository.releaseSubmitted(command.commandId);
-      } else if (receipt.status === 'REVERTED') {
-        await this.repository.markReverted(command.commandId, receipt);
       } else {
-        await this.repository.markReceipt(command.commandId, receipt);
+        await this.recordReceipt(command.commandId, receipt);
       }
       return command.commandId;
     } catch {
       await this.repository.releaseSubmitted(command.commandId);
       return command.commandId;
     }
+  }
+
+  private recordReceipt(commandId: string, receipt: ChainReceipt, client?: PoolClient) {
+    if (receipt.status === 'REVERTED') {
+      return client
+        ? this.repository.markReverted(commandId, receipt, client)
+        : this.repository.markReverted(commandId, receipt);
+    }
+    return client
+      ? this.repository.markReceipt(commandId, receipt, client)
+      : this.repository.markReceipt(commandId, receipt);
   }
 
   recoverDeadLetter(

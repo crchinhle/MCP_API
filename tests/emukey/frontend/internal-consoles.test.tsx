@@ -438,11 +438,11 @@ describe('W17-W18 Internal consoles', () => {
     });
     try {
       render(<App initialEntries={['/system/console?view=blockchain']} />);
-      fireEvent.click(await screen.findByRole('button', { name: 'Chạy đối soát' }));
-      fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Chạy đối soát', exact: true }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Đối soát toàn hệ thống' }));
+      fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Đối soát toàn hệ thống', exact: true }));
       expect(await screen.findByText('Không thể chạy đối soát blockchain.')).toBeTruthy();
       fireEvent.click(screen.getByRole('button', { name: 'Thử lại' }));
-      fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Chạy đối soát', exact: true }));
+      fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Đối soát toàn hệ thống', exact: true }));
       await waitFor(() => expect(attempts).toBe(2));
       expect(await screen.findByRole('region', { name: 'Kết quả đối soát' })).toBeTruthy();
     } finally {

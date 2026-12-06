@@ -1,40 +1,82 @@
-import { paginationTextControls } from '../theme';
-import { Alert, Button, DatePicker, Descriptions, Drawer, Empty, Input, Select, Table } from 'antd';
-import { useLayoutEffect, useMemo, useState } from 'react';
+import { Button, DatePicker, Drawer, Input, Pagination, Select, Table } from 'antd';
+import { useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { useSearchParams } from 'react-router-dom';
 
-import { paymentNeedsReview, usePaymentHistory, usePaymentReviews } from '../../application/orders/orderQueries';
-import type { PaymentHistoryDto } from '../../infrastructure/api/generated';
 import {
-  PageLoading,
+  paymentNeedsReview,
+  usePaymentHistory,
+  usePaymentReviews,
+} from '../../application/orders/orderQueries';
+import type { PaymentHistoryDto } from '../../infrastructure/api/generated';
+import { paginationTextControls } from '../theme';
+import {
+  CodeValue,
+  DataTableFrame,
+  EmptyState,
+  ErrorState,
+  FilterBar,
+  formatMoney,
+  KeyValueList,
+  LoadingState,
+  MoneyValue,
   paymentClassificationLabels,
   paymentClassificationTone,
   paymentReviewLabels,
+  Section,
   StatusChip,
 } from './WorkspacePrimitives';
 
+const mobileQuery = '(max-width: 767px)';
+const subscribeMobile = (notify: () => void) => {
+  const media = window.matchMedia(mobileQuery);
+  media.addEventListener('change', notify);
+  return () => media.removeEventListener('change', notify);
+};
+
 function formatPaymentTime(value: string) {
-  return Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleString('vi-VN') : 'Chưa xác định';
+  return Number.isFinite(Date.parse(value))
+    ? new Date(value).toLocaleString('vi-VN')
+    : 'Chưa xác định';
+}
+
+/** Visible labels for the three filter controls (rendered as real `<label>` elements). */
+export interface PaymentHistoryFilterLabels {
+  readonly search: string;
+  readonly type: string;
+  readonly range: string;
 }
 
 export interface PaymentHistorySectionProps {
   readonly emptyDescription?: string | undefined;
   readonly introCopy?: string | undefined;
   readonly isSystem?: boolean;
+  /**
+   * Optional visible filter labels. When given, each control is wrapped in
+   * `<label className="ops-filter-field"><span>…</span>{control}</label>`;
+   * when omitted the filter markup is unchanged.
+   */
+  readonly filterLabels?: PaymentHistoryFilterLabels | undefined;
 }
 
 export function PaymentHistorySection({
   emptyDescription,
   introCopy,
   isSystem = false,
+  filterLabels,
 }: PaymentHistorySectionProps) {
+  const isMobile = useSyncExternalStore(
+    subscribeMobile,
+    () => window.matchMedia(mobileQuery).matches,
+    () => false,
+  );
   const payments = usePaymentHistory();
   const reviews = usePaymentReviews(isSystem);
   const [query, setQuery] = useState('');
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedClassification = searchParams.get('classification') ?? '';
   const classification =
-    requestedClassification === 'exceptions' || Object.hasOwn(paymentClassificationLabels, requestedClassification)
+    requestedClassification === 'exceptions' ||
+    Object.hasOwn(paymentClassificationLabels, requestedClassification)
       ? requestedClassification
       : '';
   const setClassification = (value: string) =>
@@ -49,6 +91,7 @@ export function PaymentHistorySection({
     );
   const [manualSelected, setManualSelected] = useState<PaymentHistoryDto | null>(null);
   const [range, setRange] = useState<[number, number] | null>(null);
+  const [page, setPage] = useState(1);
   const normalized = query.trim().toLocaleLowerCase('vi');
   const requestedTransactionId = searchParams.get('transactionId') ?? '';
 
@@ -74,6 +117,9 @@ export function PaymentHistorySection({
     [normalized, payments.data, classification, range],
   );
 
+  const currentPage = Math.min(page, Math.max(1, Math.ceil(visiblePayments.length / 10)));
+  const pagePayments = visiblePayments.slice((currentPage - 1) * 10, currentPage * 10);
+
   const ownedByReview = Boolean(
     isSystem &&
       requestedTransactionId &&
@@ -82,10 +128,27 @@ export function PaymentHistorySection({
   const selected = requestedTransactionId
     ? ownedByReview
       ? null
-      : (payments.data ?? []).find((item) => item.transactionId === requestedTransactionId) ?? null
+      : ((payments.data ?? []).find((item) => item.transactionId === requestedTransactionId) ?? null)
     : manualSelected;
 
-  if (payments.isLoading && !isSystem) return <PageLoading />;
+  if (payments.isLoading && !isSystem) {
+    return <LoadingState variant="table" rows={5} label="Đang tải lịch sử thanh toán" />;
+  }
+
+  const openDetail = (item: PaymentHistoryDto) => {
+    if (requestedTransactionId) {
+      setSearchParams(
+        (previous) => {
+          const next = new URLSearchParams(previous);
+          next.set('transactionId', item.transactionId);
+          return next;
+        },
+        { replace: true },
+      );
+    } else {
+      setManualSelected(item);
+    }
+  };
 
   const closeDrawer = () => {
     setManualSelected(null);
@@ -101,55 +164,97 @@ export function PaymentHistorySection({
     }
   };
 
+  const searchControl = (
+    <Input.Search
+      aria-label="Tìm dữ liệu vận hành"
+      onChange={(event) => {
+        setQuery(event.target.value);
+        setPage(1);
+      }}
+      placeholder="Tìm mã đơn, sản phẩm hoặc giao dịch"
+      value={query}
+    />
+  );
+  const typeControl = (
+    <Select
+      aria-label="Lọc kết quả đối soát"
+      value={classification}
+      onChange={(value) => {
+        setClassification(value);
+        setPage(1);
+      }}
+      options={[
+        { value: '', label: 'Tất cả giao dịch' },
+        { value: 'exceptions', label: 'Giao dịch cần kiểm tra' },
+        ...Object.entries(paymentClassificationLabels).map(([value, label]) => ({
+          value,
+          label,
+        })),
+      ]}
+    />
+  );
+  const rangeControl = (
+    <DatePicker.RangePicker
+      placeholder={['Từ ngày', 'Đến ngày']}
+      aria-label="Lọc khoảng thời gian"
+      format="DD/MM/YYYY"
+      onChange={(values) => {
+        setRange(
+          values?.[0] && values[1]
+            ? [values[0].startOf('day').valueOf(), values[1].endOf('day').valueOf()]
+            : null,
+        );
+        setPage(1);
+      }}
+    />
+  );
+
   return (
     <>
-      <div className="inline-filter">
-        <Input.Search
-          aria-label="Tìm dữ liệu vận hành"
-          onChange={(event) => setQuery(event.target.value)}
-          placeholder="Tìm mã đơn, sản phẩm hoặc giao dịch"
-          value={query}
-        />
-        <Select
-          aria-label="Lọc kết quả đối soát"
-          value={classification}
-          onChange={setClassification}
-          options={[
-            { value: '', label: 'Tất cả giao dịch' },
-            { value: 'exceptions', label: 'Giao dịch cần kiểm tra' },
-            ...Object.entries(paymentClassificationLabels).map(([value, label]) => ({ value, label })),
-          ]}
-        />
-        <DatePicker.RangePicker
-          placeholder={['Từ ngày', 'Đến ngày']}
-          prevIcon="−"
-          nextIcon="+"
-          superPrevIcon="−−"
-          superNextIcon="++"
-          aria-label="Lọc khoảng thời gian"
-          format="DD/MM/YYYY"
-          onChange={(values) =>
-            setRange(
-              values?.[0] && values[1]
-                ? [values[0].startOf('day').valueOf(), values[1].endOf('day').valueOf()]
-                : null,
-            )
-          }
-        />
-      </div>
-      <section className="workspace-card operations-card">
-        {introCopy ? <p className="muted-copy">{introCopy}</p> : null}
+      <Section className="buyer-history-section">
+        {introCopy ? <p className="buyer-history-intro">{introCopy}</p> : null}
+
+        <FilterBar ariaLabel="Bộ lọc giao dịch thanh toán" className="buyer-history-filter-bar">
+          {filterLabels ? (
+            <>
+              <label className="ops-filter-field">
+                <span>{filterLabels.search}</span>
+                {searchControl}
+              </label>
+              <label className="ops-filter-field">
+                <span>{filterLabels.type}</span>
+                {typeControl}
+              </label>
+              <label className="ops-filter-field">
+                <span>{filterLabels.range}</span>
+                {rangeControl}
+              </label>
+            </>
+          ) : (
+            <>
+              {searchControl}
+              {typeControl}
+              {rangeControl}
+            </>
+          )}
+        </FilterBar>
+
         {payments.isError ? (
-          <Alert
-            showIcon
-            type="error"
+          <ErrorState
             title="Không thể tải lịch sử thanh toán."
-            action={<Button onClick={() => void payments.refetch()}>Thử lại</Button>}
+            message="Vui lòng thử tải lại danh sách giao dịch."
+            onRetry={() => void payments.refetch()}
           />
         ) : null}
-        {payments.isLoading && isSystem ? <p role="status">Đang tải lịch sử thanh toán…</p> : null}
+
+        {payments.isLoading && isSystem ? (
+          <LoadingState variant="table" rows={4} label="Đang tải lịch sử thanh toán…" />
+        ) : null}
+
         {!payments.isLoading && !payments.isError && visiblePayments.length === 0 ? (
-          <Empty
+          <EmptyState
+            compact
+            title="Không có giao dịch"
             description={
               emptyDescription ??
               (isSystem && !query && !classification && !range
@@ -158,111 +263,262 @@ export function PaymentHistorySection({
             }
           />
         ) : null}
+
         {!payments.isError && visiblePayments.length > 0 ? (
-          <Table<PaymentHistoryDto>
-            rowKey="transactionId"
-            dataSource={visiblePayments}
-            scroll={{ x: 900 }}
-            pagination={{ ...paginationTextControls, pageSize: 10, showSizeChanger: false }}
-            columns={[
-              {
-                title: 'Đơn hàng',
-                render: (_, item) => (
-                  <>
-                    <strong>{item.orderNumber ?? 'Chưa gắn đơn'}</strong>
-                    <small>{item.orderType === 'RENEWAL' ? 'Gia hạn' : item.orderType === 'NEW_PURCHASE' ? 'Mua mới' : ''}</small>
-                  </>
-                ),
-              },
-              {
-                title: 'Sản phẩm / gói',
-                render: (_, item) => (
-                  <>
-                    {item.productNameSnapshot ?? 'Chưa xác định'}
-                    <small>{item.planNameSnapshot ?? ''}</small>
-                  </>
-                ),
-              },
-              {
-                title: 'Số tiền',
-                align: 'right',
-                dataIndex: 'amountVnd',
-                render: (value: number) => `${value.toLocaleString('vi-VN')} ₫`,
-              },
-              { title: 'Thời gian', dataIndex: 'providerOccurredAt', render: formatPaymentTime },
-              {
-                title: 'Đối soát',
-                dataIndex: 'classification',
-                render: (value: string) => (
-                  <StatusChip tone={paymentClassificationTone(value)}>
-                    {paymentClassificationLabels[value] ?? value}
-                  </StatusChip>
-                ),
-              },
-              {
-                title: 'Chi tiết',
-                render: (_, item) => (
-                  <Button
-                    onClick={() => {
-                      if (requestedTransactionId) {
-                        setSearchParams(
-                          (previous) => {
-                            const next = new URLSearchParams(previous);
-                            next.set('transactionId', item.transactionId);
-                            return next;
-                          },
-                          { replace: true },
-                        );
-                      } else {
-                        setManualSelected(item);
-                      }
-                    }}
+          <>
+            {isMobile ? (
+              <div className="buyer-card-list" role="list" aria-label="Danh sách giao dịch">
+                {pagePayments.map((item) => (
+                  <article
+                    className="buyer-payment-card"
+                    key={item.transactionId}
+                    role="listitem"
                   >
-                    Xem
-                  </Button>
-                ),
-              },
-            ]}
-          />
+                    <div className="buyer-order-card__top">
+                      <div className="buyer-cell-stack">
+                        {item.orderNumber ? (
+                          <CodeValue value={item.orderNumber} copyLabel="Sao chép mã đơn" />
+                        ) : (
+                          <span className="buyer-cell-muted">Chưa gắn đơn</span>
+                        )}
+                        {item.orderType ? (
+                          <span className="buyer-cell-sub">
+                            {item.orderType === 'RENEWAL'
+                              ? 'Gia hạn'
+                              : item.orderType === 'NEW_PURCHASE'
+                                ? 'Mua mới'
+                                : ''}
+                          </span>
+                        ) : null}
+                      </div>
+                      <StatusChip tone={paymentClassificationTone(item.classification)}>
+                        {paymentClassificationLabels[item.classification] ?? item.classification}
+                      </StatusChip>
+                    </div>
+
+                    <div className="buyer-order-card__product">
+                      <span className="buyer-cell-title">
+                        {item.productNameSnapshot ?? 'Chưa xác định'}
+                      </span>
+                      {item.planNameSnapshot ? (
+                        <span className="buyer-cell-sub">{item.planNameSnapshot}</span>
+                      ) : null}
+                    </div>
+
+                    <KeyValueList
+                      compact
+                      items={[
+                        {
+                          key: 'amount',
+                          label: 'Số tiền',
+                          value: <MoneyValue amount={formatMoney(item.amountVnd)} strong />,
+                        },
+                        {
+                          key: 'time',
+                          label: 'Thời gian',
+                          value: formatPaymentTime(item.providerOccurredAt),
+                        },
+                      ]}
+                    />
+
+                    <div className="buyer-order-card__actions">
+                      <Button onClick={() => openDetail(item)}>Xem</Button>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            ) : (
+              <DataTableFrame
+                ariaLabel="Bảng lịch sử giao dịch"
+                className="buyer-history-table-frame"
+              >
+                <Table<PaymentHistoryDto>
+                  className="buyer-history-table"
+                  rowKey="transactionId"
+                  dataSource={pagePayments}
+                  scroll={{ x: 'max-content' }}
+                  pagination={false}
+                  columns={[
+                    {
+                      title: 'Đơn hàng',
+                      key: 'order',
+                      render: (_, item) => (
+                        <div className="buyer-cell-stack">
+                          {item.orderNumber ? (
+                            <CodeValue value={item.orderNumber} copyLabel="Sao chép mã đơn" />
+                          ) : (
+                            <span className="buyer-cell-muted">Chưa gắn đơn</span>
+                          )}
+                          {item.orderType ? (
+                            <span className="buyer-cell-sub">
+                              {item.orderType === 'RENEWAL'
+                                ? 'Gia hạn'
+                                : item.orderType === 'NEW_PURCHASE'
+                                  ? 'Mua mới'
+                                  : ''}
+                            </span>
+                          ) : null}
+                        </div>
+                      ),
+                    },
+                    {
+                      title: 'Sản phẩm / gói',
+                      key: 'product',
+                      render: (_, item) => (
+                        <div className="buyer-cell-stack">
+                          <span className="buyer-cell-title">
+                            {item.productNameSnapshot ?? 'Chưa xác định'}
+                          </span>
+                          {item.planNameSnapshot ? (
+                            <span className="buyer-cell-sub">{item.planNameSnapshot}</span>
+                          ) : null}
+                        </div>
+                      ),
+                    },
+                    {
+                      title: 'Số tiền',
+                      align: 'right',
+                      dataIndex: 'amountVnd',
+                      render: (value: number) => <MoneyValue amount={formatMoney(value)} strong />,
+                    },
+                    {
+                      title: 'Thời gian',
+                      dataIndex: 'providerOccurredAt',
+                      render: (value: string) => (
+                        <span className="buyer-cell-nowrap">{formatPaymentTime(value)}</span>
+                      ),
+                    },
+                    {
+                      title: 'Đối soát',
+                      dataIndex: 'classification',
+                      render: (value: string) => (
+                        <StatusChip tone={paymentClassificationTone(value)}>
+                          {paymentClassificationLabels[value] ?? value}
+                        </StatusChip>
+                      ),
+                    },
+                    {
+                      title: 'Chi tiết',
+                      key: 'detail',
+                      render: (_, item) => <Button onClick={() => openDetail(item)}>Xem</Button>,
+                    },
+                  ]}
+                />
+              </DataTableFrame>
+            )}
+            {visiblePayments.length > 10 ? (
+              <div className="buyer-pagination-bar">
+                <Pagination
+                  {...paginationTextControls}
+                  current={currentPage}
+                  pageSize={10}
+                  total={visiblePayments.length}
+                  onChange={setPage}
+                  hideOnSinglePage
+                  showSizeChanger={false}
+                  showLessItems
+                />
+              </div>
+            ) : null}
+          </>
         ) : null}
-      </section>
+      </Section>
+
       <Drawer
         title="Chi tiết giao dịch"
-        size={500}
-        className="provider-payment-drawer"
+        size={560}
+        className="provider-payment-drawer buyer-payment-drawer"
         open={Boolean(selected)}
         onClose={closeDrawer}
       >
         {selected ? (
-          <>
-            <h2>Đơn hàng</h2>
-            <Descriptions
-              column={1}
-              items={[
-                { key: 'order', label: 'Mã đơn', children: selected.orderNumber ?? 'Chưa gắn đơn' },
-                { key: 'product', label: 'Sản phẩm', children: selected.productNameSnapshot ?? 'Chưa xác định' },
-                { key: 'plan', label: 'Gói', children: selected.planNameSnapshot ?? 'Chưa xác định' },
-              ]}
-            />
-            <h2>Thanh toán</h2>
-            <Descriptions
-              column={1}
-              items={[
-                { key: 'amount', label: 'Số tiền', children: `${selected.amountVnd.toLocaleString('vi-VN')} ₫` },
-                { key: 'ref', label: 'Mã giao dịch', children: selected.providerTransactionReference ?? 'Không có' },
-                { key: 'event', label: 'Mã sự kiện', children: selected.providerEventId },
-                { key: 'occurred', label: 'Thời gian SePay', children: formatPaymentTime(selected.providerOccurredAt) },
-                { key: 'received', label: 'Thời gian tiếp nhận', children: formatPaymentTime(selected.receivedAt) },
-              ]}
-            />
-            <h2>Kết quả đối soát</h2>
-            <StatusChip tone={paymentClassificationTone(selected.classification)}>
-              {paymentClassificationLabels[selected.classification] ?? selected.classification}
-            </StatusChip>
-            {selected.reviewStatus ? (
-              <p>Trạng thái kiểm tra: {paymentReviewLabels[selected.reviewStatus] ?? selected.reviewStatus}</p>
-            ) : null}
-          </>
+          <div className="buyer-order-drawer__content">
+            <section className="buyer-drawer-card">
+              <h2 className="buyer-drawer-card__title">Đơn hàng</h2>
+              <KeyValueList
+                compact
+                items={[
+                  {
+                    key: 'order',
+                    label: 'Mã đơn',
+                    value: selected.orderNumber ? (
+                      <CodeValue value={selected.orderNumber} copyLabel="Sao chép mã đơn" />
+                    ) : (
+                      'Chưa gắn đơn'
+                    ),
+                  },
+                  {
+                    key: 'product',
+                    label: 'Sản phẩm',
+                    value: selected.productNameSnapshot ?? 'Chưa xác định',
+                  },
+                  {
+                    key: 'plan',
+                    label: 'Gói',
+                    value: selected.planNameSnapshot ?? 'Chưa xác định',
+                  },
+                ]}
+              />
+            </section>
+
+            <section className="buyer-drawer-card">
+              <h2 className="buyer-drawer-card__title">Thanh toán</h2>
+              <KeyValueList
+                compact
+                items={[
+                  {
+                    key: 'amount',
+                    label: 'Số tiền',
+                    value: <MoneyValue amount={formatMoney(selected.amountVnd)} strong />,
+                  },
+                  {
+                    key: 'ref',
+                    label: 'Mã giao dịch',
+                    value: selected.providerTransactionReference ? (
+                      <CodeValue
+                        value={selected.providerTransactionReference}
+                        copyLabel="Sao chép mã giao dịch"
+                      />
+                    ) : (
+                      'Không có'
+                    ),
+                  },
+                  {
+                    key: 'event',
+                    label: 'Mã sự kiện',
+                    value: (
+                      <CodeValue value={selected.providerEventId} copyLabel="Sao chép mã sự kiện" />
+                    ),
+                  },
+                  {
+                    key: 'occurred',
+                    label: 'Thời gian SePay',
+                    value: formatPaymentTime(selected.providerOccurredAt),
+                  },
+                  {
+                    key: 'received',
+                    label: 'Thời gian tiếp nhận',
+                    value: formatPaymentTime(selected.receivedAt),
+                  },
+                ]}
+              />
+            </section>
+
+            <section className="buyer-drawer-card">
+              <h2 className="buyer-drawer-card__title">Kết quả đối soát</h2>
+              <div className="buyer-drawer-reconciliation">
+                <StatusChip tone={paymentClassificationTone(selected.classification)}>
+                  {paymentClassificationLabels[selected.classification] ?? selected.classification}
+                </StatusChip>
+                {selected.reviewStatus ? (
+                  <p className="buyer-drawer-card__note">
+                    Trạng thái kiểm tra:{' '}
+                    {paymentReviewLabels[selected.reviewStatus] ?? selected.reviewStatus}
+                  </p>
+                ) : null}
+              </div>
+            </section>
+          </div>
         ) : null}
       </Drawer>
     </>

@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ConflictException,
   ForbiddenException,
   HttpException,
@@ -320,11 +321,32 @@ export class LicensingService {
 
   async lifecycle(actor: AuthPrincipal, licenseId: string, dto: LicenseLifecycleDto) {
     if (actor.role !== 'PROVIDER_ADMIN') throw new ForbiddenException();
+    const reason = typeof dto.reason === 'string' ? dto.reason.trim() : '';
+    const reasonLength = [...reason].length;
+    if (reasonLength < 3 || reasonLength > 500) {
+      throw new BadRequestException({
+        code: 'REASON_REQUIRED',
+        message: 'Provide a reason between 3 and 500 characters after trimming whitespace.',
+      });
+    }
+    if (dto.confirmed !== true) {
+      throw new BadRequestException({
+        code: 'CONFIRMATION_REQUIRED',
+        message: 'Set confirmed to true to perform this license action.',
+      });
+    }
     try {
-      return await this.repository.createLifecycleCommand(actor.sub, licenseId, dto.command, this.chain, dto.reason);
+      return await this.repository.createLifecycleCommand(actor.sub, licenseId, dto.command, this.chain, reason);
     } catch (error) {
       this.translate(error);
     }
+  }
+
+  async lifecycleHistory(actor: AuthPrincipal, licenseId: string) {
+    if (actor.role !== 'PROVIDER_ADMIN' && actor.role !== 'CUSTOMER') throw new ForbiddenException();
+    const history = await this.repository.lifecycleHistory(licenseId, actor.sub, actor.role);
+    if (!history) this.notFound();
+    return history;
   }
 
   async issueEntitlement(actor: AuthPrincipal | null, dto: import('./licensing.dto.js').EntitlementRefreshDto) {

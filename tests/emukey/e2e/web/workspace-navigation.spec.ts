@@ -173,10 +173,10 @@ test('license command Retry stays reachable after lifecycle confirmation closes'
     return route.fulfill({ json: [] });
   });
   await page.goto('/provider/licenses');
-  await page.getByRole('button', { name: /Thao tác bản quyền/ }).click();
-  await page.getByRole('menuitem', { name: 'Tạm ngưng bản quyền', exact: true }).click();
+  await page.getByRole('button', { name: /^Tạm ngưng bản quyền / }).click();
   const confirmation = page.getByRole('dialog', { name: 'Tạm ngưng bản quyền?', exact: true });
   await confirmation.getByLabel('Lý do tạm ngưng').fill('UX regression reason');
+  await confirmation.getByRole('checkbox', { name: /Tôi xác nhận .* và hiểu thao tác này có hiệu lực ngay/ }).check();
   await confirmation.getByRole('button', { name: 'Xác nhận tạm ngưng', exact: true }).click();
   await expect(page.getByText('Không thể tải trạng thái yêu cầu')).toBeVisible();
   await expect(page.getByRole('dialog')).toHaveCount(0);

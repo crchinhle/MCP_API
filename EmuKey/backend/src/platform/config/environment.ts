@@ -91,6 +91,7 @@ export interface PlatformEnvironment {
   EVM_NAMESPACE_CONTRACT_ADDRESS?: string;
   EVM_NAMESPACE_DEPLOYMENT_BLOCK?: number;
   EVM_INDEXER_BATCH_SIZE?: number;
+  EVM_INDEXER_MAX_BATCH_SIZE?: number;
   EVM_RPC_HTTP_URL?: string;
   EVM_RPC_FALLBACK_HTTP_URL?: string;
   EVM_RELAYER_PRIVATE_KEY?: string;
@@ -414,6 +415,10 @@ export function validateEnvironment(
     requiredString(environment, 'EVM_INDEXER_BATCH_SIZE'),
     'EVM_INDEXER_BATCH_SIZE',
   );
+  const configuredMaxBatchSize = environment.EVM_INDEXER_MAX_BATCH_SIZE;
+  result.EVM_INDEXER_MAX_BATCH_SIZE = typeof configuredMaxBatchSize === 'string' && configuredMaxBatchSize.trim() !== ''
+    ? parsePositiveInteger(configuredMaxBatchSize, 'EVM_INDEXER_MAX_BATCH_SIZE')
+    : Math.max(500, result.EVM_INDEXER_BATCH_SIZE);
   result.EVM_RELAYER_PRIVATE_KEY = requiredString(
     environment,
     'EVM_RELAYER_PRIVATE_KEY',

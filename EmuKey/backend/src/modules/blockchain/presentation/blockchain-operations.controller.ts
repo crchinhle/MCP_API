@@ -1,5 +1,6 @@
-import { Controller, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Post, Body, UseGuards } from '@nestjs/common';
-import { ApiBearerAuth, ApiOkResponse, ApiTags } from '@nestjs/swagger';
+import { Controller, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Post, Body, Query, UseGuards } from '@nestjs/common';
+import { ApiBadRequestResponse, ApiBearerAuth, ApiConflictResponse, ApiNotFoundResponse, ApiOkResponse, ApiParam, ApiServiceUnavailableResponse, ApiTags } from '@nestjs/swagger';
+import { ApiErrorEnvelopeDto } from '../../../platform/http/api-error.dto.js';
 
 import { Roles } from '../../identity-access/security.decorators.js';
 import { CurrentUser } from '../../identity-access/security.decorators.js';
@@ -9,7 +10,10 @@ import {
 } from '../../identity-access/security.guards.js';
 import type { AuthPrincipal } from '../../identity-access/identity.types.js';
 import { BlockchainReconciliationService } from '../application/blockchain-reconciliation.service.js';
-import { BlockchainHealthDto, BlockchainReconciliationDto, DeadLetterRecoveryDto } from './blockchain-reconciliation.dto.js';
+import {
+  BlockchainHealthDto, BlockchainReconciliationDto, ChainCommandListQueryDto,
+  ChainCommandReconciliationDto, DeadLetterRecoveryDto, LicenseReconciliationDto, OperationsChainCommandPageDto,
+} from './blockchain-reconciliation.dto.js';
 import { Phase6CommandDto } from '../../licensing/licensing.dto.js';
 
 @ApiTags('operations')
@@ -31,8 +35,40 @@ export class BlockchainOperationsController {
   @Post('reconcile')
   @HttpCode(HttpStatus.OK)
   @ApiOkResponse({ type: BlockchainReconciliationDto })
+  @ApiServiceUnavailableResponse({ type: ApiErrorEnvelopeDto, description: 'CHAIN_DB_MIGRATION_REQUIRED, CHAIN_RPC_UNAVAILABLE, or CHAIN_RPC_QUOTA_EXCEEDED' })
   reconcile(@CurrentUser() actor: AuthPrincipal) {
     return this.reconciliation.run(actor);
+  }
+
+  @Get('commands')
+  @ApiOkResponse({ type: OperationsChainCommandPageDto })
+  @ApiBadRequestResponse({ type: ApiErrorEnvelopeDto })
+  listCommands(@CurrentUser() actor: AuthPrincipal, @Query() query: ChainCommandListQueryDto) {
+    return this.reconciliation.listCommands(actor, query.page, query.pageSize, query.licenseId);
+  }
+
+  @Post('commands/:commandId/reconcile')
+  @HttpCode(HttpStatus.OK)
+  @ApiParam({ name: 'commandId', format: 'uuid' })
+  @ApiOkResponse({ type: ChainCommandReconciliationDto })
+  @ApiBadRequestResponse({ type: ApiErrorEnvelopeDto })
+  @ApiNotFoundResponse({ type: ApiErrorEnvelopeDto, description: 'CHAIN_COMMAND_NOT_FOUND' })
+  @ApiConflictResponse({ type: ApiErrorEnvelopeDto, description: 'CHAIN_COMMAND_NOT_RECONCILABLE, CHAIN_COMMAND_RECONCILIATION_BUSY or CHAIN_COMMAND_REGISTRY_UNSUPPORTED' })
+  @ApiServiceUnavailableResponse({ type: ApiErrorEnvelopeDto, description: 'CHAIN_DB_MIGRATION_REQUIRED, CHAIN_RPC_UNAVAILABLE, or CHAIN_RPC_QUOTA_EXCEEDED' })
+  reconcileCommand(@CurrentUser() actor: AuthPrincipal, @Param('commandId', ParseUUIDPipe) commandId: string) {
+    return this.reconciliation.reconcileCommand(actor, commandId);
+  }
+
+  @Post('licenses/:licenseId/reconcile')
+  @HttpCode(HttpStatus.OK)
+  @ApiParam({ name: 'licenseId', format: 'uuid' })
+  @ApiOkResponse({ type: LicenseReconciliationDto })
+  @ApiBadRequestResponse({ type: ApiErrorEnvelopeDto })
+  @ApiNotFoundResponse({ type: ApiErrorEnvelopeDto, description: 'LICENSE_NOT_FOUND' })
+  @ApiConflictResponse({ type: ApiErrorEnvelopeDto })
+  @ApiServiceUnavailableResponse({ type: ApiErrorEnvelopeDto, description: 'CHAIN_DB_MIGRATION_REQUIRED, CHAIN_RPC_UNAVAILABLE, or CHAIN_RPC_QUOTA_EXCEEDED' })
+  reconcileLicense(@CurrentUser() actor: AuthPrincipal, @Param('licenseId', ParseUUIDPipe) licenseId: string) {
+    return this.reconciliation.reconcileLicense(actor, licenseId);
   }
 
   @Post('dead-letters/:commandId/recover')

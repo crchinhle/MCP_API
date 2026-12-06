@@ -1,6 +1,6 @@
-import { Alert, Button, Empty, Skeleton } from 'antd';
+import { Button } from 'antd';
 import { Link } from 'react-router-dom';
-import { ClockCircleOutlined } from '@ant-design/icons';
+import { AppstoreOutlined, ArrowRightOutlined, AuditOutlined, ClockCircleOutlined, FileDoneOutlined } from '@ant-design/icons';
 
 import { useAdminProducts } from '../../application/catalog/catalogQueries';
 import {
@@ -11,16 +11,18 @@ import {
   providerLicenseDate,
   useProviderLicenses,
 } from '../../application/licenses/licenseQueries';
-import { PageHeader } from '../components/WorkspacePrimitives';
+import { DataTableFrame, EmptyState, ErrorState, LoadingState, PageHeader, Section, StatCard } from '../components/WorkspacePrimitives';
 import {
   ProviderLicenseId,
   ProviderLicenseStatus,
+  useCompactViewport,
 } from '../components/ProviderLicenseSummary';
 
 export function ProviderDashboardScreen() {
   const products = useAdminProducts();
   const payments = usePaymentHistory();
   const licenses = useProviderLicenses();
+  const compact = useCompactViewport();
   const publishedProducts =
     products.data?.filter((product) => product.status === 'PUBLISHED') ?? [];
   const draftProducts =
@@ -48,6 +50,7 @@ export function ProviderDashboardScreen() {
       query: products,
       to: '/provider/catalog?status=PUBLISHED',
       link: 'Xem sản phẩm',
+      icon: <AppstoreOutlined />,
     },
     {
       label: 'Bản quyền có hiệu lực',
@@ -55,6 +58,7 @@ export function ProviderDashboardScreen() {
       query: licenses,
       to: '/provider/licenses?status=ACTIVE&finality=CONFIRMED',
       link: 'Xem bản quyền',
+      icon: <FileDoneOutlined />,
     },
     {
       label: 'Đang phát hành',
@@ -62,6 +66,7 @@ export function ProviderDashboardScreen() {
       query: licenses,
       to: '/provider/licenses?status=PENDING_ONCHAIN',
       link: 'Xem tiến độ',
+      icon: <ClockCircleOutlined />,
     },
     {
       label: 'Giao dịch cần kiểm tra',
@@ -69,229 +74,107 @@ export function ProviderDashboardScreen() {
       query: payments,
       to: '/provider/operations?classification=exceptions',
       link: 'Xem giao dịch',
+      icon: <AuditOutlined />,
     },
   ];
 
   return (
-    <div className="provider-dashboard-screen">
-      <PageHeader
-        title="Tổng quan nhà cung cấp"
-      />
-      <section
-        className="provider-summary-metrics"
-        aria-label="Chỉ số hoạt động"
-      >
-        {metrics.map(({ label, value, query, to, link }) => (
-          <article
-            className="metric-card provider-summary-metric"
-            key={label}
-            aria-label={label}
-          >
-            <span>{label}</span>
-            {query.isPending ? (
-              <div
-                role="status"
-                aria-label={`Đang tải ${label.toLocaleLowerCase('vi')}`}
-                aria-busy="true"
-              >
-                <Skeleton.Input active />
-              </div>
-            ) : (
-              <strong
-                aria-label={
-                  query.isError ? 'Không tải được dữ liệu' : undefined
-                }
-              >
-                {query.isError ? '—' : value}
-              </strong>
-            )}
-            {query.isError ? (
-              <div className="provider-metric-error">
-                <span role="alert">Không thể tải dữ liệu.</span>
-                <button
-                  type="button"
-                  className="provider-inline-action"
-                  disabled={query.isFetching}
-                  onClick={() => void query.refetch()}
-                  aria-label={`Thử lại ${label.toLocaleLowerCase('vi')}`}
-                >
-                  Thử lại
-                </button>
-              </div>
-            ) : (
-              <Link to={to}>
-                {link}
-              </Link>
-            )}
-          </article>
+    <div className="provider-dashboard-screen provider-workspace">
+      <PageHeader title="Tổng quan nhà cung cấp" description="Theo dõi sản phẩm, bản quyền và những việc cần xử lý trong một nơi." />
+      <section className="stat-grid provider-summary-metrics" aria-label="Chỉ số hoạt động">
+        {metrics.map(({ label, value, query, to, link, icon }) => (
+          <StatCard key={label} label={label} icon={icon} tone="primary"
+            value={<strong aria-label={query.isError ? 'Không tải được dữ liệu' : undefined}>{query.isError ? '—' : value}</strong>}
+            loading={query.isPending}
+            helper={query.isPending ? <span role="status" aria-label={`Đang tải ${label.toLocaleLowerCase('vi')}`} aria-busy="true" /> : undefined}
+            footer={query.isError ? (
+              <ErrorState title="Không thể tải dữ liệu." message={label} action={
+                <Button disabled={query.isFetching} onClick={() => void query.refetch()} aria-label={`Thử lại ${label.toLocaleLowerCase('vi')}`}>Thử lại</Button>
+              } />
+            ) : <Link to={to}>{link} <ArrowRightOutlined aria-hidden="true" /></Link>}
+          />
         ))}
       </section>
 
-      {products.isPending ? (
-        <div
-          className="workspace-card provider-dashboard-panel provider-dashboard-work-loading"
-          role="status"
-          aria-label="Đang tải công việc sản phẩm"
-          aria-busy="true"
-        >
-          <Skeleton active paragraph={{ rows: 2 }} title={false} />
-        </div>
-      ) : onboarding ? (
-        <section
-          className="workspace-card provider-dashboard-empty"
-          aria-labelledby="provider-onboarding-title"
-        >
-          <h2 id="provider-onboarding-title">Bạn chưa có sản phẩm nào</h2>
-          <p>Tạo sản phẩm đầu tiên để bắt đầu cấu hình gói bán.</p>
-          <Link className="primary-link" to="/provider/catalog?create=product">
-            Thêm sản phẩm
-          </Link>
-        </section>
-      ) : products.isSuccess && draftProducts.length > 0 ? (
-        <section
-          className="workspace-card provider-dashboard-panel"
-          aria-labelledby="provider-work-title"
-        >
-          <h2 id="provider-work-title">Công việc cần hoàn thiện</h2>
-          <div className="provider-dashboard-item">
-            <div>
-              <strong>{draftProducts.length} sản phẩm chưa công bố</strong>
-              <p>Hoàn thiện thông tin và gói bán để sẵn sàng công bố.</p>
-            </div>
-            <Link to="/provider/catalog?status=DRAFT">
-              Xem sản phẩm nháp
-            </Link>
-          </div>
-        </section>
-      ) : null}
-
-      {licenses.isPending ? (
-        <div
-          className="workspace-card provider-dashboard-progress provider-dashboard-progress--loading"
-          role="status"
-          aria-label="Đang tải tiến trình phát hành"
-          aria-busy="true"
-        >
-          <Skeleton active paragraph={{ rows: 2 }} title={false} />
-        </div>
-      ) : licenses.isSuccess && pendingLicenses.length > 0 ? (
-        <section
-          className="workspace-card provider-dashboard-progress"
-          aria-label="Tiến trình hệ thống đang xử lý"
-        >
-          <ClockCircleOutlined aria-hidden="true" />
-          <div>
-            <strong>
-              {pendingLicenses.length} bản quyền đang chờ hoàn tất phát hành
-            </strong>
-            <p>Hệ thống đang xử lý xác nhận blockchain.</p>
-          </div>
-          <Link to="/provider/licenses?status=PENDING_ONCHAIN">
-            Xem tiến độ
-          </Link>
-        </section>
+      {products.isPending || licenses.isPending || onboarding || draftProducts.length > 0 || pendingLicenses.length > 0 ? (
+        <Section title="Việc cần làm" className="provider-task-section">
+          <ul className="provider-task-list">
+            {products.isPending ? <li><LoadingState label="Đang tải công việc sản phẩm" rows={2} /></li> : onboarding ? (
+              <li aria-labelledby="provider-onboarding-title">
+                <span className="provider-task-icon" aria-hidden="true"><AppstoreOutlined /></span>
+                <div><h3 id="provider-onboarding-title">Bạn chưa có sản phẩm nào</h3><p>Tạo sản phẩm đầu tiên để bắt đầu cấu hình gói bán.</p></div>
+                <Link className="provider-action-link provider-action-link--primary" to="/provider/catalog?create=product">Thêm sản phẩm <ArrowRightOutlined aria-hidden="true" /></Link>
+              </li>
+            ) : products.isSuccess && draftProducts.length > 0 ? (
+              <li aria-labelledby="provider-work-title">
+                <span className="provider-task-icon" aria-hidden="true"><AppstoreOutlined /></span>
+                <div><h3 id="provider-work-title">Công việc cần hoàn thiện</h3><strong>{draftProducts.length} sản phẩm chưa công bố</strong><p>Hoàn thiện thông tin và gói bán để sẵn sàng công bố.</p></div>
+                <Link className="provider-action-link" to="/provider/catalog?status=DRAFT">Xem sản phẩm nháp <ArrowRightOutlined aria-hidden="true" /></Link>
+              </li>
+            ) : null}
+            {licenses.isPending ? <li><LoadingState label="Đang tải tiến trình phát hành" rows={2} /></li> : licenses.isSuccess && pendingLicenses.length > 0 ? (
+              <li aria-label="Tiến trình hệ thống đang xử lý">
+                <span className="provider-task-icon" aria-hidden="true"><ClockCircleOutlined /></span>
+                <div><h3>{pendingLicenses.length} bản quyền đang chờ hoàn tất phát hành</h3><p>Hệ thống đang xử lý xác nhận blockchain.</p></div>
+                <Link className="provider-action-link" to="/provider/licenses?status=PENDING_ONCHAIN">Xem tiến độ <ArrowRightOutlined aria-hidden="true" /></Link>
+              </li>
+            ) : null}
+          </ul>
+        </Section>
       ) : null}
 
       {!(onboarding && licenses.isSuccess && recentLicenses.length === 0) ? (
-        <section
-          className="workspace-card provider-dashboard-panel provider-recent-licenses"
-          aria-labelledby="provider-recent-title"
-        >
-          <div className="provider-dashboard-section-head">
-            <h2 id="provider-recent-title">Bản quyền mới nhất</h2>
-            <Link to="/provider/licenses">
-              Xem tất cả
-            </Link>
-          </div>
-          {licenses.isPending ? (
-            <div
-              className="provider-dashboard-recent-loading"
-              role="status"
-              aria-label="Đang tải bản quyền mới nhất"
-              aria-busy="true"
-            >
-              {Array.from({ length: 5 }, (_, index) => (
-                <Skeleton
-                  key={index}
-                  active
-                  paragraph={{ rows: 2 }}
-                  title={false}
-                />
-              ))}
-            </div>
-          ) : licenses.isError ? (
-            <Alert
-              showIcon
-              type="error"
-              title="Không thể tải bản quyền mới nhất."
-              action={
-                <Button
-                  loading={licenses.isFetching}
-                  onClick={() => void licenses.refetch()}
-                >
-                  Thử lại
-                </Button>
-              }
-            />
+        <Section title={<span id="provider-recent-title">Bản quyền mới nhất</span>} ariaLabel="Bản quyền mới nhất"
+          actions={<Link className="provider-action-link" to="/provider/licenses">Xem tất cả <ArrowRightOutlined aria-hidden="true" /></Link>}>
+          {licenses.isPending ? <LoadingState variant="table" label="Đang tải bản quyền mới nhất" rows={5} /> : licenses.isError ? (
+            <ErrorState title="Không thể tải bản quyền mới nhất." message="Thử tải lại để xem dữ liệu mới nhất." action={<Button loading={licenses.isFetching} onClick={() => void licenses.refetch()}>Thử lại</Button>} />
           ) : recentLicenses.length === 0 ? (
-            <Empty
-              description={
-                <>
-                  <strong>Chưa có bản quyền nào được phát hành</strong>
-                  <p>
-                    Các bản quyền mới sẽ xuất hiện tại đây sau khi hệ thống ghi
-                    nhận phát hành.
-                  </p>
-                </>
-              }
-            />
+            <EmptyState title="Chưa có bản quyền nào được phát hành" description="Các bản quyền mới sẽ xuất hiện tại đây sau khi hệ thống ghi nhận phát hành." />
+          ) : compact ? (
+            <ul className="provider-card-list provider-recent-cards" aria-labelledby="provider-recent-title">
+              {recentLicenses.map((license) => (
+                <li key={license.id} className="provider-card">
+                  <div className="provider-card-head provider-card-head--split">
+                    <strong className="provider-card-title">{license.productName}</strong>
+                    <ProviderLicenseStatus license={license} secondary={false} />
+                  </div>
+                  <dl className="provider-card-grid">
+                    <div>
+                      <dt>Ngày tạo</dt>
+                      <dd><span className="provider-nowrap">{providerLicenseDate(license.createdAt)}</span></dd>
+                    </div>
+                    <div>
+                      <dt>Gói</dt>
+                      <dd>{license.plan.name} · v{license.plan.version}</dd>
+                    </div>
+                    <div className="provider-card-grid-full">
+                      <dt>Mã tra cứu</dt>
+                      <dd><ProviderLicenseId value={license.publicLicenseId} /></dd>
+                    </div>
+                  </dl>
+                  <div className="provider-card-actions">
+                    <Link className="provider-action-link" aria-label={`Xem chi tiết bản quyền ${license.productName}`} to={`/provider/licenses?licenseId=${encodeURIComponent(license.id)}`}>Xem chi tiết</Link>
+                  </div>
+                </li>
+              ))}
+            </ul>
           ) : (
-            <div className="provider-recent-table-wrap">
+            <DataTableFrame ariaLabel="Bản quyền mới nhất" className="provider-recent-frame">
               <table className="provider-recent-table">
-                <thead>
-                  <tr>
-                    <th scope="col">Ngày tạo</th>
-                    <th scope="col">Sản phẩm / gói</th>
-                    <th scope="col">Mã tra cứu</th>
-                    <th scope="col">Trạng thái</th>
-                    <th scope="col">Thao tác</th>
+                <thead><tr><th scope="col">Ngày tạo</th><th scope="col">Sản phẩm / gói</th><th scope="col">Mã tra cứu</th><th scope="col">Trạng thái</th><th scope="col">Thao tác</th></tr></thead>
+                <tbody>{recentLicenses.map((license) => (
+                  <tr key={license.id}>
+                    <td className="provider-recent-date">{providerLicenseDate(license.createdAt)}</td>
+                    <td className="provider-recent-product"><strong>{license.productName}</strong><small>{license.plan.name} · v{license.plan.version}</small></td>
+                    <td className="provider-recent-code"><ProviderLicenseId value={license.publicLicenseId} /></td>
+                    <td className="provider-recent-status"><ProviderLicenseStatus license={license} secondary={false} /></td>
+                    <td className="provider-recent-action"><Link className="provider-action-link provider-action-link--table" aria-label={`Xem chi tiết bản quyền ${license.productName}`} to={`/provider/licenses?licenseId=${encodeURIComponent(license.id)}`}>Xem chi tiết</Link></td>
                   </tr>
-                </thead>
-                <tbody>
-                  {recentLicenses.map((license) => (
-                    <tr key={license.id}>
-                      <td className="provider-recent-date">
-                        {providerLicenseDate(license.createdAt)}
-                      </td>
-                      <td className="provider-recent-product">
-                        <strong>{license.productName}</strong>
-                        <small>
-                          {license.plan.name} · v{license.plan.version}
-                        </small>
-                      </td>
-                      <td className="provider-recent-code">
-                        <ProviderLicenseId value={license.publicLicenseId} />
-                      </td>
-                      <td className="provider-recent-status">
-                        <ProviderLicenseStatus
-                          license={license}
-                          secondary={false}
-                        />
-                      </td>
-                      <td className="provider-recent-action">
-                        <Link
-                          to={`/provider/licenses?licenseId=${encodeURIComponent(license.id)}`}
-                        >
-                          Xem chi tiết
-                        </Link>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
+                ))}</tbody>
               </table>
-            </div>
+            </DataTableFrame>
           )}
-        </section>
+        </Section>
       ) : null}
     </div>
   );

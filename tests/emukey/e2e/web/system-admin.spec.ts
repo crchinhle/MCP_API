@@ -276,13 +276,13 @@ test('blockchain failure can retry and remaining mismatches stay visible', async
   const state = await systemFixture(page);
   state.failReconciliation = true;
   await page.goto('/system/console?view=blockchain');
-  await page.getByRole('button', { name: 'Chạy đối soát', exact: true }).click();
+  await page.getByRole('button', { name: 'Đối soát toàn hệ thống', exact: true }).click();
   expect(state.reconciliationRequests).toBe(0);
-  await page.getByRole('dialog').getByRole('button', { name: 'Chạy đối soát', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Đối soát toàn hệ thống', exact: true }).click();
   await expect(page.getByText('Không thể chạy đối soát blockchain.')).toBeVisible();
   state.failReconciliation = false;
   await page.getByRole('button', { name: 'Thử lại' }).click();
-  await page.getByRole('dialog').getByRole('button', { name: 'Chạy đối soát', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Đối soát toàn hệ thống', exact: true }).click();
   await expect(page.getByText('Vẫn còn sai lệch cần kiểm tra.')).toBeVisible();
   expect(state.reconciliationRequests).toBe(2);
 });

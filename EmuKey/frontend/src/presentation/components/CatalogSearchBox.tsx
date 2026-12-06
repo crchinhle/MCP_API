@@ -1,8 +1,9 @@
 import { SearchOutlined } from '@ant-design/icons';
 import { AutoComplete, Button, Input } from 'antd';
 import { useMemo } from 'react';
-import type { Product } from '../../domain/product';
+
 import { rankCatalogProducts } from '../../domain/catalog-search';
+import type { Product } from '../../domain/product';
 
 interface CatalogSearchBoxProps {
   readonly className?: string;
@@ -16,21 +17,44 @@ interface CatalogSearchBoxProps {
 }
 
 export function CatalogSearchBox({
-  className, label, placeholder, products, value, onChange, onSubmit, onSelect,
+  className,
+  label,
+  placeholder,
+  products,
+  value,
+  onChange,
+  onSubmit,
+  onSelect,
 }: CatalogSearchBoxProps) {
-  const options = useMemo(() => value.trim() ? rankCatalogProducts(products, value).slice(0, 6).map((product) => ({
-    value: product.id,
-    label: product.providerDisplayName
-      ? <>{product.name} <small className="catalog-search-provider">{product.providerDisplayName}</small></>
-      : product.name,
-  })) : [], [products, value]);
+  const options = useMemo(
+    () =>
+      value.trim()
+        ? rankCatalogProducts(products, value)
+            .slice(0, 6)
+            .map((product) => ({
+              value: product.id,
+              label: product.providerDisplayName ? (
+                <>
+                  {product.name}{' '}
+                  <small className="catalog-search-provider">{product.providerDisplayName}</small>
+                </>
+              ) : (
+                product.name
+              ),
+            }))
+        : [],
+    [products, value],
+  );
 
   return (
     <form
       aria-label={label}
-      className={className}
+      className={`pub-catalog-search${className ? ` ${className}` : ''}`}
       role="search"
-      onSubmit={(event) => { event.preventDefault(); onSubmit(); }}
+      onSubmit={(event) => {
+        event.preventDefault();
+        onSubmit();
+      }}
     >
       <AutoComplete
         className="catalog-search-control"
@@ -49,7 +73,15 @@ export function CatalogSearchBox({
           enterKeyHint="search"
           maxLength={160}
           placeholder={placeholder}
-          suffix={<Button aria-label="Tìm kiếm" htmlType="submit" icon={<SearchOutlined />} type="text" />}
+          suffix={
+            <Button
+              aria-label="Tìm kiếm"
+              className="pub-catalog-search-btn"
+              htmlType="submit"
+              icon={<SearchOutlined aria-hidden="true" />}
+              type="text"
+            />
+          }
         />
       </AutoComplete>
     </form>

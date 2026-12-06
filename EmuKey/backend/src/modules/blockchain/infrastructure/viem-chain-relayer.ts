@@ -1,4 +1,5 @@
 import {
+  BaseError,
   createPublicClient,
   defineChain,
   encodeFunctionData,
@@ -21,7 +22,7 @@ import {
   type PreparedChainTransaction,
 } from '../application/ports/chain-relayer.port.js';
 import { licenseRegistryAbi } from './license-registry-contract.js';
-import { createViemRpcTransport } from '../../../platform/blockchain/viem-rpc-transport.js';
+import { ChainRpcError, createViemRpcTransport } from '../../../platform/blockchain/viem-rpc-transport.js';
 
 export interface ChainDigestSigner {
   publicAddress(): Promise<Address>;
@@ -292,8 +293,27 @@ export class ViemChainRelayer implements ChainRelayerPort {
       ) {
         throw error;
       }
+      const detail = error instanceof BaseError ? error.details : error instanceof Error ? error.message : '';
+      // The providers receive the same signed bytes, so a duplicate response
+      // acknowledges the locally computed hash. A used nonce alone proves nothing about that hash.
+      if (/\b(?:already known|known transaction)\b/i.test(detail) &&
+          keccak256(transaction.rawTransaction as Hex).toLowerCase() === transaction.transactionHash.toLowerCase()) return;
+      if (/\bnonce too low\b/i.test(detail) && await this.hasTransaction(transaction.transactionHash as Hex)) return;
       throw new ChainSubmissionUnknownError(transaction.transactionHash);
     }
+  }
+
+  private async hasTransaction(hash: Hex): Promise<boolean> {
+    for (const rpc of [this.rpc, this.historyFallback]) {
+      if (!rpc?.getTransaction) continue;
+      try {
+        const transaction = await rpc.getTransaction({ hash });
+        if (transaction.hash.toLowerCase() === hash.toLowerCase()) return true;
+      } catch {
+        // The other provider may already have seen the transaction.
+      }
+    }
+    return false;
   }
 
   async confirmedTransactionNonce(transactionHash: string, relayerAddress: string): Promise<number | null> {
@@ -334,13 +354,13 @@ export class ViemChainRelayer implements ChainRelayerPort {
       const name = error instanceof Error ? error.name : '';
       const message = error instanceof Error ? error.message : String(error);
       if (
-        /TransactionReceiptNotFound|could not be found|not found/i.test(
+        /TransactionReceiptNotFound|transaction receipt.*could not be found|receipt not found/i.test(
           `${name} ${message}`,
         )
       ) {
         return null;
       }
-      throw error;
+      throw new ChainRpcError('CHAIN_RPC_RECEIPT_FAILED', error);
     }
   }
 

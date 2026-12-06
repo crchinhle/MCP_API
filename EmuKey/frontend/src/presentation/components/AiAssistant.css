@@ -42,8 +42,8 @@
 }
 .emu-ai-header p {
   margin: 4px 0 0;
-  font-size: 12px;
-  color: var(--text-secondary, #525f70);
+  font-size: 13px;
+  color: var(--text-secondary);
 }
 .emu-ai-header .ant-btn {
   width: 44px;
@@ -82,8 +82,8 @@
   align-items: flex-end;
 }
 .emu-ai-speaker {
-  font-size: 12px;
-  color: var(--text-secondary, #525f70);
+  font-size: 13px;
+  color: var(--text-secondary);
   margin-bottom: 4px;
 }
 .emu-ai-bubble {
@@ -91,7 +91,7 @@
   max-width: 94%;
   min-width: 0;
   border-radius: 10px 10px 10px 2px;
-  background: var(--surface-hover, #f1f4f7);
+  background: var(--subtle);
 }
 .emu-ai-bubble > p {
   white-space: pre-wrap;
@@ -133,7 +133,7 @@
 }
 .emu-ai-composer label {
   display: block;
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 600;
   margin-bottom: 4px;
 }
@@ -167,8 +167,8 @@
 .emu-ai-composer small {
   display: block;
   margin-top: 8px;
-  color: var(--text-secondary, #525f70);
-  font-size: 12px;
+  color: var(--text-secondary);
+  font-size: 13px;
 }
 .emu-ai-error,
 .emu-ai-handoff,
@@ -176,7 +176,7 @@
   margin-bottom: 12px;
 }
 .emu-ai-error {
-  color: var(--error, #b42318);
+  color: var(--error-text);
 }
 .emu-ai-error p,
 .emu-ai-handoff p {
@@ -196,9 +196,14 @@
     --emu-ai-header-clearance: 112px;
   }
 }
-@media (max-width: 760px) {
+@media (max-width: 991px) {
   body:has(.role-sidebar) .emu-ai-panel {
-    --emu-ai-header-clearance: 76px;
+    --emu-ai-header-clearance: 72px;
+  }
+}
+@media (max-width: 767px) {
+  .emu-ai-panel {
+    bottom: 76px;
   }
 }
 @media (max-width: 600px) {
@@ -224,3 +229,174 @@
   }
 }
 .emu-ai-system { color: var(--text-secondary); text-align: center; font-size: 13px; padding: 8px; }
+
+/* Group D: chat interior only; panel and floating launcher geometry are preserved. */
+.emu-ai-panel .emu-ai-header { gap: 8px; padding: 16px; background: var(--surface); }
+.emu-ai-panel .emu-ai-header h2 { font-family: 'Bricolage Grotesque Variable', 'Inter Variable', sans-serif; font-size: 18px; font-weight: 600; letter-spacing: -0.03em; }
+.emu-ai-panel .emu-ai-header p { font-size: 13px; color: var(--text-secondary); }
+.emu-ai-panel .emu-ai-messages { background: var(--canvas); }
+.emu-ai-panel .emu-ai-welcome { padding: 24px 8px; }
+.emu-ai-panel .emu-ai-welcome > .anticon { font-size: 40px; }
+.emu-ai-panel .emu-ai-welcome h3 { font-family: 'Bricolage Grotesque Variable', 'Inter Variable', sans-serif; font-size: 20px; font-weight: 600; letter-spacing: -0.03em; margin-block: 16px 8px; }
+.emu-ai-panel .emu-ai-welcome p { font-size: 14px; line-height: 1.6; }
+.emu-ai-panel .emu-ai-welcome a { display: inline-flex; align-items: center; min-height: 44px; font-weight: 500; }
+.emu-ai-panel .emu-ai-speaker { font-size: 13px; font-weight: 500; }
+.emu-ai-panel .emu-ai-bubble { border: 1px solid var(--border); background: var(--surface); border-radius: 12px 12px 12px 4px; font-size: 14px; line-height: 1.6; }
+.emu-ai-panel .emu-ai-message-user .emu-ai-bubble { background: var(--primary); border-color: var(--primary); color: var(--on-primary); border-radius: 12px 12px 4px 12px; }
+.emu-ai-panel .emu-ai-footer { padding: 16px; background: var(--surface); }
+.emu-ai-panel .emu-ai-composer label { margin-bottom: 8px; font-size: 14px; }
+.emu-ai-panel .emu-ai-composer textarea { border-color: var(--control); border-radius: 10px; }
+.emu-ai-panel .emu-ai-composer small { font-size: 13px; line-height: 1.5; }
+.emu-ai-panel .emu-ai-support .ant-btn { height: auto; min-height: 44px; max-width: 100%; white-space: normal; }
+@media (max-width: 600px) {
+  .emu-ai-panel .emu-ai-header, .emu-ai-panel .emu-ai-footer { padding: 12px; }
+  .emu-ai-panel .emu-ai-welcome { padding: 16px 4px; }
+}
+
+/* ==========================================================================
+   AI launcher geometry — the ONLY place that positions/sizes it
+   (review r4, nhóm F: R4-F-2, R4-F-10). Click behaviour and aria stay in
+   AiAssistantLauncher.tsx. antd 6 renders FloatButton as a Button sized by
+   --ant-float-btn-size.
+   1. Default / public pages: 48px circle, 24px from the edges; 44px, 16px on
+      <= 767px. The inline label is hidden so public pages keep a compact FAB.
+   2. App Shell desktop (>= 992px wide, >= 600px tall): full-width 240x44px
+      aligned sidebar button with icon + "Trợ lý AI" label seated directly in
+      the reserved .role-ai-slot above the account footer divider.
+      Footer = 20px inner padding-bottom + 48px account trigger + 16px
+      padding-top + 1px divider + 12px margin-top = 97px from viewport bottom.
+      The panel opens cleanly beside the sidebar at left 280px.
+   3. App Shell mobile/tablet (< 992px): 44px circle docked in the .role-ai-slot
+      that AppShell.tsx reserves in the 60px dark top bar, left of the bell.
+      Bar order, right to left: 16px padding, Menu 84px, 8px gap, bell 44px,
+      8px gap, slot 44px -> right 160px, top (60 - 44) / 2 = 8px.
+   ========================================================================== */
+.ai-assistant-launcher.ant-float-btn {
+  --ant-float-btn-size: 48px;
+  inset: auto 24px 24px auto;
+  width: 48px;
+  height: 48px;
+  min-height: 48px;
+  padding: 0;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: 0;
+  border-radius: 999px;
+  touch-action: manipulation;
+}
+.ai-assistant-launcher.ant-float-btn .ant-float-btn-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 20px;
+  line-height: 1;
+}
+.ai-assistant-launcher.ant-float-btn .ant-float-btn-content,
+.ai-assistant-launcher.ant-float-btn .ai-launcher-label {
+  display: none;
+}
+.ai-assistant-launcher.ant-float-btn:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+@media (max-width: 767px) {
+  .ai-assistant-launcher.ant-float-btn {
+    --ant-float-btn-size: 44px;
+    inset: auto calc(12px + env(safe-area-inset-right, 0px)) calc(12px + env(safe-area-inset-bottom, 0px)) auto;
+    width: 44px;
+    height: 44px;
+    min-height: 44px;
+  }
+  .page-shell > main {
+    padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+  }
+}
+/* Floating assistance is background content while a navigation drawer is open. */
+body:has(.mobile-menu-panel) .ai-assistant-launcher,
+body:has(.mobile-menu-panel) .emu-ai-panel {
+  visibility: hidden;
+  pointer-events: none;
+}
+@media (min-width: 992px) and (min-height: 600px) {
+  body:has(.role-shell.app-shell .role-account-footer) .ai-assistant-launcher.ant-float-btn {
+    inset: auto auto 97px 12px;
+    width: 240px;
+    height: 44px;
+    min-height: 44px;
+    padding: 0 12px 0 15px;
+    justify-content: flex-start;
+    gap: 12px;
+    border-radius: 10px;
+    border: 1px solid var(--sidebar-border);
+    background: var(--sidebar-selected);
+    color: var(--sidebar-text);
+    box-shadow: none;
+    white-space: nowrap;
+    transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+  }
+  body:has(.role-shell.app-shell .role-account-footer) .ai-assistant-launcher.ant-float-btn .ant-float-btn-icon {
+    width: 20px;
+    height: 20px;
+    flex-shrink: 0;
+    color: var(--primary-border);
+  }
+  body:has(.role-shell.app-shell .role-account-footer) .ai-assistant-launcher.ant-float-btn .ant-float-btn-content,
+  body:has(.role-shell.app-shell .role-account-footer) .ai-assistant-launcher.ant-float-btn .ai-launcher-label {
+    display: inline;
+    font-size: 15px;
+    font-weight: 500;
+    line-height: 22px;
+    color: inherit;
+  }
+  body:has(.role-shell.app-shell .role-account-footer) .ai-assistant-launcher.ant-float-btn:hover,
+  body:has(.role-shell.app-shell .role-account-footer) .ai-assistant-launcher.ant-float-btn[aria-expanded='true'] {
+    background: var(--primary);
+    border-color: var(--primary);
+    color: var(--on-primary);
+  }
+  body:has(.role-shell.app-shell .role-account-footer) .ai-assistant-launcher.ant-float-btn:hover .ant-float-btn-icon,
+  body:has(.role-shell.app-shell .role-account-footer) .ai-assistant-launcher.ant-float-btn[aria-expanded='true'] .ant-float-btn-icon {
+    color: var(--on-primary);
+  }
+  body:has(.role-shell.app-shell .role-account-footer) .ai-assistant-launcher.ant-float-btn:focus-visible {
+    outline: 2px solid var(--sidebar-text);
+    outline-offset: 2px;
+  }
+  body:has(.role-shell.app-shell) .emu-ai-panel {
+    top: auto;
+    right: auto;
+    bottom: 24px;
+    left: 280px;
+    height: min(560px, calc(100dvh - 48px));
+  }
+}
+@media (max-width: 991px) {
+  body:has(.role-shell.app-shell .role-ai-slot) .ai-assistant-launcher.ant-float-btn {
+    --ant-float-btn-size: 44px;
+    inset: 8px 160px auto auto;
+    width: 44px;
+    height: 44px;
+    min-height: 44px;
+    padding: 0;
+    gap: 0;
+    border-radius: 999px;
+    box-shadow: none;
+  }
+  body:has(.role-shell.app-shell .role-ai-slot) .ai-assistant-launcher.ant-float-btn .ant-float-btn-content,
+  body:has(.role-shell.app-shell .role-ai-slot) .ai-assistant-launcher.ant-float-btn .ai-launcher-label {
+    display: none;
+  }
+  body:has(.role-shell.app-shell .role-ai-slot) .ai-assistant-launcher.ant-float-btn:focus-visible {
+    outline: 2px solid var(--sidebar-text);
+    outline-offset: 2px;
+  }
+}
+@media (min-width: 601px) and (max-width: 991px) {
+  body:has(.role-shell.app-shell .role-ai-slot) .emu-ai-panel {
+    top: 68px;
+    right: 16px;
+    bottom: auto;
+    height: min(560px, calc(100dvh - 84px));
+  }
+}

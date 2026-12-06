@@ -36,6 +36,20 @@ corepack pnpm --dir backend db:verify
 
 Initializer từ chối `NODE_ENV=production` và từ chối database không rỗng nếu không có `--allow-destructive`. Không dùng flag đó để nâng cấp. Demo seed là tùy chọn phát triển: `corepack pnpm --dir backend db:initialize --demo` trên database rỗng với `NODE_ENV=development`; tài khoản/mã trong demo không phải dữ liệu vận hành.
 
+`db:initialize --demo` và `db:seed:demo` dùng registry Sepolia trong `EVM_*` để xếp hàng phát hành license mẫu; worker dùng relayer và Sepolia ETH khi xử lý hàng đợi. Dùng CLI để tạo demo vì command được thêm trong cùng transaction với license. Dùng database và relayer phát triển riêng cho demo.
+
+Với dữ liệu demo cũ `emukey-root-demo-v1`, dừng worker trước khi chạy entrypoint dưới đây từ thư mục gốc. Account PostgreSQL của container cần quyền sở hữu bảng `chain_events` và `chain_commands`. Dry run thử các thay đổi trong transaction rồi rollback. Kiểm tra từng license, số dư relayer và ước tính phí ở output trước khi thêm `--apply`.
+
+```powershell
+docker compose build api worker
+docker compose stop worker
+docker compose run --rm --no-deps api node dist/entrypoints/database/reissue-seed-licenses.js
+docker compose run --rm --no-deps api node dist/entrypoints/database/reissue-seed-licenses.js --apply
+docker compose up -d --no-deps api worker
+```
+
+Sau khi apply, khởi động worker để xử lý command mới. License đã hết hạn giữ kỳ hạn gốc, mang `status_reason=SEED_LICENSE_EXPIRED_NOT_ISSUED` và có command `ABANDONED`. Trạng thái license vẫn là `PENDING_ONCHAIN` vì schema yêu cầu bằng chứng canonical cho các trạng thái đã cấp, kể cả `EXPIRED`.
+
 ## Database có dữ liệu và thay đổi cấu trúc
 
 Không chạy `db:initialize` hoặc `db:reset` để nâng cấp database cần giữ dữ liệu. Trước khi nâng cấp cần xác định schema nguồn thực tế, chuẩn bị SQL tăng dần có review và cập nhật schema đích duy nhất. Kiểm tra backup/restore trên database disposable, đối chiếu row counts, khóa ngoại, snapshot Terms, key material và outbox; chạy `db:verify`, regression giao dịch và reconcile ở môi trường cô lập. Giữ backup và bản runtime tương ứng để phục hồi; không tự tạo SQL bằng cách so chuỗi schema. Chưa chứng minh các bước này thì chưa được coi là nâng cấp production an toàn.

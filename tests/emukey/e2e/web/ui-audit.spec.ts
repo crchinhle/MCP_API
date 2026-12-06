@@ -91,7 +91,7 @@ test.describe('overlay regressions', () => {
       const pending = new Promise<void>((resolve) => { release = resolve; });
       await page.route('**/api/v1/provider/license-deliveries/audit-delivery/retry', async (route) => { await pending; await route.fulfill({ status: 503, json: {} }); });
       try {
-        await page.goto('/provider/operations?tab=integration');
+        await page.goto('/provider/integration');
         await page.getByRole('button', { name: 'Gửi lại', exact: true }).click();
         const dialog = page.getByRole('dialog', { name: 'Gửi lại bản quyền', exact: true });
         await dialog.getByRole('textbox').fill('Kiểm thử gửi lại');
@@ -337,7 +337,7 @@ test('customer shopping navigation stays selected on authenticated catalog alias
   await fixture(page, 'CUSTOMER');
   await page.goto('/buyer/products');
   await expect(page.getByRole('heading', { name: 'Danh mục phần mềm', exact: true })).toBeVisible();
-  await expect(page.getByRole('navigation', { name: 'Điều hướng khách hàng', exact: true }).getByRole('link', { name: 'Mua sắm' })).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByRole('navigation', { name: 'Điều hướng khách hàng', exact: true }).getByRole('link', { name: 'Sản phẩm' })).toHaveAttribute('aria-current', 'page');
 });
 
 test('buyer overview has a visible main heading and a working skip destination', async ({ page }) => {

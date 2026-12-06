@@ -1,6 +1,6 @@
 import { AppstoreOutlined, LogoutOutlined, MenuOutlined, UserOutlined } from '@ant-design/icons';
 import { Button, Dropdown, type MenuProps } from 'antd';
-import { Link, NavLink, useLocation, useMatch, useNavigate } from 'react-router-dom';
+import { NavLink, useLocation, useMatch, useNavigate } from 'react-router-dom';
 import { useEffect, useRef, useState } from 'react';
 
 import { roleHomePath, roleSettingsPath } from '../../domain/workspace';
@@ -221,10 +221,22 @@ export function SiteHeader({ skipTargetId = 'main-content' }: { readonly skipTar
               Đóng menu
             </Button>
             <nav aria-label="Điều hướng chính trên thiết bị di động">
-              <Link to="/">Trang chủ</Link>
-              <Link to="/catalog">Sản phẩm</Link>
-              <Link to="/verify">Xác minh</Link>
-              <Link to="/help">Tài liệu</Link>
+              <NavLink className={({ isActive }) => (isActive ? 'active' : '')} end to="/">
+                Trang chủ
+              </NavLink>
+              <NavLink
+                aria-current={publicCatalogMatch || customerCatalogMatch ? 'page' : undefined}
+                className={({ isActive }) => (isActive || publicCatalogMatch || customerCatalogMatch ? 'active' : '')}
+                to="/catalog"
+              >
+                Sản phẩm
+              </NavLink>
+              <NavLink className={({ isActive }) => (isActive ? 'active' : '')} to="/verify">
+                Xác minh
+              </NavLink>
+              <NavLink className={({ isActive }) => (isActive ? 'active' : '')} to="/help">
+                Tài liệu
+              </NavLink>
             </nav>
             <div className="mobile-menu-actions">
               {user ? (
@@ -235,7 +247,7 @@ export function SiteHeader({ skipTargetId = 'main-content' }: { readonly skipTar
                   <Button onClick={() => { setMenuOpen(false); void navigate(roleSettingsPath(user.role)); }}>
                     Hồ sơ cá nhân
                   </Button>
-                  <Button type="primary" danger onClick={() => void auth?.logout()}>
+                  <Button danger onClick={() => void auth?.logout()}>
                     Đăng xuất
                   </Button>
                 </div>

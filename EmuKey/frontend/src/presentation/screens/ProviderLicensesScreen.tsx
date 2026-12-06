@@ -1,16 +1,14 @@
 import {
   Alert,
   Button,
-  Empty,
+  Checkbox,
   Input,
   Modal,
   Pagination,
   Select,
-  Skeleton,
   Table,
   Tooltip,
 } from 'antd';
-import { SearchOutlined } from '@ant-design/icons';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
@@ -30,12 +28,19 @@ import {
 } from '../../application/licenses/licenseQueries';
 import {
   PageHeader,
+  DataTableFrame,
+  EmptyState,
+  ErrorState,
+  FilterBar,
+  LoadingState,
+  Section,
   useDebouncedValue,
 } from '../components/WorkspacePrimitives';
 import {
   ProviderLicenseActions,
   ProviderLicenseId,
   ProviderLicenseStatus,
+  ProviderLicenseStatusNote,
 } from '../components/ProviderLicenseSummary';
 import { ProviderLicenseDetailsDrawer } from '../components/ProviderLicenseDetailsDrawer';
 import { paginationTextControls } from '../theme';
@@ -82,6 +87,15 @@ const targetStatuses = {
   RESUME_LICENSE: 'ACTIVE',
   REVOKE_LICENSE: 'REVOKED',
 };
+
+function formatActionTimestamp(date: Date): string {
+  const hh = String(date.getHours()).padStart(2, '0');
+  const min = String(date.getMinutes()).padStart(2, '0');
+  const dd = String(date.getDate()).padStart(2, '0');
+  const mm = String(date.getMonth() + 1).padStart(2, '0');
+  const yyyy = date.getFullYear();
+  return `${hh}:${min} ${dd}/${mm}/${yyyy}`;
+}
 
 export function ProviderLicensesScreen() {
   const licenses = useProviderLicenses();
@@ -173,6 +187,8 @@ export function ProviderLicensesScreen() {
     (license) => license.id === selected?.licenseId,
   );
   const [reason, setReason] = useState('');
+  const [confirmedChecked, setConfirmedChecked] = useState(false);
+  const [openedAt, setOpenedAt] = useState('');
   const [mutationError, setMutationError] = useState('');
   const [command, setCommand] = useState<{
     commandId: string;
@@ -211,6 +227,9 @@ export function ProviderLicensesScreen() {
       void queryClient.invalidateQueries({
         queryKey: ['licenses', 'provider'],
       });
+      void queryClient.invalidateQueries({
+        queryKey: ['licenses', 'lifecycle-history', command.licenseId],
+      });
     }
     if (projectionUpdated) return;
     const timer = window.setInterval(() => {
@@ -231,16 +250,18 @@ export function ProviderLicensesScreen() {
     )
       return;
     setReason('');
+    setConfirmedChecked(false);
+    setOpenedAt(formatActionTimestamp(new Date()));
     setMutationError('');
     setSelected({ licenseId: license.id, action });
   };
-  const validReason =
-    selected?.action === 'RESUME_LICENSE' || reason.trim().length >= 3;
+  const validReason = reason.trim().length >= 3 && reason.trim().length <= 500;
   const run = () => {
     if (
       !selected ||
       !selectedLicense ||
       !validReason ||
+      !confirmedChecked ||
       sending.current ||
       disabledFor(selected.licenseId) ||
       !providerLicenseActions(selectedLicense).includes(selected.action)
@@ -254,7 +275,8 @@ export function ProviderLicensesScreen() {
       {
         licenseId: current.licenseId,
         command: current.action,
-        ...(note ? { reason: note } : {}),
+        reason: note,
+        confirmed: true,
       },
       {
         onSuccess: (result) => {
@@ -265,6 +287,7 @@ export function ProviderLicensesScreen() {
           });
           setSelected(null);
           setReason('');
+          setConfirmedChecked(false);
         },
         onError: (cause) =>
           setMutationError(
@@ -281,7 +304,11 @@ export function ProviderLicensesScreen() {
   };
   const renderActions = (license: LicenseProjectionDto) => (
     <div className="provider-license-actions">
-      <Button type="link" onClick={() => setDetailId(license.id)}>
+      <Button
+        size="small"
+        onClick={() => setDetailId(license.id)}
+        aria-describedby={`provider-license-product-${license.id}`}
+      >
         Xem chi tiết
       </Button>
       <ProviderLicenseActions
@@ -296,6 +323,7 @@ export function ProviderLicensesScreen() {
     <div className="provider-license-cell">
       <button
         type="button"
+        id={`provider-license-product-${license.id}`}
         className="provider-license-product"
         onClick={() => setDetailId(license.id)}
       >
@@ -324,9 +352,14 @@ export function ProviderLicensesScreen() {
       ? activation?.keyVersion === license.keyVersion ? activation.activeDevices : null
       : license.activeDeviceCount;
     return (
-    <Tooltip title="Số thiết bị đang sử dụng / hạn mức thiết bị">
-      <span className="provider-license-devices">
-        {active == null ? 'Chưa xác định' : `${active}/${license.maxActiveDevices}`}
+    <Tooltip title={active == null ? `Số thiết bị đang sử dụng: Chưa xác định / hạn mức thiết bị: ${license.maxActiveDevices}` : 'Số thiết bị đang sử dụng / hạn mức thiết bị'}>
+      <span className="provider-license-devices" aria-label={active == null ? `Chưa xác định / ${license.maxActiveDevices} thiết bị` : undefined} tabIndex={active == null ? 0 : undefined}>
+        {active == null ? (
+          <>
+            <span>—/{license.maxActiveDevices}</span>
+            <span className="provider-license-device-unknown">Chưa xác định</span>
+          </>
+        ) : `${active}/${license.maxActiveDevices}`}
       </span>
     </Tooltip>
     );
@@ -340,15 +373,16 @@ export function ProviderLicensesScreen() {
     : '';
 
   return (
-    <div className="provider-licenses-screen">
+    <div className="provider-licenses-screen provider-workspace">
       {licenses.isSuccess && detailId && !detail ? <Alert showIcon type="warning" title="Không tìm thấy bản quyền trong danh sách của bạn." action={<Button onClick={() => setDetailId(null)}>Đóng</Button>} /> : null}
       <PageHeader
         title="Bản quyền"
+        description="Theo dõi trạng thái, thiết bị và thao tác trên các bản quyền đã phát hành."
       />
-      <div className="provider-license-toolbar">
-        <Input
+      <Section title="Danh sách bản quyền">
+      <FilterBar className="provider-license-toolbar" ariaLabel="Bộ lọc bản quyền">
+        <Input.Search
           className="provider-license-search"
-          prefix={<SearchOutlined />}
           aria-label="Tìm bản quyền"
           placeholder="Tìm tên sản phẩm hoặc mã bản quyền"
           allowClear
@@ -391,22 +425,26 @@ export function ProviderLicensesScreen() {
           <Select aria-label="Lọc sản phẩm" value={product} onChange={value => setFilter('product', value)}
             options={[{ value: '', label: 'Tất cả sản phẩm' }, ...providerFilters('productId', 'productName')]} />
         </details>
-      </div>
-      {!licenses.isPending && !licenses.isError ? (
-        <p className="provider-license-results" role="status">
-          {rows.length} bản quyền
-          {rows.some((license) => license.status === 'PENDING_ONCHAIN')
-            ? ` · ${rows.filter((license) => license.status === 'PENDING_ONCHAIN').length} đang phát hành`
-            : ''}
-        </p>
+      </FilterBar>
+      {(!licenses.isPending && !licenses.isError) || (!licenses.isError && delivered.length > 0) ? (
+        <div className="provider-license-summary-bar">
+          {!licenses.isPending && !licenses.isError ? (
+            <p className="provider-license-results provider-license-results--primary" role="status">
+              {rows.length} bản quyền
+              {rows.some((license) => license.status === 'PENDING_ONCHAIN')
+                ? ` · ${rows.filter((license) => license.status === 'PENDING_ONCHAIN').length} đang phát hành`
+                : ''}
+            </p>
+          ) : null}
+          {!licenses.isError && delivered.length > 0 && (
+            <p className="provider-license-results provider-license-results--secondary" role="status">
+              {activationLoading && !activationRows ? 'Đang đọc trạng thái kích hoạt'
+                : unknown > 0 ? `${confirmed} khóa đã xác nhận từng kích hoạt · ${unknown} khóa chưa xác định`
+                  : `${confirmed}/${delivered.length} khóa đã từng kích hoạt`}
+            </p>
+          )}
+        </div>
       ) : null}
-      {!licenses.isError && delivered.length > 0 && (
-        <p className="provider-license-results" role="status">
-          {activationLoading && !activationRows ? 'Đang đọc trạng thái kích hoạt'
-            : unknown > 0 ? `${confirmed} khóa đã xác nhận từng kích hoạt · ${unknown} khóa chưa xác định`
-              : `${confirmed}/${delivered.length} khóa đã từng kích hoạt`}
-        </p>
-      )}
       {command ? (
         <Alert
           className="provider-license-command"
@@ -448,9 +486,8 @@ export function ProviderLicensesScreen() {
         />
       ) : null}
       {commandStatus.isError ? (
-        <Alert
-          showIcon
-          type="error"
+        <ErrorState
+          message=""
           title="Không thể tải trạng thái yêu cầu"
           action={
             <Button
@@ -463,113 +500,101 @@ export function ProviderLicensesScreen() {
         />
       ) : null}
       {licenses.isPending ? (
-        <div
-          className="provider-license-skeleton"
-          role="status"
-          aria-label="Đang tải danh sách bản quyền"
-          aria-busy="true"
-        >
-          {Array.from({ length: 5 }, (_, index) => (
-            <div className="provider-license-skeleton-row" key={index}>
-              {Array.from({ length: isMobile ? 1 : 5 }, (_, cell) => (
-                <Skeleton
-                  key={cell}
-                  active
-                  title={false}
-                  paragraph={{ rows: 2 }}
-                />
-              ))}
-            </div>
-          ))}
-        </div>
+        <LoadingState variant={isMobile ? 'list' : 'table'} label="Đang tải danh sách bản quyền" rows={5} />
       ) : licenses.isError ? (
-        <Alert
-          showIcon
-          type="error"
-          title="Không thể tải danh sách bản quyền"
-          action={
-            <Button
-              loading={licenses.isFetching}
-              onClick={() => void licenses.refetch()}
-            >
-              Thử lại
-            </Button>
-          }
-        />
+        <ErrorState title="Không thể tải danh sách bản quyền" message="Thử lại để xem danh sách bản quyền của bạn."
+          action={<Button loading={licenses.isFetching} onClick={() => void licenses.refetch()}>Thử lại</Button>} />
       ) : !rows.length ? (
-        <div className="provider-license-empty">
-          <Empty
-            description={
-              <>
-                <strong>
-                  {licenses.data?.length
-                    ? 'Không tìm thấy bản quyền phù hợp'
-                    : 'Chưa có bản quyền nào được phát hành'}
-                </strong>
-                <p>
-                  {licenses.data?.length
-                    ? 'Thử thay đổi từ khóa hoặc bộ lọc.'
-                    : 'Các bản quyền sẽ xuất hiện tại đây khi khách hàng hoàn tất quy trình mua và hệ thống ghi nhận dữ liệu phát hành.'}
-                </p>
-              </>
-            }
-          />
-          {search || status || finality ? (
-            <Button onClick={clearFilters}>Xóa bộ lọc</Button>
-          ) : null}
-        </div>
+        <EmptyState title={licenses.data?.length ? 'Không tìm thấy bản quyền phù hợp' : 'Chưa có bản quyền nào được phát hành'}
+          description={licenses.data?.length ? 'Thử thay đổi từ khóa hoặc bộ lọc.' : 'Các bản quyền sẽ xuất hiện tại đây khi khách hàng hoàn tất quy trình mua và hệ thống ghi nhận dữ liệu phát hành.'}
+          action={search || status || finality || customer || product ? <Button onClick={clearFilters}>Xóa bộ lọc</Button> : undefined} />
       ) : (
         <>
           {isMobile ? (
             <ul className="provider-license-mobile-list">
               {rows.slice((page - 1) * 10, page * 10).map((license) => (
                 <li key={license.id}>
-                  {identity(license)}
-                  <ProviderLicenseStatus license={license} />
-                  {plan(license)}
-                  <div>Thiết bị: {devices(license)}</div>
+                  <div className="provider-card-head">
+                    <button
+                      type="button"
+                      id={`provider-license-product-${license.id}`}
+                      className="provider-license-product"
+                      onClick={() => setDetailId(license.id)}
+                    >
+                      {license.productName}
+                    </button>
+                    <ProviderLicenseStatus license={license} secondary={false} />
+                  </div>
+                  <div className="provider-license-card-sub">
+                    {license.customerName ? <span className="provider-license-meta">{license.customerName}</span> : null}
+                    <ProviderLicenseId value={license.publicLicenseId} />
+                    <ProviderLicenseStatusNote license={license} />
+                  </div>
+                  <dl className="provider-card-grid">
+                    <div>
+                      <dt>Gói</dt>
+                      <dd>
+                        {license.plan.name}{' '}
+                        <span className="provider-license-meta">v{license.plan.version}</span>
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>Hết hạn</dt>
+                      <dd>
+                        {Number.isFinite(Date.parse(license.expiresAt))
+                          ? <span className="provider-nowrap">{providerLicenseDate(license.expiresAt)}</span>
+                          : 'Chưa có thông tin'}
+                      </dd>
+                    </div>
+                    <div className="provider-card-grid-full">
+                      <dt>Thiết bị</dt>
+                      <dd>{devices(license)}</dd>
+                    </div>
+                  </dl>
                   {renderActions(license)}
                 </li>
               ))}
             </ul>
           ) : (
+            <DataTableFrame ariaLabel="Bảng bản quyền">
             <Table<LicenseProjectionDto>
               className="provider-license-table"
               rowKey="id"
               tableLayout="fixed"
-              scroll={{ x: 860 }}
+              scroll={{ x: 802 }}
               pagination={false}
               dataSource={rows.slice((page - 1) * 10, page * 10)}
               columns={[
                 {
                   title: 'Sản phẩm / mã bản quyền',
-                  width: '30%',
+                  width: 176,
                   render: (_, license) => identity(license),
                 },
                 {
                   title: 'Gói cấp phép',
-                  width: '20%',
+                  width: 124,
                   render: (_, license) => plan(license),
                 },
                 {
                   title: 'Trạng thái',
-                  width: '24%',
+                  width: 160,
                   render: (_, license) => (
                     <ProviderLicenseStatus license={license} />
                   ),
                 },
                 {
                   title: 'Thiết bị',
-                  width: '10%',
+                  width: 102,
                   render: (_, license) => devices(license),
                 },
                 {
-                  title: 'Thao tác',
-                  width: 164,
+                  title: 'Hành động',
+                  width: 240,
                   render: (_, license) => renderActions(license),
                 },
               ]}
             />
+            </DataTableFrame>
           )}
           <Pagination
             className="provider-license-pagination"
@@ -583,6 +608,7 @@ export function ProviderLicensesScreen() {
           />
         </>
       )}
+      </Section>
       <ProviderLicenseDetailsDrawer
         fullScreen={isMobile}
         license={detail}
@@ -615,6 +641,7 @@ export function ProviderLicensesScreen() {
           danger: selected?.action === 'REVOKE_LICENSE',
           disabled:
             !validReason ||
+            !confirmedChecked ||
             lifecycle.isPending ||
             !selectedLicense ||
             Boolean(selected && disabledFor(selected.licenseId)),
@@ -625,6 +652,8 @@ export function ProviderLicensesScreen() {
         onCancel={() => {
           if (!lifecycle.isPending) {
             setSelected(null);
+            setReason('');
+            setConfirmedChecked(false);
             setMutationError('');
           }
         }}
@@ -640,12 +669,14 @@ export function ProviderLicensesScreen() {
           </p>
           <strong>{selectedLicense?.productName}</strong>
           <code>{selectedLicense?.publicLicenseId}</code>
+          <p className="provider-license-meta">
+            Thời điểm: hiện tại – {openedAt}
+          </p>
           {mutationError ? (
-            <Alert showIcon type="error" title={mutationError} />
+            <ErrorState message="" title={mutationError} />
           ) : null}
           <label htmlFor="provider-license-reason">
             Lý do {actionLabel}
-            {selected?.action === 'RESUME_LICENSE' ? ' (không bắt buộc)' : ''}
           </label>
           <Input.TextArea
             id="provider-license-reason"
@@ -653,16 +684,24 @@ export function ProviderLicensesScreen() {
             value={reason}
             onChange={(event) => setReason(event.target.value)}
             rows={3}
+            showCount
+            maxLength={500}
             aria-describedby="provider-license-reason-help"
           />
           <span
             id="provider-license-reason-help"
             className="provider-license-meta"
           >
-            {selected?.action === 'RESUME_LICENSE'
-              ? 'Bạn có thể bổ sung lý do cho yêu cầu này.'
-              : 'Nhập lý do có ít nhất 3 ký tự.'}
+            Nhập lý do có ít nhất 3 ký tự (tối đa 500 ký tự).
           </span>
+          <Checkbox
+            checked={confirmedChecked}
+            disabled={lifecycle.isPending}
+            onChange={(event) => setConfirmedChecked(event.target.checked)}
+          >
+            Tôi xác nhận {actionLabel} bản quyền {selectedLicense?.publicLicenseId ?? ''}
+            {selectedLicense?.customerName ? ` của khách hàng ${selectedLicense.customerName}` : ''} và hiểu thao tác này có hiệu lực ngay.
+          </Checkbox>
         </div>
       </Modal>
     </div>

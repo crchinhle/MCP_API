@@ -11,7 +11,7 @@ export function computeInitials(name: string): string {
 
 /**
  * User account avatar: dynamic initials rendered with the system sans-serif
- * font (IBM Plex Sans). Never uses script/calligraphy typography.
+ * font (Inter Variable). Never uses script/calligraphy typography.
  */
 export function UserAvatar({ name }: { readonly name: string }) {
   const initials = computeInitials(name);

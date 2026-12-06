@@ -83,6 +83,8 @@ async function runAudit() {
     { name: 'desktop', width: 1440, height: 900 },
     { name: 'tablet', width: 768, height: 1024 },
     { name: 'mobile', width: 390, height: 844 },
+    // Opt-in only (--viewports desktop,mobile375): UI redesign v2 reviews 375px.
+    { name: 'mobile375', width: 375, height: 812 },
   ].filter((viewport) => auditArg('--viewports', 'desktop,tablet,mobile').split(',').includes(viewport.name));
   const roles = auditArg('--roles', 'GUEST,CUSTOMER,PROVIDER_ADMIN,SUPPORT_STAFF,SYSTEM_ADMIN').split(',');
   const browser = await chromium.launch();

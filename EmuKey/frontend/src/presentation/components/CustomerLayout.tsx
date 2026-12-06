@@ -1,22 +1,43 @@
-import { Link, Outlet, useLocation } from 'react-router-dom';
-import { SiteHeader } from './SiteHeader';
+import {
+  AppstoreOutlined,
+  ArrowRightOutlined,
+  CustomerServiceOutlined,
+  DashboardOutlined,
+  KeyOutlined,
+  ShoppingCartOutlined,
+} from '@ant-design/icons';
+import { useEffect, useState } from 'react';
+import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
 
-function CustomerNavigation() {
+import { useProducts } from '../../application/catalog/catalogQueries';
+import { AppShell, type AppShellNavItem } from './AppShell';
+import { CatalogSearchBox } from './CatalogSearchBox';
+
+const buyerNavDefinitions = [
+  { label: 'Tổng quan', to: '/buyer', end: true, icon: <DashboardOutlined aria-hidden="true" /> },
+  { label: 'Sản phẩm', to: '/buyer/products', icon: <AppstoreOutlined aria-hidden="true" /> },
+  { label: 'Đơn hàng', to: '/buyer/orders', icon: <ShoppingCartOutlined aria-hidden="true" /> },
+  { label: 'Bản quyền', to: '/buyer/licenses', icon: <KeyOutlined aria-hidden="true" /> },
+  { label: 'Hỗ trợ', to: '/buyer/support', icon: <CustomerServiceOutlined aria-hidden="true" /> },
+] as const;
+
+export function CustomerLayout() {
   const location = useLocation();
-  const items = [
-    { label: 'Tổng quan', to: '/buyer', end: true },
-    { label: 'Mua sắm', to: '/catalog' },
-    { label: 'Đơn hàng', to: '/buyer/orders' },
-    { label: 'Bản quyền', to: '/buyer/licenses' },
-    { label: 'Hỗ trợ', to: '/buyer/support' },
-  ];
+  const navigate = useNavigate();
+  const [searchText, setSearchText] = useState('');
+  const onCatalog = ['/catalog', '/products', '/buyer/products'].includes(
+    location.pathname.replace(/\/$/, ''),
+  );
+  const { data: searchProducts = [] } = useProducts(!onCatalog && Boolean(searchText.trim()));
+
+  useEffect(() => {
+    setSearchText('');
+  }, [location.pathname]);
 
   const isItemActive = (to: string, end?: boolean) => {
     if (end) return location.pathname === to;
-    if (to === '/catalog') {
+    if (to === '/buyer/products') {
       return (
-        location.pathname === '/catalog' ||
-        location.pathname === '/products' ||
         location.pathname.startsWith('/buyer/products') ||
         location.pathname === '/buyer/checkout'
       );
@@ -24,31 +45,57 @@ function CustomerNavigation() {
     return location.pathname.startsWith(to);
   };
 
-  return (
-    <nav aria-label="Điều hướng khách hàng" className="customer-navigation">
-      {items.map((item) => {
-        const active = isItemActive(item.to, item.end);
-        return (
-          <Link
-            className={active ? 'active' : ''}
-            aria-current={active ? 'page' : undefined}
-            key={item.to}
-            to={item.to}
-          >
-            {item.label}
-          </Link>
-        );
-      })}
-    </nav>
-  );
-}
+  const navItems: AppShellNavItem[] = buyerNavDefinitions.map((item) => ({
+    label: item.label,
+    to: item.to,
+    icon: item.icon,
+    active: isItemActive(item.to, 'end' in item ? item.end : undefined),
+  }));
 
-export function CustomerLayout() {
-  return (
-    <div className="page-shell customer-layout">
-      <SiteHeader skipTargetId="customer-content" />
-      <CustomerNavigation />
-      <div id="customer-content" tabIndex={-1}><Outlet /></div>
+  const topBar = (
+    <div className="buyer-shell-topbar">
+      <div className="buyer-shell-topbar-inner">
+        {!onCatalog ? (
+          <CatalogSearchBox
+            className="buyer-shell-search"
+            key={location.pathname}
+            label="Tìm kiếm cửa hàng"
+            placeholder="Tìm phần mềm"
+            products={searchProducts}
+            value={searchText}
+            onChange={setSearchText}
+            onSubmit={() => {
+              const query = searchText.trim();
+              void navigate(
+                query
+                  ? `/buyer/products?${new URLSearchParams({ q: query })}`
+                  : '/buyer/products',
+              );
+            }}
+            onSelect={(id) => void navigate(`/buyer/products/id/${encodeURIComponent(id)}`)}
+          />
+        ) : (
+          <span className="buyer-shell-topbar-spacer" />
+        )}
+        <Link className="buyer-topbar-public-link" to="/">
+          <span>Trang công khai</span>
+          <ArrowRightOutlined aria-hidden="true" />
+        </Link>
+      </div>
     </div>
+  );
+
+  return (
+    <AppShell
+      role="CUSTOMER"
+      zoneLabel="Khu vực người mua"
+      navAriaLabel="Điều hướng khách hàng"
+      items={navItems}
+      mainId="customer-content"
+      shellClassName="role-shell--customer customer-layout"
+      topBar={topBar}
+    >
+      <Outlet />
+    </AppShell>
   );
 }

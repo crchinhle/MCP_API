@@ -1,5 +1,5 @@
-import { Alert, Button, Empty, Input, Modal, Select, Space, Table } from 'antd';
-import { PageLoading } from './WorkspacePrimitives';
+import { Button, Input, Modal, Select, Space, Table } from 'antd';
+import { CodeValue, DataTableFrame, EmptyState, ErrorState, FilterBar, LoadingState, Section, StatusChip } from './WorkspacePrimitives';
 import { useState } from 'react';
 import type { ProviderDeliveryViewDto } from '../../infrastructure/api/generated';
 import {
@@ -30,9 +30,8 @@ export function ProviderDeliveryPanel({
   const deliveries = useProviderDeliveries(scope, status, page);
   const retry = useRetryProviderDelivery(scope);
   return (
-    <section aria-label="Bàn giao bản quyền">
-      <h2>Bàn giao bản quyền</h2>
-      <Space wrap>
+    <Section className="provider-delivery-panel" ariaLabel="Bàn giao bản quyền" title="Bàn giao bản quyền">
+      <FilterBar ariaLabel="Bộ lọc bàn giao">
         <Select
           aria-label="Trạng thái bàn giao"
           value={status}
@@ -51,35 +50,45 @@ export function ProviderDeliveryPanel({
         <Button onClick={() => void deliveries.refetch()}>
           Tải lại bàn giao
         </Button>
-      </Space>
+      </FilterBar>
       {deliveries.isError ? (
-        <Alert type="error" title="Không thể tải lịch sử bàn giao" />
+        <ErrorState title="Không thể tải lịch sử bàn giao" message="" />
       ) : null}
-      {deliveries.isPending ? <PageLoading label="Đang tải lịch sử bàn giao" /> : !deliveries.isError && !deliveries.data?.length ? (
-        <Empty description="Chưa có bản quyền bàn giao." />
-      ) : !deliveries.isError ? <Table<ProviderDeliveryViewDto>
+      {deliveries.isPending ? <LoadingState variant="table" label="Đang tải lịch sử bàn giao" /> : !deliveries.isError && !deliveries.data?.length ? (
+        <EmptyState
+          title="Chưa có bản quyền bàn giao."
+          description={scope === 'provider'
+            ? 'Bản quyền sẽ xuất hiện tại đây sau khi khách hàng thanh toán và EmuKey gửi mã đến máy chủ của bạn.'
+            : 'Bản quyền sẽ xuất hiện tại đây khi hệ thống gửi mã đến nhà cung cấp.'}
+          action={(
+            <Button loading={deliveries.isFetching} onClick={() => void deliveries.refetch()}>
+              Tải lại danh sách
+            </Button>
+          )}
+        />
+      ) : !deliveries.isError ? <DataTableFrame ariaLabel="Lịch sử bàn giao"><Table<ProviderDeliveryViewDto>
         rowKey="id"
         loading={deliveries.isPending}
         dataSource={deliveries.data ?? []}
         pagination={false}
-        scroll={{ x: 720 }}
+        scroll={{ x: 1100 }}
         locale={{ emptyText: 'Chưa có bản quyền bàn giao.' }}
         columns={[
-          { title: 'Bản quyền', dataIndex: 'licenseId', ellipsis: true },
-          { title: 'Phiên bản', dataIndex: 'revision' },
+          { title: 'Bản quyền', dataIndex: 'licenseId', width: 220, render: (value: string) => <CodeValue value={value} /> },
+          { title: 'Phiên bản', dataIndex: 'revision', align: 'right' },
           {
             title: 'Trạng thái',
             dataIndex: 'status',
-            render: (value: string) => providerDeliveryLabels[value] ?? value,
+            render: (value: string) => <StatusChip tone={value === 'DELIVERED' ? 'success' : value === 'FAILED' ? 'error' : 'warning'}>{providerDeliveryLabels[value] ?? value}</StatusChip>,
           },
-          { title: 'Lần gửi', dataIndex: 'attemptCount' },
+          { title: 'Lần gửi', dataIndex: 'attemptCount', align: 'right' },
           { title: 'Mã lỗi', dataIndex: 'lastErrorCode', render: (value: string | null) =>
-            value && value !== 'MANUAL_RETRY' ? <code>{value}</code> : '—' },
+            value && value !== 'MANUAL_RETRY' ? <CodeValue value={value} copyable={false} /> : '—' },
           {
             title: 'Nhà cung cấp đã nhận',
             dataIndex: 'acceptedAt',
             render: (value: string | null) =>
-              value ? new Date(value).toLocaleString('vi-VN') : 'Chưa xác nhận',
+              value ? <time className="provider-nowrap">{new Date(value).toLocaleString('vi-VN')}</time> : 'Chưa xác nhận',
           },
           {
             title: 'Thao tác',
@@ -97,8 +106,8 @@ export function ProviderDeliveryPanel({
               ) : null,
           },
         ]}
-      /> : null}
-      {!deliveries.isError && (page > 0 || Boolean(deliveries.data?.length)) ? <Space>
+      /></DataTableFrame> : null}
+      {!deliveries.isError && (page > 0 || Boolean(deliveries.data?.length)) ? <Space className="provider-delivery-pagination" wrap>
         <Button disabled={page === 0} onClick={() => setPage(page - 1)}>
           Trang trước
         </Button>
@@ -143,12 +152,12 @@ export function ProviderDeliveryPanel({
           maxLength={1000}
         />
         {retry.isError ? (
-          <Alert
-            type="error"
+          <ErrorState
+            message=""
             title="Không thể gửi lại. Kiểm tra cấu hình hoặc tải lại trạng thái."
           />
         ) : null}
       </Modal>
-    </section>
+    </Section>
   );
 }

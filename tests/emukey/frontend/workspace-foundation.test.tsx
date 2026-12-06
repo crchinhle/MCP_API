@@ -4,7 +4,8 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AuthProvider } from '../../../EmuKey/frontend/src/application/auth/authContext';
 import { CustomerLayout } from '../../../EmuKey/frontend/src/presentation/components/CustomerLayout';
-import { CopyableId, useDebouncedValue } from '../../../EmuKey/frontend/src/presentation/components/WorkspacePrimitives';
+import { CodeValue, CopyableId, useDebouncedValue } from '../../../EmuKey/frontend/src/presentation/components/WorkspacePrimitives';
+import { ForbiddenPage } from '../../../EmuKey/frontend/src/presentation/components/ForbiddenPage';
 
 import { filterOrders } from '../../../EmuKey/frontend/src/application/workspace/workspaceSelectors';
 import {
@@ -69,8 +70,25 @@ describe('workspace foundation', () => {
         </MemoryRouter>
       </QueryClientProvider>,
     );
-    expect(screen.getByRole('link', { name: 'Mua sắm' }).getAttribute('href')).toBe('/catalog');
+    expect(screen.getByRole('link', { name: 'Sản phẩm' }).getAttribute('href')).toBe('/buyer/products');
     expect(screen.getByRole('link', { name: 'Đơn hàng' }).getAttribute('aria-current')).toBe('page');
+    expect(screen.getByRole('link', { name: 'Tổng quan' }).getAttribute('aria-current')).toBeNull();
+  });
+
+  it('keeps Sản phẩm active on /buyer/checkout in CustomerLayout', () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={['/buyer/checkout']}>
+          <Routes>
+            <Route path="/buyer" element={<CustomerLayout />}>
+              <Route path="checkout" element={<p>Checkout</p>} />
+            </Route>
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(screen.getByRole('link', { name: 'Sản phẩm' }).getAttribute('aria-current')).toBe('page');
     expect(screen.getByRole('link', { name: 'Tổng quan' }).getAttribute('aria-current')).toBeNull();
   });
 
@@ -78,9 +96,12 @@ describe('workspace foundation', () => {
     render(<QueryClientProvider client={new QueryClient()}><AuthProvider skipBootstrap initialUser={{ id: 'account', email: 'actual@example.test', displayName: 'Actual Account', role: config.role, status: 'ACTIVE' }}><MemoryRouter><RoleShell config={config} /></MemoryRouter></AuthProvider></QueryClientProvider>);
     expect(screen.getByText('Actual Account')).toBeTruthy();
     expect(document.querySelector('.role-label')).toBeNull();
-    expect(screen.queryByText(/^(SYSTEM|SUPPORT|NGƯỜI MUA|NHÀ CUNG CẤP|Quản trị hệ thống|Nhà cung cấp)$/)).toBeNull();
-    if (config.role !== 'CUSTOMER') fireEvent.click(screen.getByRole('button', { name: /Mở menu tài khoản/ }));
+    expect(screen.queryByText(/^(SYSTEM|SUPPORT|NGƯỜI MUA|NHÀ CUNG CẤP)$/)).toBeNull();
+    const accountTrigger = screen.getByRole('button', { name: /Mở menu tài khoản/ });
+    expect(accountTrigger.getAttribute('title')).toBe('Actual Account');
+    fireEvent.click(accountTrigger);
     expect(await screen.findByText('actual@example.test')).toBeTruthy();
+    expect(screen.getAllByText('Actual Account').length).toBeGreaterThanOrEqual(2);
   });
 
   it('does not display a demo identity without a signed-in account', () => {
@@ -113,5 +134,32 @@ describe('workspace foundation', () => {
     expect(screen.getByRole('link', { name: 'Đơn hàng' }).className).toContain(
       'active',
     );
+  });
+
+  it('renders ForbiddenPage inside a main landmark with an h1 heading and recovery links', () => {
+    render(<ForbiddenPage />);
+    expect(screen.getByRole('main')).toBeTruthy();
+    expect(screen.getByRole('heading', { level: 1, name: 'Không có quyền truy cập' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Về trang chủ' }).getAttribute('href')).toBe('/');
+    expect(screen.getByRole('button', { name: 'Quay lại' })).toBeTruthy();
+  });
+
+  it('renders CodeValue with accessible copy control and preserves full value on click', async () => {
+    const previous = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    let copied = '';
+    try {
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: { writeText: async (value: string) => { copied = value; } },
+      });
+      render(<CodeValue value="EMUK-1234-5678-90AB-CDEF" />);
+      const copyButton = screen.getByRole('button', { name: 'Sao chép mã: EMUK-1234-5678-90AB-CDEF' });
+      fireEvent.click(copyButton);
+      expect(await screen.findByText('Đã sao chép')).toBeTruthy();
+      expect(copied).toBe('EMUK-1234-5678-90AB-CDEF');
+    } finally {
+      if (previous) Object.defineProperty(navigator, 'clipboard', previous);
+      else Reflect.deleteProperty(navigator, 'clipboard');
+    }
   });
 });

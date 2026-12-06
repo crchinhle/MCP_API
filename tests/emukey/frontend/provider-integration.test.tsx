@@ -76,7 +76,7 @@ it('shows a single recovery status and offers the new key only after the provide
   } finally {vi.mocked(fetch).mockImplementation(original);}
 });
 
-it.each([false,true])('shows pending provider handoff without device or premature key controls (availability: %s)', async(activationKeyAvailable)=>{
+it.each([false,true])('shows pending provider handoff with a lazy devices tab and no premature key controls (availability: %s)', async(activationKeyAvailable)=>{
   const original=vi.mocked(fetch).getMockImplementation()!;
   const deviceCalls:string[]=[];
   vi.mocked(fetch).mockImplementation(async(input,init)=>{
@@ -93,6 +93,7 @@ it.each([false,true])('shows pending provider handoff without device or prematur
     render(<App initialEntries={['/buyer/licenses']}/>);
     fireEvent.click((await screen.findAllByRole('button',{name:'Chi tiết'}))[0]);
     expect((await screen.findAllByText('Đang bàn giao cho nhà cung cấp')).length).toBeGreaterThan(0);
+    // Provider-managed licenses hide the devices tab while handoff is still pending.
     expect(screen.queryByRole('button',{name:'Thiết bị',exact:true})).toBeNull();
     expect(screen.queryByRole('button',{name:'Nhận mã bản quyền một lần',exact:true})).toBeNull();
     expect(deviceCalls).toEqual([]);
@@ -112,7 +113,9 @@ it('keeps integration credentials out of reads and requires authorization before
   });
   try {
     render(<App initialEntries={['/provider/operations']} />);
-    fireEvent.click(await screen.findByRole('tab',{name:'Tích hợp'}));
+    const integrationLink = await screen.findByRole('link', { name: 'Tích hợp' });
+    expect(integrationLink.getAttribute('href')).toBe('/provider/integration');
+    fireEvent.click(integrationLink);
     fireEvent.change(await screen.findByLabelText('URL nhận bản quyền'),{target:{value:'https://provider.example/receive'}});
     fireEvent.change(screen.getByLabelText('Token kết nối'),{target:{value:'provider-credential-for-testing-only'}});
     expect((screen.getByRole('button',{name:'Lưu cấu hình'}) as HTMLButtonElement).disabled).toBe(true);
@@ -121,4 +124,22 @@ it('keeps integration credentials out of reads and requires authorization before
     await waitFor(()=>expect(saved).toBe(true));
     await waitFor(()=>expect((screen.getByLabelText('Token kết nối') as HTMLInputElement).value).toBe(''));
   } finally {vi.mocked(fetch).mockImplementation(original);}
+});
+
+it('redirects /provider/operations?tab=integration to /provider/integration', async () => {
+  const original = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation(async (input, init) => {
+    if (String(input).endsWith('/provider/integration')) {
+      return Response.json(null);
+    }
+    return original(input, init);
+  });
+  try {
+    render(<App initialEntries={['/provider/operations?tab=integration']} />);
+    expect(await screen.findByRole('heading', { name: 'Tích hợp', exact: true })).toBeTruthy();
+    expect(await screen.findByLabelText('URL nhận bản quyền')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Tích hợp' }).getAttribute('aria-current')).toBe('page');
+  } finally {
+    vi.mocked(fetch).mockImplementation(original);
+  }
 });

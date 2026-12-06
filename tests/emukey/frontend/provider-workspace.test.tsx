@@ -304,9 +304,9 @@ describe('Provider workspace', () => {
 
     expect(await screen.findByRole('heading', { name: 'Bản quyền', exact: true })).toBeTruthy();
     expect(await screen.findByText(/EMU-/)).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: /Thao tác bản quyền/ }));
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Tạm ngưng bản quyền' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Tạm ngưng bản quyền SecureDesk Pro' }));
     fireEvent.change(await screen.findByLabelText('Lý do tạm ngưng'), { target: { value: 'Bảo trì định kỳ' } });
+    fireEvent.click(screen.getByRole('checkbox', { name: /Tôi xác nhận .* và hiểu thao tác này có hiệu lực ngay/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Xác nhận tạm ngưng' }));
     expect(await screen.findByText(/Đang chờ xử lý/)).toBeTruthy();
     await waitFor(() => expect(

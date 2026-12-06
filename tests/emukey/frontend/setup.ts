@@ -202,6 +202,7 @@ vi.stubGlobal(
     if (method === 'GET' && path === '/health/ready') return jsonResponse({ status: 'ok', dependencies: { postgres: 'up', redis: 'up', blockchain: 'up' } });
     if (method === 'GET' && path === '/operations/health/assistance') return jsonResponse({ conversations: { supportActive: 0, waitingSupport: 0 }, notifications: { deadLetter: 0, pending: 0, retryableFailed: 0 } });
     if (method === 'GET' && path === '/operations/blockchain/status') return jsonResponse({ active_without_finality: 0, pending_events: 0, reorged_events: 0, unknown_commands: 0 });
+    if (method === 'GET' && path === '/operations/blockchain/commands') return jsonResponse({ items: [], page: 1, pageSize: 25, hasNextPage: false });
     if (method === 'POST' && path === '/operations/blockchain/reconcile') return jsonResponse({ health: { active_without_finality: 0, pending_events: 0, reorged_events: 0, unknown_commands: 0 }, indexedEvents: 0, processed: true, projection: { commandRepairs: 0, licenseRepairs: 0, remainingMismatches: 0 }, reconciledCommandIds: [] });
     if (path === '/auth/profile' && method === 'PUT') {
       const body = typeof init?.body === 'string' ? JSON.parse(init.body) as Record<string, unknown> : {};
@@ -388,6 +389,7 @@ vi.stubGlobal(
     if (method === 'GET' && path === '/licenses') return jsonResponse([license]);
     if (method === 'GET' && path === `/licenses/${license.id}`) return jsonResponse(license);
     if (method === 'GET' && path === `/licenses/${license.id}/devices`) return jsonResponse([]);
+    if (method === 'GET' && path.startsWith('/licenses/') && path.endsWith('/lifecycle-history')) return jsonResponse([]);
     if (method === 'POST' && path.endsWith('/lifecycle')) return jsonResponse({ commandId: '00000000-0000-4000-8000-000000000902', deviceId: null, licenseId: license.id, status: 'PENDING' }, 201);
     if (method === 'GET' && path === '/commands/00000000-0000-4000-8000-000000000902') {
       return jsonResponse({

@@ -1,10 +1,9 @@
-import { Button, Tabs } from 'antd';
-import { ProviderIntegrationPanel } from '../components/ProviderIntegrationPanel';
+import { Button } from 'antd';
 import { ProviderDeliveryPanel } from '../components/ProviderDeliveryPanel';
 import { useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Navigate, useSearchParams } from 'react-router-dom';
 
-import { PageHeader } from '../components/WorkspacePrimitives';
+import { PageHeader, Section } from '../components/WorkspacePrimitives';
 import { useAuth } from '../../application/auth/authContext';
 import { PaymentReviewPanel } from '../components/PaymentReviewPanel';
 import { PaymentHistorySection } from '../components/PaymentHistorySection';
@@ -14,39 +13,28 @@ export { paymentClassificationLabels, paymentClassificationTone } from '../compo
 export function ProviderOperationsScreen() {
   const isSystem = useAuth().user?.role === 'SYSTEM_ADMIN';
   const [showDeliveries, setShowDeliveries] = useState(false);
-  const [searchParams, setSearchParams] = useSearchParams();
-  const operationsTab = searchParams.get('tab') === 'integration' ? 'integration' : 'payments';
-  const setOperationsTab = (value: string) =>
-    setSearchParams((current) => {
-      const next = new URLSearchParams(current);
-      if (value === 'integration') next.set('tab', 'integration');
-      else next.delete('tab');
-      return next;
-    });
+  const [searchParams] = useSearchParams();
+  if (searchParams.get('tab') === 'integration' || searchParams.get('view') === 'integration') {
+    return <Navigate replace to="/provider/integration" />;
+  }
 
   return (
-    <>
-      <PageHeader title="Thanh toán & đối soát" />
-      {!isSystem ? (
-        <Tabs
-          activeKey={operationsTab}
-          onChange={setOperationsTab}
-          items={[
-            { key: 'payments', label: 'Thanh toán' },
-            { key: 'integration', label: 'Tích hợp' },
-          ]}
-        />
+    <div className="provider-operations-screen provider-workspace">
+      <PageHeader
+        title="Thanh toán & đối soát"
+        description={isSystem
+          ? 'Rà soát giao dịch cần xử lý, bàn giao bản quyền và lịch sử thanh toán.'
+          : 'Đối chiếu giao dịch thanh toán và lịch sử ghi nhận.'}
+      />
+      {isSystem ? <PaymentReviewPanel /> : null}
+      {isSystem ? (
+        <>
+          <Button onClick={() => setShowDeliveries(!showDeliveries)}>Bàn giao bản quyền</Button>
+          {showDeliveries ? <ProviderDeliveryPanel scope="operations" canRetry /> : null}
+        </>
       ) : null}
-      {!isSystem && operationsTab === 'integration' ? <ProviderIntegrationPanel /> : null}
-      <div hidden={!isSystem && operationsTab === 'integration'}>
-        {isSystem ? <PaymentReviewPanel /> : null}
-        {isSystem ? (
-          <>
-            <Button onClick={() => setShowDeliveries(!showDeliveries)}>Bàn giao bản quyền</Button>
-            {showDeliveries ? <ProviderDeliveryPanel scope="operations" canRetry /> : null}
-          </>
-        ) : null}
-        {isSystem ? <h2>Lịch sử thanh toán</h2> : null}
+      {isSystem ? <h2>Lịch sử thanh toán</h2> : null}
+      <Section className="provider-payment-history" title={!isSystem ? 'Lịch sử thanh toán' : undefined}>
         <PaymentHistorySection
           isSystem={isSystem}
           introCopy={
@@ -55,7 +43,7 @@ export function ProviderOperationsScreen() {
               : undefined
           }
         />
-      </div>
-    </>
+      </Section>
+    </div>
   );
 }

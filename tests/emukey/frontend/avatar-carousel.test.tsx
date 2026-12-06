@@ -15,9 +15,11 @@ afterEach(cleanup);
 
 const cssText = readFileSync('src/presentation/styles.css', 'utf8');
 const homeScreenText = readFileSync('src/presentation/screens/PublicHomeScreen.tsx', 'utf8');
+// Redesign v2.1 moved the public home styles out of the screen into the public stylesheet.
+const publicCssText = readFileSync('src/presentation/styles/public.css', 'utf8');
 
 describe('Avatar and brand separation', () => {
-  it('brand wordmark uses IBM Plex Sans and points to public home', () => {
+  it('brand wordmark uses Bricolage Grotesque and points to public home', () => {
     render(
       <MemoryRouter initialEntries={['/']}>
         <Brand />
@@ -26,7 +28,7 @@ describe('Avatar and brand separation', () => {
     const link = screen.getByRole('link', { name: 'Về trang chủ EmuKey' });
     expect(link.getAttribute('href')).toBe('/');
     expect(link.textContent).toContain('EmuKey');
-    expect(cssText.match(/\.brand-wordmark\s*\{([^}]*)\}/)?.[1]).toContain('IBM Plex Sans Variable');
+    expect(cssText.match(/\.brand-wordmark\s*\{([^}]*)\}/)?.[1]).toContain('Bricolage Grotesque Variable');
   });
 
   it('user avatar uses sans-serif and not a script font', () => {
@@ -34,9 +36,9 @@ describe('Avatar and brand separation', () => {
     const initials = screen.getByText('MA');
     expect(initials.className).toContain('user-avatar-initials');
     expect(cssText).toContain('.user-avatar-initials');
-    expect(cssText).toContain("IBM Plex Sans Variable");
     const start = cssText.indexOf('.user-avatar-initials');
     const block = cssText.slice(start, start + 400);
+    expect(block).toContain('Inter Variable');
     expect(block).not.toContain('Great Vibes');
   });
 
@@ -53,29 +55,32 @@ describe('Public Home hero and carousel', () => {
     expect(homeScreenText).toContain('public-home-introduction');
     expect(homeScreenText).toContain('Quy trình cấp phép');
     expect(homeScreenText).toContain('EmuKey là nền tảng');
-    expect(homeScreenText).toContain('align-self: center');
+    expect(publicCssText).toContain('.public-home-introduction {');
     expect(homeScreenText).not.toContain('Bắt đầu cùng EmuKey');
     expect(homeScreenText).not.toContain('public-home-trust-grid');
     expect(homeScreenText).not.toContain('Xem tất cả sản phẩm');
   });
 
   it('hero has compact padding without a large min-height', () => {
-    expect(homeScreenText).toContain('.public-home-hero');
-    const heroStart = homeScreenText.indexOf('.public-home-hero {');
-    const heroEnd = homeScreenText.indexOf('.public-home-featured {');
-    const heroBlock = homeScreenText.slice(heroStart, heroEnd);
-    expect(heroBlock).toContain('padding: 28px 36px');
+    expect(homeScreenText).toContain('className="pub-home-hero"');
+    const heroBlock = publicCssText.match(/\.pub-home-hero\s*\{([^}]*)\}/)?.[1] ?? '';
+    expect(heroBlock).toContain('padding-block: 16px');
     expect(heroBlock).not.toContain('min-height');
   });
 
   it('has reduced motion CSS to disable transitions', () => {
-    expect(homeScreenText).toContain('prefers-reduced-motion: reduce');
-    expect(homeScreenText).toContain('.public-home-track');
+    const reducedMotionStart = publicCssText.indexOf('prefers-reduced-motion: reduce');
+    expect(reducedMotionStart).toBeGreaterThan(-1);
+    const reducedMotionBlock = publicCssText.slice(reducedMotionStart, reducedMotionStart + 600);
+    expect(reducedMotionBlock).toContain('.public-home-track');
+    expect(reducedMotionBlock).toContain('transition: none');
   });
 
   it('provides manual prev/next controls without autoplay or a pause button', () => {
-    expect(homeScreenText).toContain('.public-home-arrow');
-    expect(homeScreenText).not.toContain('.public-home-pause');
+    expect(homeScreenText).toContain('className="public-home-arrow"');
+    expect(publicCssText).toContain('.public-home-arrow {');
+    expect(homeScreenText).not.toContain('public-home-pause');
+    expect(publicCssText).not.toContain('.public-home-pause');
     expect(homeScreenText).not.toContain('setInterval');
   });
 });

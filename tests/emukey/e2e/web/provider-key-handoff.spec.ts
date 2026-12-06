@@ -23,8 +23,8 @@ test('provider config survives refresh without revealing its credential',async({
     if(path==='/provider/integration/state'){config={...config,status:'ENABLED'};body=config;}
     await route.fulfill({json:body});
   });
-  await page.goto('/provider/operations?tab=integration');
-  await expect(page.getByRole('tab',{name:'Tích hợp'})).toHaveAttribute('aria-selected','true');
+  await page.goto('/provider/integration');
+  await expect(page.getByRole('heading',{name:'Tích hợp',exact:true})).toBeVisible();
   await page.getByLabel('URL nhận bản quyền',{exact:true}).fill('https://provider.example/receive');
   await page.getByLabel('Token kết nối',{exact:true}).fill('server-credential-for-ui-test-only');
   await expect(page.getByRole('button',{name:'Lưu cấu hình'})).toBeDisabled();

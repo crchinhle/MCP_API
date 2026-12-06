@@ -10,6 +10,7 @@ import { calculatePurchase, type PurchaseSelection, type PurchaseSnapshot } from
 import type { AuthPrincipal } from '../../identity-access/identity.types.js';
 import type { VerifiedPaymentEvent } from '../application/ports/payment-gateway.port.js';
 import { renewalExpiry } from '../domain/renewal-policy.js';
+import { buildIssueCommand, type IssueRegistry } from '../domain/issue-command.js';
 import { evaluatePaymentRetry, type PaymentRetryDecision } from '../domain/payment-retry-policy.js';
 
 export interface OrderRecord {
@@ -110,12 +111,7 @@ export interface PaymentReviewRecord {
   reviewStatus: string | null;
 }
 
-export interface ChainConfiguration {
-  chainId: number;
-  contractAddress: string;
-  network: string;
-  namespaceContractAddress?: string;
-}
+export type ChainConfiguration = IssueRegistry;
 
 export interface IssuanceMaterial {
   activationCommitment: Hex;
@@ -964,12 +960,11 @@ export class CommerceRepository {
         expiresAt = renewalExpiry(renewed.rows[0]!.expires_at, date(row.effective_payment_at), Number(row.duration_months_snapshot));
       }
 
-      const commandPayload =
-        row.order_type === 'NEW_PURCHASE'
-          ? {
+      const issueCommand = row.order_type === 'NEW_PURCHASE'
+          ? buildIssueCommand({
               activationCommitment: issuance.activationCommitment,
               commandId: issuance.commandId,
-              expiresAt: expiresAt.toISOString(),
+              expiresAt,
               keyVersion: 1,
               licenseId,
               maxActiveDevices: Number(row.max_active_devices_snapshot),
@@ -977,11 +972,11 @@ export class CommerceRepository {
               planId: String(row.plan_id),
               planVersion: Number(row.plan_version_snapshot),
               productId: String(row.product_id),
-              ...(row.provider_chain_address === null
-                ? { protocolVersion: 3, providerNamespace: providerNamespaceDigest(typeof row.provider_chain_namespace === 'string' ? row.provider_chain_namespace : '') }
-                : { protocolVersion: 1, providerAddress: row.provider_chain_address as string }),
-            }
-          : {
+              providerAddress: row.provider_chain_address as string | null,
+              providerNamespace: typeof row.provider_chain_namespace === 'string' ? row.provider_chain_namespace : null,
+            }, chain)
+          : null;
+      const commandPayload = issueCommand?.payload ?? {
               commandId: issuance.commandId,
               expiresAt: expiresAt.toISOString(),
               licenseId,
@@ -993,11 +988,7 @@ export class CommerceRepository {
       let commandSequence = 1;
       let predecessorCommandId: string | null = null;
       let basisChainEventId: string | null = null;
-      let commandRegistry = chain;
-      if (row.order_type === 'NEW_PURCHASE' && row.provider_chain_address === null) {
-        if (!chain.namespaceContractAddress) throw new Error('PROVIDER_NAMESPACE_CAPABILITY_NOT_CONFIGURED');
-        commandRegistry = { ...chain, contractAddress: chain.namespaceContractAddress };
-      }
+      let commandRegistry = issueCommand?.registry ?? chain;
       if (row.order_type === 'RENEWAL') {
         const predecessor = await client.query<{
           basis_chain_event_id: string | null;

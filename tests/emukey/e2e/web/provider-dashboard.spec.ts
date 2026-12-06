@@ -62,8 +62,13 @@ for (const [width, height] of [[320, 800], [768, 1024], [1024, 768], [1440, 1024
       expect(firstRow!.y + firstRow!.height).toBeLessThan(900);
     } else if (width >= 768) expect(new Set(boxes.map((box) => Math.round(box!.y))).size).toBe(2);
     else expect(new Set(boxes.map((box) => Math.round(box!.x))).size).toBe(1);
-    await expect(page.getByRole('columnheader')).toHaveCount(5);
-    await expect(page.getByRole('row')).toHaveCount(6);
+    // < 768px the latest-licenses table becomes a card list (UI review 2026-12-05, C-R3).
+    if (width >= 768) {
+      await expect(page.getByRole('columnheader')).toHaveCount(5);
+      await expect(page.getByRole('row')).toHaveCount(6);
+    } else {
+      await expect(page.getByRole('table')).toHaveCount(0);
+    }
     await expect(page.getByRole('link', { name: /Xem chi tiết/ })).toHaveCount(5);
     await expect(page.getByText(/PENDING|CONFIRMED|confirmations|transactionHash|fingerprint|activationKey/)).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Thông báo', exact: true })).toHaveCount(0);

@@ -1,5 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
+  Allow,
   IsIn,
   IsOptional,
   IsString,
@@ -9,6 +10,12 @@ import {
   MaxLength,
   MinLength,
 } from 'class-validator';
+import {
+  CHAIN_COMMAND_STATUSES,
+  LICENSE_LIFECYCLE_COMMANDS,
+  type LicenseLifecycleCommand,
+  type LicenseLifecycleHistoryItem,
+} from './licensing.types.js';
 
 export class ActivateDeviceDto {
   /** Deprecated client hint retained for one compatibility window; authorization always resolves from activationKey. */
@@ -173,15 +180,47 @@ export class ActivationChallengeDto {
 }
 
 export class LicenseLifecycleDto {
-  @ApiProperty({ enum: ['SUSPEND_LICENSE', 'RESUME_LICENSE', 'REVOKE_LICENSE'] })
-  @IsIn(['SUSPEND_LICENSE', 'RESUME_LICENSE', 'REVOKE_LICENSE'])
-  command!: 'SUSPEND_LICENSE' | 'RESUME_LICENSE' | 'REVOKE_LICENSE';
+  @ApiProperty({ enum: LICENSE_LIFECYCLE_COMMANDS })
+  @IsIn(LICENSE_LIFECYCLE_COMMANDS)
+  command!: LicenseLifecycleCommand;
 
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsString()
-  @MaxLength(500)
-  reason?: string;
+  // The service validates these fields to return the lifecycle-specific error codes.
+  @ApiProperty({ type: String, minLength: 3, maxLength: 500, description: 'Reason for the action, measured after trimming whitespace.' })
+  @Allow()
+  reason!: string;
+
+  @ApiProperty({ type: Boolean, enum: [true], description: 'Explicit confirmation to perform the action.' })
+  @Allow()
+  confirmed!: true;
+}
+
+export class LicenseLifecycleHistoryItemDto implements LicenseLifecycleHistoryItem {
+  @ApiProperty({ format: 'uuid' })
+  commandId!: string;
+
+  @ApiProperty({ enum: LICENSE_LIFECYCLE_COMMANDS })
+  action!: LicenseLifecycleCommand;
+
+  @ApiProperty({ type: String, nullable: true })
+  reason!: string | null;
+
+  @ApiProperty({ type: String, format: 'uuid', nullable: true })
+  actorUserId!: string | null;
+
+  @ApiProperty({ type: String, nullable: true })
+  actorName!: string | null;
+
+  @ApiProperty({ format: 'date-time' })
+  requestedAt!: string;
+
+  @ApiProperty({ enum: CHAIN_COMMAND_STATUSES })
+  status!: LicenseLifecycleHistoryItem['status'];
+
+  @ApiProperty({ type: String, format: 'date-time', nullable: true })
+  confirmedAt!: string | null;
+
+  @ApiProperty({ type: String, pattern: '^0x[0-9a-fA-F]{64}$', nullable: true })
+  transactionHash!: string | null;
 }
 
 export class EntitlementDto {
@@ -278,7 +317,7 @@ export class Phase6CommandDto {
   @ApiProperty({ format: 'uuid' })
   commandId!: string;
 
-  @ApiProperty({ enum: ['PENDING', 'SUBMITTED', 'SUBMITTED_UNKNOWN', 'CONFIRMED', 'RETRYABLE_FAILED', 'DEAD_LETTER', 'ABANDONED', 'SUPERSEDED'] })
+  @ApiProperty({ enum: CHAIN_COMMAND_STATUSES })
   status!: string;
 
   @ApiProperty({ format: 'uuid' })

@@ -1,5 +1,6 @@
+import { InboxOutlined, SwapRightOutlined } from '@ant-design/icons';
 import { useEffect } from 'react';
-import { ConfigProvider } from 'antd';
+import { Button, ConfigProvider } from 'antd';
 import type { ReactElement } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
@@ -30,6 +31,7 @@ import { AiKnowledgeScreen } from '../screens/AiKnowledgeScreen';
 import { ProviderCatalogScreen } from '../screens/ProviderCatalogScreen';
 import { ProviderLicensesScreen } from '../screens/ProviderLicensesScreen';
 import { ProviderDashboardScreen } from '../screens/ProviderDashboardScreen';
+import { ProviderIntegrationScreen } from '../screens/ProviderIntegrationScreen';
 import { ProviderOperationsScreen } from '../screens/ProviderOperationsScreen';
 import { SupportConsoleScreen } from '../screens/SupportConsoleScreen';
 import { SupportPaymentsScreen } from '../screens/SupportPaymentsScreen';
@@ -47,7 +49,7 @@ import { AiAssistantLauncher } from '../components/AiAssistantLauncher';
 import { AppErrorBoundary } from '../components/AppErrorBoundary';
 import { ForbiddenPage } from '../components/ForbiddenPage';
 import { NotFoundPage } from '../components/NotFoundPage';
-import { PageLoading } from '../components/WorkspacePrimitives';
+import { EmptyState, PageLoading } from '../components/WorkspacePrimitives';
 import { antTheme, themeCssVariables, themeRootCss } from '../theme';
 import { AuthProvider, useAuth } from '../../application/auth/authContext';
 
@@ -78,12 +80,12 @@ function ProtectedRoute({ children, roles }: { readonly children: ReactElement; 
   if (loading) return <PageLoading label="Đang khôi phục phiên đăng nhập..." />;
   if (sessionCheckError && !user) {
     return (
-      <div role="alert" className="page-loading-state">
+      <main role="alert" className="page-loading-state" id="main-content" tabIndex={-1}>
         <div className="page-loading-indicator">
           <p>Không thể kiểm tra phiên đăng nhập. Thử lại.</p>
-          <button onClick={retrySessionCheck} type="button">Thử lại</button>
+          <Button type="primary" onClick={retrySessionCheck}>Thử lại</Button>
         </div>
-      </div>
+      </main>
     );
   }
   if (user && roles.includes(user.role)) return children;
@@ -144,6 +146,7 @@ function AppRoutes() {
         <Route index element={<ProviderDashboardScreen />} />
         <Route element={<ProviderCatalogScreen />} path="catalog" />
         <Route element={<ProviderLicensesScreen />} path="licenses" />
+        <Route element={<ProviderIntegrationScreen />} path="integration" />
         <Route element={<AccountProfileScreen />} path="profile" />
         <Route element={<AiKnowledgeScreen />} path="knowledge" />
         <Route element={<ProviderOperationsScreen />} path="operations" />
@@ -185,7 +188,7 @@ export function App({ initialEntries }: AppProps) {
   return (
       <QueryClientProvider client={queryClient}>
       <AuthProvider {...(testUser === undefined ? {} : { initialUser: testUser })} skipBootstrap={initialEntries !== undefined}>
-      <ConfigProvider theme={antTheme} select={{ suffixIcon: null }} collapse={{ expandIcon: ({ isActive }) => isActive ? '−' : '+' }} rangePicker={{ separator: 'đến' }} tooltip={{ arrow: false }} popover={{ arrow: false }} popconfirm={{ arrow: false }}>
+      <ConfigProvider theme={antTheme} renderEmpty={() => <EmptyState compact />} empty={{ image: <InboxOutlined aria-hidden="true" className="empty-state-icon" /> }} collapse={{ expandIcon: ({ isActive }) => isActive ? '−' : '+' }} rangePicker={{ separator: <SwapRightOutlined aria-hidden="true" /> }} tooltip={{ arrow: false }} popover={{ arrow: false }} popconfirm={{ arrow: false }}>
       <style>{themeRootCss}</style>
          <div className="app-theme" style={themeCssVariables}>
            <AppErrorBoundary>

@@ -1,12 +1,16 @@
-import { Alert, Button, Skeleton } from 'antd';
+import { Button, Skeleton } from 'antd';
+import { BankOutlined, DownOutlined, FileTextOutlined, TeamOutlined, UpOutlined } from '@ant-design/icons';
+import { useState } from 'react';
 import { Link, Navigate, useLocation } from 'react-router-dom';
 import { useProviderInvitations, useSystemUsers } from '../../application/auth/identityQueries';
 import { usePaymentReviews } from '../../application/orders/orderQueries';
 import { knowledgeDocumentState, useKnowledgeDocuments } from '../../application/assistance/knowledgeQueries';
-import { PageHeader } from '../components/WorkspacePrimitives';
+import { EmptyState, ErrorState, KeyValueList, LoadingState, PageHeader, Section, StatCard } from '../components/WorkspacePrimitives';
 import { SystemUsersPanel } from '../components/SystemUsersPanel';
 import { SystemBlockchainPanel } from '../components/SystemBlockchainPanel';
-import { ProviderOperationsScreen } from './ProviderOperationsScreen';
+import { PaymentReviewPanel } from '../components/PaymentReviewPanel';
+import { PaymentHistorySection } from '../components/PaymentHistorySection';
+import { ProviderDeliveryPanel } from '../components/ProviderDeliveryPanel';
 
 interface CountQuery {
   isPending: boolean;
@@ -45,34 +49,38 @@ function SystemOverview() {
     { title: 'Hết hạn', status: 'EXPIRED' },
     { title: 'Đã chấp nhận', status: 'ACCEPTED' },
   ];
-  return <div className="system-screen">
-    <PageHeader title="Tổng quan hệ thống" />
-    <section className="system-metrics" aria-label="Thống kê quản trị">
-      {metrics.map((metric) => <article className="workspace-card system-metric" key={metric.title}>
-        <h2>{metric.title}</h2>
-        <div className="system-metric-value"><OverviewCount title={metric.title} count={metric.count} query={metric.query} />{metric.supporting ? <small className="muted-copy">{metric.supporting}</small> : null}</div>
-        <Link to={metric.to}>{metric.link}</Link>
-      </article>)}
+  return <div className="system-screen ops-screen ops-overview-screen">
+    <PageHeader title="Tổng quan hệ thống" description="Theo dõi tài khoản, tài liệu và các công việc quản trị cần xử lý." />
+    <section className="stat-grid ops-overview-stats" aria-label="Thống kê quản trị">
+      {metrics.map((metric, index) => <StatCard key={metric.title} label={metric.title} value={<OverviewCount title={metric.title} count={metric.count} query={metric.query} />} helper={metric.supporting} icon={index === 2 ? <FileTextOutlined /> : <TeamOutlined />} footer={<Link to={metric.to}>{metric.link}</Link>} />)}
     </section>
-    {accounts.isError ? <Alert type="error" title="Không thể tải thống kê tài khoản." /> : null}
-    {documents.isError ? <Alert type="error" title="Không thể tải thống kê tài liệu." /> : null}
-    <section className="workspace-card system-section" aria-label="Công việc cần xử lý">
-      <h2>Công việc cần xử lý</h2>
-      {noWork ? <div className="system-compact-empty"><p>Không có công việc đang chờ xử lý</p><small className="muted-copy">Chưa ghi nhận tài liệu hoặc giao dịch cần quản trị viên xử lý.</small></div> : <ul className="system-work-list">{work.filter((item) => !item.query.isSuccess || item.count !== 0).map((item) => <li key={item.title}>
-        <div><h3>{item.title}</h3><p className="muted-copy">{item.description}</p></div>
-        <OverviewCount title={item.title} count={item.count} query={item.query} />
-        <Link to={item.to}>{item.link}</Link>
-      </li>)}</ul>}
-      {documents.isError ? <Alert type="error" title="Không thể tải số tài liệu chờ duyệt." /> : null}
-      {reviews.isError ? <Alert type="error" title="Không thể tải số thanh toán cần kiểm tra." /> : null}
-    </section>
-    <section className="workspace-card system-section" aria-label="Lời mời nhà cung cấp">
-      <div className="section-heading"><h2>Lời mời nhà cung cấp</h2><Link to="/system/console?view=users#provider-invitations">Quản lý lời mời</Link></div>
-      {invitations.isPending ? <div role="status" aria-label="Đang tải lời mời"><Skeleton active title={false} paragraph={{ rows: 1 }} /></div> : invitations.isError ? <Alert type="error" title="Không thể tải lời mời nhà cung cấp." action={<Button loading={invitations.isFetching} onClick={() => void invitations.refetch()}>Thử lại</Button>} /> : <>
-        {invitations.data.length ? <dl className="system-invitation-counts">{invitationCounts.map((item) => { const count = invitations.data.filter((invitation) => invitation.status === item.status).length; return <div key={item.status}><dt>{item.title}</dt><dd aria-label={`${item.title}: ${count}`}>{count}</dd></div>; })}</dl> : null}
-        {!invitations.data.some((invitation) => invitation.status === 'PENDING') ? <p className="system-compact-empty">Chưa có lời mời đang chờ.</p> : null}
+    {accounts.isError ? <ErrorState title="Không thể tải thống kê tài khoản." message="Các số liệu tài khoản hiện chưa khả dụng." /> : null}
+    {documents.isError ? <ErrorState title="Không thể tải thống kê tài liệu." message="Các số liệu tài liệu hiện chưa khả dụng." /> : null}
+    <div className="ops-overview-sections">
+    <Section ariaLabel="Công việc cần xử lý" title="Công việc cần xử lý" description="Ưu tiên tài liệu chờ duyệt và giao dịch chưa có kết luận.">
+      {noWork ? <EmptyState title="Không có công việc đang chờ xử lý" description="Chưa ghi nhận tài liệu hoặc giao dịch cần quản trị viên xử lý." action={<Link to="/system/console?view=payments">Xem thanh toán</Link>} /> : <div className="ops-work-grid">{work.filter((item) => !item.query.isSuccess || item.count !== 0).map((item, index) => <StatCard key={item.title} label={item.title} helper={item.description} value={<OverviewCount title={item.title} count={item.count} query={item.query} />} icon={index === 0 ? <FileTextOutlined /> : <BankOutlined />} tone="warning" footer={<Link to={item.to}>{item.link}</Link>} />)}</div>}
+      {documents.isError ? <ErrorState title="Không thể tải số tài liệu chờ duyệt." message="Chọn Thử lại ở chỉ số tài liệu để tải lại." /> : null}
+      {reviews.isError ? <ErrorState title="Không thể tải số thanh toán cần kiểm tra." message="Chọn Thử lại ở chỉ số thanh toán để tải lại." /> : null}
+    </Section>
+    <Section ariaLabel="Lời mời nhà cung cấp" title="Lời mời nhà cung cấp" actions={<Link to="/system/console?view=users#provider-invitations">Quản lý lời mời</Link>}>
+      {invitations.isPending ? <LoadingState variant="list" rows={2} label="Đang tải lời mời" /> : invitations.isError ? <ErrorState title="Không thể tải lời mời nhà cung cấp." message="Tải lại để kiểm tra trạng thái lời mời." action={<Button loading={invitations.isFetching} onClick={() => void invitations.refetch()}>Thử lại</Button>} /> : <>
+        {invitations.data.length ? <KeyValueList compact items={invitationCounts.map((item) => { const count = invitations.data.filter((invitation) => invitation.status === item.status).length; return { label: item.title, value: <span aria-label={`${item.title}: ${count}`}>{count}</span> }; })} /> : null}
+        {!invitations.data.some((invitation) => invitation.status === 'PENDING') ? <EmptyState compact title="Chưa có lời mời đang chờ." description="Mời nhà cung cấp và theo dõi phản hồi trong mục Quản lý lời mời." /> : null}
       </>}
-    </section>
+    </Section>
+    </div>
+  </div>;
+}
+
+function SystemPayments() {
+  const [showDeliveries, setShowDeliveries] = useState(false);
+  return <div className="system-screen ops-screen ops-payments-screen">
+    <PageHeader title="Thanh toán & đối soát" description="Kiểm tra giao dịch, theo dõi bàn giao và tra cứu lịch sử thanh toán." action={<div className="workspace-actions"><Button aria-expanded={showDeliveries} aria-controls="system-deliveries" icon={showDeliveries ? <UpOutlined aria-hidden="true" /> : <DownOutlined aria-hidden="true" />} iconPlacement="end" onClick={() => setShowDeliveries(!showDeliveries)}>Theo dõi bàn giao bản quyền</Button></div>} />
+    {showDeliveries ? <div id="system-deliveries"><ProviderDeliveryPanel scope="operations" canRetry /></div> : null}
+    <PaymentReviewPanel />
+    <Section title="Lịch sử thanh toán" ariaLabel="Lịch sử giao dịch thanh toán">
+      <div className="ops-payment-history"><PaymentHistorySection isSystem filterLabels={{ search: 'Tìm dữ liệu vận hành', type: 'Lọc kết quả đối soát', range: 'Lọc khoảng thời gian' }} /></div>
+    </Section>
   </div>;
 }
 
@@ -80,7 +88,7 @@ export function SystemConsoleScreen() {
   const view = new URLSearchParams(useLocation().search).get('view');
   if (view === 'audit') return <Navigate to="/system/console" replace />;
   if (view === 'users') return <SystemUsersPanel />;
-  if (view === 'payments') return <div className="system-screen"><ProviderOperationsScreen /></div>;
+  if (view === 'payments') return <SystemPayments />;
   if (view === 'blockchain') return <SystemBlockchainPanel />;
   return <SystemOverview />;
 }

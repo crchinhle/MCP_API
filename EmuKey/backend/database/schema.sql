@@ -6,8 +6,7 @@
 -- Prefer the guarded CLI initializer for a new database; raw SQL below remains destructive.
 -- CLI: pnpm db:initialize (db:reset is an alias); pnpm db:verify.
 -- Optional demo: pnpm db:initialize --demo; seed existing schema: pnpm db:seed:demo.
--- SQL editor: add SET LOCAL emukey.seed_demo='true'; and
--- SET LOCAL emukey.seed_environment='development'; immediately after BEGIN below.
+-- Use the CLI for demo data so it can enqueue validated Sepolia issuance in the same transaction.
 -- Demo accounts: admin01/provider01/support01/customer01@demo.emukey.local; password Emu@1234.
 -- All schema/seed changes share one transaction; an error requires ROLLBACK before retry.
 -- https://www.postgresql.org/docs/15/sql-dropschema.html
@@ -3853,101 +3852,7 @@ SET active_device_count = (SELECT count(*) FROM license_devices WHERE license_id
 WHERE license.id IN (SELECT license_id FROM _demo_devices)
   AND license.active_device_count <> (SELECT count(*) FROM license_devices WHERE license_id = license.id AND status = 'ACTIVE');
 
-CREATE TEMP TABLE _demo_commands ON COMMIT DROP AS
-SELECT
-  license.i,
-  md5(current_setting('emukey.seed_namespace') || ':chain-command:' || license.i)::uuid AS id,
-  license.id AS license_id,
-  license.provider_user_id,
-  license.origin_order_id,
-  license.activation_commitment
-FROM _demo_licenses AS license;
-
-INSERT INTO chain_commands (
-  id, idempotency_key, command_type, provider_user_id, order_id, license_id,
-  license_command_sequence, network, chain_id, contract_address, payload,
-  payload_hash, status, relayer_address, nonce, signed_transaction,
-  transaction_hash, attempt_count
-)
-SELECT
-  id,
-  md5(current_setting('emukey.seed_namespace') || ':chain-idempotency:' || i)::uuid,
-  'ISSUE_LICENSE', provider_user_id, origin_order_id, license_id,
-  1, 'sepolia', 11155111,
-  '0x' || substr(md5(current_setting('emukey.seed_namespace') || ':contract-a') || md5(current_setting('emukey.seed_namespace') || ':contract-b'), 1, 40),
-  jsonb_build_object('seedNamespace', current_setting('emukey.seed_namespace'), 'licenseId', license_id),
-  digest(current_setting('emukey.seed_namespace') || ':payload:' || i, 'sha256'),
-  'PENDING',
-  '0x' || substr(md5(current_setting('emukey.seed_namespace') || ':relayer-a') || md5(current_setting('emukey.seed_namespace') || ':relayer-b'), 1, 40),
-  i,
-  '0x' || encode(digest(current_setting('emukey.seed_namespace') || ':signed-transaction:' || i, 'sha256'), 'hex'),
-  '0x' || encode(digest(current_setting('emukey.seed_namespace') || ':transaction:' || i, 'sha256'), 'hex'),
-  0
-FROM _demo_commands AS command
-WHERE NOT EXISTS (
-  SELECT 1 FROM chain_commands AS existing WHERE existing.id = command.id
-)
-ON CONFLICT (id) DO NOTHING;
-
-INSERT INTO chain_indexer_checkpoints (
-  network, chain_id, contract_address, next_block,
-  last_scanned_block, last_scanned_block_hash
-)
-SELECT
-  'demo-indexer-' || lpad(checkpoint.i::text, 2, '0'),
-  11155111,
-  '0x' || substr(
-    md5(current_setting('emukey.seed_namespace') || ':checkpoint-contract-a:' || checkpoint.i) ||
-    md5(current_setting('emukey.seed_namespace') || ':checkpoint-contract-b:' || checkpoint.i),
-    1,
-    40
-  ),
-  1200 + checkpoint.i,
-  1199 + checkpoint.i,
-  '0x' || encode(
-    digest(current_setting('emukey.seed_namespace') || ':checkpoint-block:' || checkpoint.i, 'sha256'),
-    'hex'
-  )
-FROM generate_series(1, 10) AS checkpoint(i)
-ON CONFLICT (network, chain_id, contract_address) DO UPDATE SET
-  next_block = EXCLUDED.next_block,
-  last_scanned_block = EXCLUDED.last_scanned_block,
-  last_scanned_block_hash = EXCLUDED.last_scanned_block_hash,
-  locked_by = NULL,
-  locked_at = NULL,
-  updated_at = now();
-
-CREATE TEMP TABLE _demo_events ON COMMIT DROP AS
-SELECT
-  command.i,
-  md5(current_setting('emukey.seed_namespace') || ':chain-event:' || command.i)::uuid AS id,
-  command.id AS chain_command_id,
-  command.provider_user_id,
-  command.license_id,
-  command.activation_commitment
-FROM _demo_commands AS command;
-
-INSERT INTO chain_events (
-  id, chain_command_id, event_type, provider_user_id, license_id, network,
-  chain_id, contract_address, transaction_hash, log_index, block_number,
-  block_hash, confirmation_count, finality_status, activation_commitment,
-  activation_key_version, payload, observed_at
-)
-SELECT
-  id, chain_command_id, 'LICENSE_ISSUED', provider_user_id, license_id,
-  'sepolia', 11155111,
-  '0x' || substr(md5(current_setting('emukey.seed_namespace') || ':contract-a') || md5(current_setting('emukey.seed_namespace') || ':contract-b'), 1, 40),
-  '0x' || encode(digest(current_setting('emukey.seed_namespace') || ':transaction:' || i, 'sha256'), 'hex'),
-  0, 1000 + i,
-  '0x' || encode(digest(current_setting('emukey.seed_namespace') || ':block:' || i, 'sha256'), 'hex'),
-  0, 'PENDING', activation_commitment, 1,
-  jsonb_build_object('seedNamespace', current_setting('emukey.seed_namespace'), 'licenseId', license_id),
-  statement_timestamp()
-FROM _demo_events AS event
-WHERE NOT EXISTS (
-  SELECT 1 FROM chain_events AS existing WHERE existing.id = event.id
-)
-ON CONFLICT (id) DO NOTHING;
+-- The demo CLI enqueues ISSUE_LICENSE commands before this transaction commits.
 
 CREATE TEMP TABLE _demo_documents ON COMMIT DROP AS
 SELECT
@@ -4067,12 +3972,6 @@ FROM (
   FROM licenses AS row JOIN _demo_licenses AS seed ON seed.id = row.id
   UNION ALL SELECT 'license_devices', count(*)
   FROM license_devices AS row JOIN _demo_devices AS seed ON seed.id = row.id
-  UNION ALL SELECT 'chain_commands', count(*)
-  FROM chain_commands AS row JOIN _demo_commands AS seed ON seed.id = row.id
-  UNION ALL SELECT 'chain_indexer_checkpoints', count(*)
-  FROM chain_indexer_checkpoints WHERE network LIKE 'demo-indexer-%'
-  UNION ALL SELECT 'chain_events', count(*)
-  FROM chain_events AS row JOIN _demo_events AS seed ON seed.id = row.id
   UNION ALL SELECT 'knowledge_documents', count(*)
   FROM knowledge_documents AS row JOIN _demo_documents AS seed ON seed.id = row.id
   UNION ALL SELECT 'knowledge_chunks', count(*)
@@ -4095,7 +3994,7 @@ FROM (
 ORDER BY table_name;
 $emukey_seed_counts$
   LOOP
-    expected := CASE item.table_name WHEN 'products' THEN 50 WHEN 'chain_indexer_checkpoints' THEN 10 ELSE 30 END;
+    expected := CASE item.table_name WHEN 'products' THEN 50 ELSE 30 END;
     IF item.row_count <> expected THEN
       RAISE EXCEPTION 'Demo seed verification failed for %: expected %, found %', item.table_name, expected, item.row_count;
     END IF;

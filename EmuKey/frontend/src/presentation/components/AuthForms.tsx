@@ -1,16 +1,25 @@
-import { LoadingOverlay } from './WorkspacePrimitives';
 import { LockOutlined, MailOutlined } from '@ant-design/icons';
 import { Alert, Button, Form, Input, Select } from 'antd';
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 
 import type { AuthUser, RegisterInput } from '../../application/auth/authContext';
+import { LoadingOverlay } from './WorkspacePrimitives';
 
-export type AuthMode = 'forgot' | 'licensing-action' | 'login' | 'register' | 'reset' | 'verify' | 'provider-invite';
+export type AuthMode =
+  | 'forgot'
+  | 'licensing-action'
+  | 'login'
+  | 'register'
+  | 'reset'
+  | 'verify'
+  | 'provider-invite';
 
 const emailRules = [
   { message: 'Vui lòng nhập email.', required: true },
   { message: 'Email chưa đúng định dạng.', type: 'email' as const },
 ];
+
 export const passwordComplexityRule = {
   message: 'Mật khẩu phải có ít nhất 1 chữ hoa, 1 chữ thường, 1 số và 1 ký tự đặc biệt.',
   pattern: /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9\s]).+$/,
@@ -29,9 +38,10 @@ export function LoginForm({
 }) {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+
   return (
     <Form
-      className="auth-login-form"
+      className="pub-auth-form auth-login-form"
       layout="vertical"
       validateTrigger="onBlur"
       onFinish={(values: { email: string; password: string }) => {
@@ -40,23 +50,38 @@ export function LoginForm({
         void onLogin(values.email, values.password)
           .then((user) => onSuccess(user))
           .catch((cause: unknown) => {
-            const error = cause as { code?: string; status?: number; message?: string; retryAfterSeconds?: number };
-            const message = error.code === 'EMAIL_NOT_VERIFIED'
-              ? 'Email chưa được xác minh. Hãy kiểm tra hộp thư hoặc yêu cầu gửi lại email xác minh.'
-              : error.code === 'ACCOUNT_LOCKED'
-                ? 'Tài khoản đang bị khóa tạm thời. Vui lòng thử lại sau.'
-                : error.status === 429
-                  ? `Bạn thử quá nhiều lần. Vui lòng thử lại sau ${error.retryAfterSeconds ?? 60} giây.`
-                  : error.message || 'Không thể đăng nhập. Vui lòng kiểm tra thông tin và thử lại.';
+            const err = cause as {
+              code?: string;
+              status?: number;
+              message?: string;
+              retryAfterSeconds?: number;
+            };
+            const message =
+              err.code === 'EMAIL_NOT_VERIFIED'
+                ? 'Email chưa được xác minh. Hãy kiểm tra hộp thư hoặc yêu cầu gửi lại email xác minh.'
+                : err.code === 'ACCOUNT_LOCKED'
+                  ? 'Tài khoản đang bị khóa tạm thời. Vui lòng thử lại sau.'
+                  : err.status === 429
+                    ? `Bạn thử quá nhiều lần. Vui lòng thử lại sau ${err.retryAfterSeconds ?? 60} giây.`
+                    : err.message || 'Không thể đăng nhập. Vui lòng kiểm tra thông tin và thử lại.';
             setError(message);
           })
           .finally(() => setLoading(false));
       }}
     >
-      {error ? <Alert className="auth-login-error" role="alert" title={error} type="error" /> : null}
+      {error ? (
+        <Alert className="pub-auth-alert auth-login-error" role="alert" showIcon title={error} type="error" />
+      ) : null}
+
       <Form.Item label="Email" name="email" rules={emailRules}>
-        <Input autoComplete="email" inputMode="email" prefix={<MailOutlined aria-hidden="true" />} />
+        <Input
+          autoComplete="email"
+          inputMode="email"
+          placeholder="ten@congty.vn"
+          prefix={<MailOutlined aria-hidden="true" />}
+        />
       </Form.Item>
+
       <Form.Item
         label="Mật khẩu"
         name="password"
@@ -66,12 +91,23 @@ export function LoginForm({
           passwordComplexityRule,
         ]}
       >
-        <Input.Password autoComplete="current-password" prefix={<LockOutlined aria-hidden="true" />} />
+        <Input.Password
+          autoComplete="current-password"
+          placeholder="Nhập mật khẩu"
+          prefix={<LockOutlined aria-hidden="true" />}
+        />
       </Form.Item>
-      <div className="auth-forgot">
-        <Button onClick={onForgotPassword} type="link">Quên mật khẩu?</Button>
+
+      <div className="pub-auth-forgot auth-forgot">
+        <Button onClick={onForgotPassword} type="link">
+          Quên mật khẩu?
+        </Button>
       </div>
-      <><Button block htmlType="submit" disabled={loading} type="primary">{submitLabel}</Button><LoadingOverlay active={loading} label="Đang xử lý yêu cầu" /></>
+
+      <Button block disabled={loading} htmlType="submit" loading={loading} size="large" type="primary">
+        {submitLabel}
+      </Button>
+      <LoadingOverlay active={loading} label="Đang xử lý yêu cầu" />
     </Form>
   );
 }
@@ -85,8 +121,10 @@ export function RegisterForm({
 }) {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+
   return (
     <Form
+      className="pub-auth-form"
       initialValues={{ customerType: 'INDIVIDUAL' }}
       layout="vertical"
       onFinish={(values: RegisterInput & { passwordConfirmation: string }) => {
@@ -98,32 +136,65 @@ export function RegisterForm({
           .finally(() => setLoading(false));
       }}
     >
-      {error ? <Alert message={error} role="alert" type="error" /> : null}
-      <Form.Item label="Họ và tên" name="displayName" rules={[{ required: true }, { max: 255 }]}>
-        <Input autoComplete="name" />
-      </Form.Item>
-      <Form.Item label="Loại khách hàng" name="customerType" rules={[{ required: true }]}>
-        <Select options={[
-          { label: 'Cá nhân', value: 'INDIVIDUAL' },
-          { label: 'Học sinh / sinh viên', value: 'STUDENT' },
-          { label: 'Doanh nghiệp', value: 'BUSINESS' },
-        ]} />
-      </Form.Item>
+      {error ? (
+      <Alert className="pub-auth-alert" title={error} role="alert" showIcon type="error" />
+      ) : null}
+
+      <div className="pub-auth-field-row">
+        <Form.Item label="Họ và tên" name="displayName" rules={[{ required: true }, { max: 255 }]}>
+          <Input autoComplete="name" placeholder="Nguyễn Văn A" />
+        </Form.Item>
+        <Form.Item label="Loại khách hàng" name="customerType" rules={[{ required: true }]}>
+          <Select
+            options={[
+              { label: 'Cá nhân', value: 'INDIVIDUAL' },
+              { label: 'Học sinh / sinh viên', value: 'STUDENT' },
+              { label: 'Doanh nghiệp', value: 'BUSINESS' },
+            ]}
+          />
+        </Form.Item>
+      </div>
+
       <Form.Item label="Email" name="email" rules={emailRules}>
-        <Input autoComplete="email" inputMode="email" />
+        <Input
+          autoComplete="email"
+          inputMode="email"
+          placeholder="ten@congty.vn"
+          prefix={<MailOutlined aria-hidden="true" />}
+        />
       </Form.Item>
-      <Form.Item label="Mật khẩu" name="password" rules={[{ required: true }, { min: 8 }, passwordComplexityRule]}>
-        <Input.Password autoComplete="new-password" />
+
+      <Form.Item
+        extra="Tối thiểu 8 ký tự, gồm chữ hoa, chữ thường, số và ký tự đặc biệt."
+        label="Mật khẩu"
+        name="password"
+        rules={[{ required: true }, { min: 8 }, passwordComplexityRule]}
+      >
+        <Input.Password autoComplete="new-password" placeholder="Tạo mật khẩu" prefix={<LockOutlined aria-hidden="true" />} />
       </Form.Item>
+
       <Form.Item
         dependencies={['password']}
         label="Xác nhận mật khẩu"
         name="passwordConfirmation"
-        rules={[{ required: true }, ({ getFieldValue }) => ({ validator(_, value) { return !value || getFieldValue('password') === value ? Promise.resolve() : Promise.reject(new Error('Mật khẩu xác nhận không khớp.')); } })]}
+        rules={[
+          { required: true },
+          ({ getFieldValue }) => ({
+            validator(_, value) {
+              return !value || getFieldValue('password') === value
+                ? Promise.resolve()
+                : Promise.reject(new Error('Mật khẩu xác nhận không khớp.'));
+            },
+          }),
+        ]}
       >
-        <Input.Password autoComplete="new-password" />
+        <Input.Password autoComplete="new-password" placeholder="Nhập lại mật khẩu" prefix={<LockOutlined aria-hidden="true" />} />
       </Form.Item>
-      <><Button block htmlType="submit" disabled={loading} type="primary">Tạo tài khoản</Button><LoadingOverlay active={loading} label="Đang xử lý yêu cầu: Tạo tài khoản" /></>
+
+      <Button block disabled={loading} htmlType="submit" loading={loading} size="large" type="primary">
+        Tạo tài khoản
+      </Button>
+      <LoadingOverlay active={loading} label="Đang xử lý yêu cầu: Tạo tài khoản" />
     </Form>
   );
 }
@@ -136,11 +207,20 @@ export function ForgotPasswordForm({
   const [submitted, setSubmitted] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+
   if (submitted) {
-    return <Alert showIcon type="info" message="Nếu email hợp lệ, hướng dẫn đặt lại mật khẩu đã được gửi." />;
+    return (
+      <Alert
+        title="Nếu email hợp lệ, hướng dẫn đặt lại mật khẩu đã được gửi."
+        showIcon
+        type="info"
+      />
+    );
   }
+
   return (
     <Form
+      className="pub-auth-form"
       layout="vertical"
       onFinish={(values: { email: string }) => {
         setLoading(true);
@@ -151,11 +231,23 @@ export function ForgotPasswordForm({
           .finally(() => setLoading(false));
       }}
     >
-      {error ? <Alert message={error} role="alert" type="error" /> : null}
+      {error ? (
+      <Alert className="pub-auth-alert" title={error} role="alert" showIcon type="error" />
+      ) : null}
+
       <Form.Item label="Email" name="email" rules={emailRules}>
-        <Input autoComplete="email" inputMode="email" />
+        <Input
+          autoComplete="email"
+          inputMode="email"
+          placeholder="ten@congty.vn"
+          prefix={<MailOutlined aria-hidden="true" />}
+        />
       </Form.Item>
-      <><Button block htmlType="submit" disabled={loading} type="primary">Gửi hướng dẫn</Button><LoadingOverlay active={loading} label="Đang xử lý yêu cầu: Gửi hướng dẫn" /></>
+
+      <Button block disabled={loading} htmlType="submit" loading={loading} size="large" type="primary">
+        Gửi hướng dẫn
+      </Button>
+      <LoadingOverlay active={loading} label="Đang xử lý yêu cầu: Gửi hướng dẫn" />
     </Form>
   );
 }
@@ -172,44 +264,67 @@ export function ResetPasswordForm({
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [submitted, setSubmitted] = useState(false);
-  if (submitted) return <Alert showIcon type="success" title="Đã đặt lại mật khẩu" description={<a href="/auth">Đăng nhập bằng mật khẩu mới</a>} />;
+
+  if (submitted) {
+    return (
+      <Alert
+        description={<Link to="/auth">Đăng nhập bằng mật khẩu mới</Link>}
+        showIcon
+        title="Đã đặt lại mật khẩu"
+        type="success"
+      />
+    );
+  }
+
   return (
     <Form
-      layout="vertical"
+      className="pub-auth-form"
       initialValues={{ token }}
+      layout="vertical"
       onFinish={(values: { password: string; passwordConfirmation: string }) => {
         setLoading(true);
         setError(null);
         void onResetPassword(token, values.password)
           .then(() => setSubmitted(true))
-          .catch(() => setError('Mã đặt lại mật khẩu không hợp lệ hoặc đã hết hạn. Hãy yêu cầu liên kết mới.'))
+          .catch(() =>
+            setError('Mã đặt lại mật khẩu không hợp lệ hoặc đã hết hạn. Hãy yêu cầu liên kết mới.'),
+          )
           .finally(() => setLoading(false));
       }}
     >
       {error ? (
         <Alert
-          action={<Button onClick={onRequestNewLink} size="small" type="link">Yêu cầu liên kết mới</Button>}
+          action={
+            <Button onClick={onRequestNewLink} size="small" type="link">
+              Yêu cầu liên kết mới
+            </Button>
+          }
+          className="pub-auth-alert"
           message={error}
           role="alert"
+          showIcon
           type="error"
         />
       ) : null}
+
       <Form.Item
+        hidden={Boolean(token)}
         label="Mã đặt lại mật khẩu"
         name="token"
         rules={[{ required: true }]}
-        hidden={Boolean(token)}
       >
-        <Input autoComplete="one-time-code" />
+        <Input autoComplete="one-time-code" placeholder="Nhập mã xác nhận từ email" />
       </Form.Item>
+
       <Form.Item
-        label="Mật khẩu mới"
         extra="Mật khẩu mới cần ít nhất 12 ký tự, gồm chữ hoa, chữ thường, số và ký tự đặc biệt."
+        label="Mật khẩu mới"
         name="password"
         rules={[{ required: true }, { min: 12 }, passwordComplexityRule]}
       >
-        <Input.Password autoComplete="new-password" />
+        <Input.Password autoComplete="new-password" placeholder="Nhập mật khẩu mới" prefix={<LockOutlined aria-hidden="true" />} />
       </Form.Item>
+
       <Form.Item
         dependencies={['password']}
         label="Xác nhận mật khẩu mới"
@@ -225,9 +340,17 @@ export function ResetPasswordForm({
           }),
         ]}
       >
-        <Input.Password autoComplete="new-password" />
+        <Input.Password
+          autoComplete="new-password"
+          placeholder="Nhập lại mật khẩu mới"
+          prefix={<LockOutlined aria-hidden="true" />}
+        />
       </Form.Item>
-      <><Button block htmlType="submit" disabled={loading} type="primary">Đặt lại mật khẩu</Button><LoadingOverlay active={loading} label="Đang xử lý yêu cầu: Đặt lại mật khẩu" /></>
+
+      <Button block disabled={loading} htmlType="submit" loading={loading} size="large" type="primary">
+        Đặt lại mật khẩu
+      </Button>
+      <LoadingOverlay active={loading} label="Đang xử lý yêu cầu: Đặt lại mật khẩu" />
     </Form>
   );
 }

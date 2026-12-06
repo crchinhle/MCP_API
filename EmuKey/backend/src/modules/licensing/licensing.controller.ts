@@ -11,8 +11,9 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import type { Request } from 'express';
-import { ApiBearerAuth, ApiCreatedResponse, ApiForbiddenResponse, ApiOkResponse, ApiOperation, ApiTags, ApiUnauthorizedResponse } from '@nestjs/swagger';
+import { ApiBadRequestResponse, ApiBearerAuth, ApiCreatedResponse, ApiForbiddenResponse, ApiNotFoundResponse, ApiOkResponse, ApiOperation, ApiParam, ApiTags, ApiUnauthorizedResponse } from '@nestjs/swagger';
 
+import { ApiErrorEnvelopeDto } from '../../platform/http/api-error.dto.js';
 import { CurrentUser, Roles } from '../identity-access/security.decorators.js';
 import { AuthGuard, OptionalAuthGuard, RolesGuard } from '../identity-access/security.guards.js';
 import type { AuthPrincipal } from '../identity-access/identity.types.js';
@@ -25,6 +26,7 @@ import {
   EntitlementValidationDto,
   EntitlementVerifyDto,
   LicenseLifecycleDto,
+  LicenseLifecycleHistoryItemDto,
   Phase6CommandDto,
   Phase6CommandStatusDto,
   RevokeDeviceDto,
@@ -153,13 +155,35 @@ export class LicensingController {
   @Post('licenses/:licenseId/lifecycle')
   @UseGuards(AuthGuard, RolesGuard)
   @Roles('PROVIDER_ADMIN')
+  @ApiParam({ name: 'licenseId', schema: { type: 'string', format: 'uuid' } })
   @ApiCreatedResponse({ type: Phase6CommandDto })
+  @ApiBadRequestResponse({
+    type: ApiErrorEnvelopeDto,
+    description: 'Invalid request. REASON_REQUIRED indicates an invalid reason. CONFIRMATION_REQUIRED indicates that confirmed was not the boolean true.',
+  })
   lifecycle(
     @CurrentUser() actor: AuthPrincipal,
     @Param('licenseId', ParseUUIDPipe) licenseId: string,
     @Body() dto: LicenseLifecycleDto,
   ) {
     return this.service.lifecycle(actor, licenseId, dto);
+  }
+
+  @Get('licenses/:licenseId/lifecycle-history')
+  @UseGuards(AuthGuard, RolesGuard)
+  @Roles('PROVIDER_ADMIN', 'CUSTOMER')
+  @ApiOperation({ summary: 'List lifecycle commands for a license owned by the caller, newest first' })
+  @ApiParam({ name: 'licenseId', schema: { type: 'string', format: 'uuid' } })
+  @ApiOkResponse({ type: LicenseLifecycleHistoryItemDto, isArray: true })
+  @ApiBadRequestResponse({ type: ApiErrorEnvelopeDto, description: 'The license ID is invalid.' })
+  @ApiUnauthorizedResponse({ type: ApiErrorEnvelopeDto })
+  @ApiForbiddenResponse({ type: ApiErrorEnvelopeDto })
+  @ApiNotFoundResponse({ type: ApiErrorEnvelopeDto, description: 'The license was not found for the caller.' })
+  lifecycleHistory(
+    @CurrentUser() actor: AuthPrincipal,
+    @Param('licenseId', ParseUUIDPipe) licenseId: string,
+  ) {
+    return this.service.lifecycleHistory(actor, licenseId);
   }
 
   @Post('entitlements/issue')

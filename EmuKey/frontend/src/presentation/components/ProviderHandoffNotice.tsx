@@ -11,6 +11,7 @@ export function ProviderHandoffNotice({
   if (!progress) return null;
   return (
     <Alert
+      className="provider-handoff-notice"
       showIcon
       type={progress.tone}
       title={progress.label}

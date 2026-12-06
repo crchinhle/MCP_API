@@ -86,7 +86,7 @@ test('search, plan names, filters, pagination and Back/Forward survive URL navig
   await page.goto('/provider/licenses?status=PENDING_ONCHAIN&finality=PENDING');
   await expect(page.getByText('1 bản quyền · 1 đang phát hành', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Sản phẩm 0', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: /Thao tác bản quyền/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /(Tạm ngưng|Khôi phục|Thu hồi) bản quyền/ })).toHaveCount(0);
 });
 
 test('loading, API error, retry and genuinely empty list stay distinct', async ({ page }) => {
@@ -112,7 +112,7 @@ test('loading, API error, retry and genuinely empty list stay distinct', async (
 });
 
 for (const [status, action, command] of [
-  ['SUSPENDED', 'Tiếp tục', 'RESUME_LICENSE'],
+  ['SUSPENDED', 'Khôi phục', 'RESUME_LICENSE'],
   ['ACTIVE', 'Thu hồi', 'REVOKE_LICENSE'],
   ['SUSPENDED', 'Thu hồi', 'REVOKE_LICENSE'],
 ]) {
@@ -126,19 +126,20 @@ for (const [status, action, command] of [
     });
     await page.route('**/api/v1/commands/action-command', (route) => route.fulfill({ json: { commandId: 'action-command', status: 'PENDING' } }));
     await page.goto('/provider/licenses');
-    await page.getByRole('button', { name: /Thao tác bản quyền/ }).click();
-    await expect(page.getByRole('menuitem', { name: status === 'ACTIVE' ? 'Tiếp tục bản quyền' : 'Tạm ngưng bản quyền', exact: true })).toHaveCount(0);
-    await page.getByRole('menuitem', { name: `${action} bản quyền`, exact: true }).click();
+    await expect(page.getByRole('button', { name: status === 'ACTIVE' ? /^Khôi phục bản quyền / : /^Tạm ngưng bản quyền / })).toHaveCount(0);
+    await page.getByRole('button', { name: new RegExp(`^${action} bản quyền `) }).click();
     const modal = page.getByRole('dialog', { name: `${action} bản quyền?` });
     expect(payload).toBeUndefined();
     const confirm = modal.getByRole('button', { name: `Xác nhận ${action.toLocaleLowerCase('vi')}` });
-    if (command === 'REVOKE_LICENSE') {
-      await expect(confirm).toBeDisabled();
-      await modal.getByLabel('Lý do thu hồi', { exact: true }).fill('Vi phạm điều khoản');
-    } else await expect(confirm).toBeEnabled();
+    await expect(confirm).toBeDisabled();
+    const reasonText = command === 'REVOKE_LICENSE' ? 'Vi phạm điều khoản' : 'Khôi phục theo yêu cầu';
+    await modal.getByLabel(`Lý do ${action.toLocaleLowerCase('vi')}`, { exact: true }).fill(reasonText);
+    await expect(confirm).toBeDisabled();
+    await modal.getByRole('checkbox', { name: /Tôi xác nhận .* và hiểu thao tác này có hiệu lực ngay/ }).check();
+    await expect(confirm).toBeEnabled();
     await confirm.click();
     await expect(modal).toBeHidden();
-    expect(payload).toEqual({ command, ...(command === 'REVOKE_LICENSE' ? { reason: 'Vi phạm điều khoản' } : {}) });
+    expect(payload).toEqual({ command, reason: reasonText, confirmed: true });
   });
 }
 
@@ -158,14 +159,14 @@ for (const [status, title, description] of [
     });
     await page.route('**/api/v1/commands/terminal-command', (route) => route.fulfill({ json: { commandId: 'terminal-command', status } }));
     await page.goto('/provider/licenses');
-    await page.getByRole('button', { name: /Thao tác bản quyền/ }).click();
-    await page.getByRole('menuitem', { name: 'Tạm ngưng bản quyền' }).click();
+    await page.getByRole('button', { name: /^Tạm ngưng bản quyền / }).click();
     await page.getByLabel('Lý do tạm ngưng', { exact: true }).fill('Bảo trì');
+    await page.getByRole('checkbox', { name: /Tôi xác nhận .* và hiểu thao tác này có hiệu lực ngay/ }).check();
     await page.getByRole('button', { name: 'Xác nhận tạm ngưng' }).click();
     await expect(page.getByText(title, { exact: true })).toBeVisible();
     await expect(page.getByText(description, { exact: true })).toBeVisible();
     await expect(page.getByText('Có hiệu lực', { exact: true })).toBeVisible();
-    await expect(page.getByRole('button', { name: /Thao tác bản quyền/ })).toBeDisabled();
+    await expect(page.getByRole('button', { name: /^Tạm ngưng bản quyền / })).toBeDisabled();
     expect(posts).toBe(1);
   });
 }
@@ -177,30 +178,30 @@ test('lifecycle menu confirms, preserves reason on failure and waits for project
   let projectionUpdated = false;
   await page.route('**/api/v1/licenses/*/lifecycle', async (route) => {
     posts++;
-    expect(route.request().postDataJSON()).toEqual({ command: 'SUSPEND_LICENSE', reason: 'Bảo trì hệ thống' });
+    expect(route.request().postDataJSON()).toEqual({ command: 'SUSPEND_LICENSE', reason: 'Bảo trì hệ thống', confirmed: true });
     return route.fulfill(posts === 1 ? { status: 500, json: { message: 'Temporary failure' } } : { json: { commandId: 'command-1', licenseId: 'license-1', status: 'PENDING' } });
   });
   await page.route('**/api/v1/commands/command-1', (route) => route.fulfill({ json: { commandId: 'command-1', status: confirmed ? 'CONFIRMED' : 'PENDING' } }));
   await page.route('**/api/v1/licenses', (route) => route.fulfill({ json: [{ ...licenses[1], status: projectionUpdated ? 'SUSPENDED' : 'ACTIVE' }] }));
   await page.goto('/provider/licenses');
-  await page.getByRole('button', { name: /Thao tác bản quyền/ }).click();
-  await page.getByRole('menuitem', { name: 'Tạm ngưng bản quyền' }).click();
+  await page.getByRole('button', { name: /^Tạm ngưng bản quyền / }).click();
   const modal = page.getByRole('dialog', { name: 'Tạm ngưng bản quyền?' });
   await expect(modal.getByRole('button', { name: 'Xác nhận tạm ngưng' })).toBeDisabled();
   await modal.getByLabel('Lý do tạm ngưng').fill('Bảo trì hệ thống');
+  await modal.getByRole('checkbox', { name: /Tôi xác nhận .* và hiểu thao tác này có hiệu lực ngay/ }).check();
   await modal.getByRole('button', { name: 'Xác nhận tạm ngưng' }).click();
   await expect(modal.getByRole('alert')).toBeVisible();
   await expect(modal.getByLabel('Lý do tạm ngưng')).toHaveValue('Bảo trì hệ thống');
   await modal.getByRole('button', { name: 'Xác nhận tạm ngưng' }).click();
   await expect(modal).toBeHidden();
-  await expect(page.getByRole('button', { name: /Thao tác bản quyền/ })).toBeDisabled();
+  await expect(page.getByRole('button', { name: /^Tạm ngưng bản quyền / })).toBeDisabled();
   await expect(page.getByText('Có hiệu lực', { exact: true })).toBeVisible();
   confirmed = true;
   await expect(page.getByText('Yêu cầu đã được xác nhận. Đang cập nhật trạng thái bản quyền.')).toBeVisible();
   await expect(page.getByText('Có hiệu lực', { exact: true })).toBeVisible();
   projectionUpdated = true;
   await expect(page.getByText('Tạm ngưng', { exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: /Thao tác bản quyền/ })).toBeEnabled();
+  await expect(page.getByRole('button', { name: /^Khôi phục bản quyền / })).toBeEnabled();
   expect(posts).toBe(2);
 });
 
@@ -244,6 +245,7 @@ test('Drawer actions open a usable confirmation above the panel and cancel witho
   const confirmation = page.getByRole('dialog', { name: 'Thu hồi bản quyền?' });
   await expect(confirmation.getByRole('button', { name: 'Xác nhận thu hồi' })).toBeDisabled();
   await confirmation.getByLabel('Lý do thu hồi').fill('Kiểm tra thao tác');
+  await confirmation.getByRole('checkbox', { name: /Tôi xác nhận .* và hiểu thao tác này có hiệu lực ngay/ }).check();
   await expect(confirmation.getByRole('button', { name: 'Xác nhận thu hồi' })).toBeEnabled();
   await page.keyboard.press('Escape');
   await expect(confirmation).toBeHidden();
