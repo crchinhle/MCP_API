@@ -213,23 +213,22 @@ export function PaymentStatusScreen() {
   const processingModal = (
     <Modal
       centered
-      className="payment-dialog"
+      className="payment-dialog payment-dialog--processing"
       open={Boolean(processingStage) && dismissedOrder !== id}
       title={processingTitle}
       onCancel={() => setDismissedOrder(id)}
       footer={
         <div className="payment-dialog__actions">
-          <Button type="text" onClick={() => void navigate('/buyer/orders')}>
+          <Button onClick={() => void navigate('/buyer/orders')}>
             Về đơn hàng
           </Button>
           {confirmationDelayed ? (
-            <Button type="text" onClick={() => void navigate('/buyer/support')}>
-              Liên hệ hỗ trợ
-            </Button>
-          ) : null}
-          <Button onClick={() => setDismissedOrder(id)}>Đóng</Button>
-          {confirmationDelayed ? (
-            <Button type="primary" disabled={checking} onClick={() => void checkStatus()}>
+            <Button
+              type="primary"
+              disabled={checking}
+              loading={checking}
+              onClick={() => void checkStatus()}
+            >
               Kiểm tra lại
             </Button>
           ) : null}
@@ -237,22 +236,41 @@ export function PaymentStatusScreen() {
       }
     >
       <div className="payment-processing" role="status" aria-live="polite">
-        {!confirmationDelayed || checking ? <Spin size="large" /> : null}
-        {checking ? <p>Đang kiểm tra lại trạng thái…</p> : null}
-        <p>
-          {processingStage === 'loading'
-            ? 'Đang lấy thông tin đơn hàng của bạn.'
-            : processingStage === 'payment'
-              ? confirmationDelayed
-                ? 'Việc xác nhận đang lâu hơn dự kiến. Nếu đã bị trừ tiền, không thanh toán lại; hãy liên hệ hỗ trợ kèm mã đơn.'
-                : 'Bạn đã quay lại từ SePay. Vui lòng chờ hệ thống xác nhận giao dịch.'
-              : handoff
-                ? handoff.description
-                : isRenewal
-                  ? 'Thanh toán đã xác nhận. Hạn sử dụng đang được cập nhật; mã bản quyền hiện tại được giữ nguyên.'
-                  : 'Thanh toán đã xác nhận. Bản quyền đang được chuẩn bị, bạn không cần thanh toán lại.'}
-        </p>
-        <small>Bạn có thể đóng thông báo. Trạng thái sẽ tiếp tục được cập nhật tự động.</small>
+        <span className="payment-processing__icon" aria-hidden="true">
+          {!confirmationDelayed || checking ? (
+            <Spin />
+          ) : (
+            <ClockCircleOutlined className="payment-processing__icon--warning" />
+          )}
+        </span>
+        <div className="payment-processing__content">
+          {checking ? (
+            <p className="payment-processing__checking">Đang kiểm tra lại trạng thái…</p>
+          ) : null}
+          <p>
+            {processingStage === 'loading'
+              ? 'Đang lấy thông tin đơn hàng của bạn.'
+              : processingStage === 'payment'
+                ? confirmationDelayed
+                  ? 'Việc xác nhận đang lâu hơn dự kiến. Nếu đã bị trừ tiền, không thanh toán lại.'
+                  : 'Bạn đã quay lại từ SePay. Vui lòng chờ hệ thống xác nhận giao dịch.'
+                : handoff
+                  ? handoff.description
+                  : isRenewal
+                    ? 'Thanh toán đã xác nhận. Hạn sử dụng đang được cập nhật; mã bản quyền hiện tại được giữ nguyên.'
+                    : 'Thanh toán đã xác nhận. Bản quyền đang được chuẩn bị, bạn không cần thanh toán lại.'}
+          </p>
+          <small>
+            {confirmationDelayed
+              ? 'Trạng thái tự cập nhật; bạn cũng có thể kiểm tra lại ngay.'
+              : 'Bạn có thể đóng thông báo. Trạng thái sẽ tiếp tục được cập nhật tự động.'}
+          </small>
+          {confirmationDelayed ? (
+            <p className="payment-processing__support">
+              Cần trợ giúp? <Link to="/buyer/support">Liên hệ hỗ trợ</Link> kèm mã đơn.
+            </p>
+          ) : null}
+        </div>
       </div>
     </Modal>
   );

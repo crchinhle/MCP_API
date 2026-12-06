@@ -40,7 +40,7 @@ export function providerHandoffStatus(license: LicenseProjectionDto): {
     return { stage: 'review', label: 'Đang xác minh lại blockchain', description: 'Bằng chứng blockchain đang được kiểm tra lại. Chưa thể nhận mã; bạn không cần thanh toán lại.', tone: 'warning' };
   }
   if (license.status === 'PENDING_ONCHAIN' || license.activationKeyTrustStatus !== 'TRUSTED' || !['CONFIRMED', 'CHAIN_CONFIRMED'].includes(license.finality)) {
-    return { stage: 'blockchain', label: 'Đang xác nhận blockchain', description: 'Thanh toán đã được ghi nhận. Hệ thống đang chờ blockchain xác nhận trước khi bàn giao bản quyền cho nhà cung cấp. Không thanh toán lại.', tone: 'info' };
+    return { stage: 'blockchain', label: 'Đang xác nhận blockchain', description: 'Thanh toán đã được ghi nhận. Hệ thống đang chờ blockchain xác nhận trước khi bàn giao bản quyền cho nhà cung cấp. Bạn không cần thanh toán lại.', tone: 'info' };
   }
   if (license.providerDeliveryStatus === 'FAILED') {
     return { stage: 'failed', label: 'Bàn giao bản quyền cần xử lý', description: 'Thanh toán và blockchain đã được xác nhận. Chưa nhận được xác nhận lưu từ nhà cung cấp; không thanh toán lại. Liên hệ hỗ trợ theo đơn hàng.', tone: 'warning' };

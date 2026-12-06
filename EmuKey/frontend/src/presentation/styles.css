@@ -2672,6 +2672,18 @@ a {
 .payment-dialog .ant-modal-container { border-radius: 16px; }
 .payment-dialog__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .payment-dialog__actions .ant-btn { max-width: 100%; height: auto; min-height: 44px; white-space: normal; }
+.payment-dialog--processing .payment-dialog__actions { flex-wrap: nowrap; }
+.payment-dialog--processing .payment-dialog__actions .ant-btn { white-space: nowrap; }
+@media (max-width: 479px) {
+  .payment-dialog--processing .payment-dialog__actions {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+  .payment-dialog--processing .payment-dialog__actions .ant-btn {
+    width: 100%;
+    white-space: normal;
+  }
+}
 
 .order-key { min-width: 0; }
 .order-key__ready { display: flex; align-items: flex-start; gap: 16px; }
@@ -2974,6 +2986,68 @@ a {
 .payment-processing small {
   max-width: 440px;
   color: var(--muted);
+}
+
+.payment-dialog .payment-processing {
+  flex-direction: row;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 12px;
+  padding: 8px 0 4px;
+  text-align: left;
+}
+
+.payment-processing__icon {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  margin-top: 2px;
+}
+
+.payment-processing__icon--warning {
+  color: var(--warning-text);
+  font-size: 20px;
+}
+
+.payment-processing__content {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.payment-dialog .payment-processing p {
+  max-width: none;
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.payment-dialog .payment-processing small {
+  max-width: none;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.payment-dialog .payment-processing .payment-processing__checking {
+  font-weight: 500;
+}
+
+.payment-dialog .payment-processing .payment-processing__support {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.payment-dialog .payment-processing .payment-processing__support a {
+  color: var(--primary-text, var(--primary));
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 @media (prefers-reduced-motion: reduce) {
