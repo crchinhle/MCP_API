@@ -129,7 +129,9 @@ for (const width of [320, 1440]) {
       await route.fulfill({ json: data });
     });
     await page.goto('/buyer/licenses/existing-license/renew');
-    await expect(page.locator('.order-summary__total').getByText('2.500.000 ₫')).toBeVisible();
+    const total = page.locator('.renewal-summary-total');
+    await expect(total.getByText('Tổng thanh toán', { exact: true })).toBeVisible();
+    await expect(total.getByText('2.500.000 ₫', { exact: true })).toBeVisible();
     await expect(page.locator('input[type="password"]')).toHaveCount(0);
     await page.getByRole('button', { name: 'Tạo đơn gia hạn' }).click();
     await expect(page.getByRole('heading', { name: 'Điều khoản gia hạn' })).toBeVisible();
@@ -157,20 +159,27 @@ for (const review of [false, true]) {
       await route.fulfill({ json: data });
     });
     await page.goto('/buyer/orders/test-order/payment?sepay=success');
+    const status = page.getByRole('region', { name: 'Trạng thái đơn hàng' });
+    const paymentStep = page.getByRole('list', { name: 'Tiến trình đơn hàng' }).getByRole('listitem').filter({
+      has: page.getByText('Thanh toán', { exact: true }),
+    });
     if (review) {
       await expect(page.getByText('Giao dịch đã được ghi nhận nhưng cần kiểm tra')).toBeVisible();
-      await expect(page.locator('.payment-card > header .status-chip')).toHaveClass(/status-chip--warning/);
-      await expect(page.locator('.progress-list li').filter({ hasText: 'Thanh toán' }).locator('.status-chip')).toHaveClass(/status-chip--warning/);
+      await expect(status.getByText('Thanh toán cần kiểm tra', { exact: true })).toHaveClass(/status-chip--warning/);
+      await expect(paymentStep.getByText('Cần kiểm tra', { exact: true })).toHaveClass(/status-chip--warning/);
       await expect(page.getByRole('heading', { name: 'Giao dịch đã được ghi nhận nhưng cần kiểm tra' })).toHaveCount(0);
       await expect(page.getByRole('dialog')).toHaveCount(0);
-      await expect(page.getByRole('button', { name: 'Kiểm tra lại trạng thái' })).toBeVisible();
+      await expect(status.getByRole('button', { name: 'Kiểm tra lại trạng thái' })).toBeVisible();
     } else {
-      await expect(page.locator('.payment-card > header .status-chip')).toHaveClass(/status-chip--info/);
-      await expect(page.locator('.progress-list li').filter({ hasText: 'Thanh toán' }).locator('.status-chip')).toHaveClass(/status-chip--info/);
+      await expect(status.getByText('Đang xác nhận thanh toán', { exact: true })).toHaveClass(/status-chip--info/);
+      await expect(paymentStep.getByText('Đang xác nhận', { exact: true })).toHaveClass(/status-chip--info/);
       await page.clock.fastForward(31_000);
       const delayedConfirmation = page.getByRole('dialog', { name: 'Chưa nhận được xác nhận thanh toán' });
       await expect(delayedConfirmation).toBeVisible();
       await expect(delayedConfirmation.getByText(/Nếu đã bị trừ tiền, không thanh toán lại/)).toBeVisible();
+      await expect(delayedConfirmation.getByRole('button', { name: 'Về đơn hàng', exact: true })).toBeVisible();
+      await expect(delayedConfirmation.getByRole('link', { name: 'Liên hệ hỗ trợ', exact: true })).toHaveAttribute('href', '/buyer/support');
+      await expect(delayedConfirmation.getByRole('button', { name: 'Đóng', exact: true })).toHaveCount(0);
       accepted = true;
       await delayedConfirmation.getByRole('button', { name: 'Kiểm tra lại', exact: true }).click();
       await expect(page.getByRole('heading', { name: 'Thanh toán đã được xác nhận', exact: true })).toBeVisible();
@@ -241,6 +250,9 @@ test.describe('Payment status downstream flow', () => {
   }
 
   test('polls the exact order license, gates retrieval on trust, and never retrieves on reload', async ({ page }) => {
+    await page.route('**/api/v1/notifications', (route) => route.fulfill({
+      json: { items: [], nextCursor: null, unreadCount: 0 },
+    }));
     const orderId = '00000000-0000-4000-8000-000000000502';
     const licenseId = '00000000-0000-4000-8000-000000000401';
     const activationKey = `0x${'aa'.repeat(32)}`;
@@ -385,10 +397,26 @@ for (const state of ['ready', 'success-return', 'cancelled'] as const) {
       await route.fulfill({ json: data });
     });
     await page.goto(`/buyer/orders/test-order/payment${state === 'success-return' ? '?sepay=success' : ''}`);
-    if (state === 'success-return') await page.getByRole('dialog').getByRole('button', { name: 'Đóng', exact: true }).click();
-    await expect(page.getByText('SecureDesk Pro', { exact: true })).toBeVisible();
-    await expect(page.locator('.order-summary__total').getByText('1.200.000 ₫', { exact: true })).toBeVisible();
+    if (state === 'success-return') {
+      const processing = page.getByRole('dialog', { name: 'Đang xác nhận thanh toán', exact: true });
+      await expect(processing).toBeVisible();
+      await expect(processing.getByRole('button', { name: 'Về đơn hàng', exact: true })).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(processing).toBeHidden();
+    }
+    await expect(page.getByRole('heading', { name: 'SecureDesk Pro', exact: true })).toBeVisible();
+    const total = page.locator('.order-summary__total-row');
+    await expect(total.getByText('Tổng thanh toán', { exact: true })).toBeVisible();
+    await expect(total.getByText('1.200.000 ₫', { exact: true })).toBeVisible();
+    const checkout = page.getByRole('button', { name: 'Thanh toán qua SePay', exact: true });
+    if (state === 'ready') await expect(checkout).toBeVisible();
+    else await expect(checkout).toHaveCount(0);
     if (state === 'success-return') await expect(page.getByRole('button', { name: 'Tiếp tục phiên thanh toán' })).toHaveCount(0);
-    if (state === 'cancelled') await expect(page.getByText('Chưa xác nhận', { exact: true })).toBeVisible();
+    if (state === 'cancelled') {
+      const terms = page.getByRole('list', { name: 'Tiến trình đơn hàng' }).getByRole('listitem').filter({
+        has: page.getByText('Chấp nhận điều khoản', { exact: true }),
+      });
+      await expect(terms.getByText('Chưa xác nhận', { exact: true })).toBeVisible();
+    }
   });
 }

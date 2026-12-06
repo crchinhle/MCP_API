@@ -91,6 +91,7 @@ export function AppShell({
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const mobileMenuRef = useRef<HTMLDivElement>(null);
+  const mobileCloseRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     setMenuOpen(false);
@@ -104,7 +105,7 @@ export function AppShell({
           'a[href], button:not([disabled]), [tabindex="0"]',
         ) ?? [],
       );
-    focusable()[0]?.focus();
+    mobileCloseRef.current?.focus();
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         setMenuOpen(false);
@@ -305,6 +306,7 @@ export function AppShell({
                 <span className="role-zone-label">{zoneLabel}</span>
               </div>
               <Button
+                ref={mobileCloseRef}
                 className="role-mobile-close"
                 icon={<CloseOutlined aria-hidden="true" />}
                 onClick={() => {

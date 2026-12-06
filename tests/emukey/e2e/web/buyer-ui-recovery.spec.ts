@@ -117,6 +117,33 @@ for (const width of [320, 768, 1024, 1440]) {
       { id: 'order-payment', orderNumber: 'EMU-PAYMENT', productNameSnapshot: 'SecureDesk', planNameSnapshot: 'Business', priceVndSnapshot: 2682000, orderStatus: 'WAITING_PAYMENT' },
     ] }));
     await page.goto('/buyer/orders');
+    if (width < 768) {
+      const orders = page.getByRole('list', { name: 'Danh sách đơn hàng' });
+      await expect(orders.getByRole('listitem')).toHaveCount(2);
+      for (const [product, price, actions] of [
+        ['Classroom Hub Professional', '1.290.000 ₫', ['Xem chi tiết', 'Hủy đơn']],
+        ['SecureDesk', '2.682.000 ₫', ['Thanh toán', 'Chi tiết', 'Hủy đơn']],
+      ] as const) {
+        const card = orders.getByRole('listitem').filter({ has: page.getByText(product, { exact: true }) });
+        const amount = card.locator('.buyer-order-card__amount');
+        await expect(amount.getByText('Thành tiền', { exact: true })).toBeVisible();
+        const value = amount.getByText(price, { exact: true });
+        await expect(value).toBeVisible();
+        const amountBox = (await amount.boundingBox())!;
+        const valueBox = (await value.boundingBox())!;
+        expect(Math.abs(valueBox.x + valueBox.width - amountBox.x - amountBox.width)).toBeLessThanOrEqual(1);
+        for (const name of actions) {
+          const action = card.getByRole(name === 'Thanh toán' ? 'link' : 'button', { name, exact: true });
+          await action.click({ trial: true });
+          const actionBox = (await action.boundingBox())!;
+          const cardBox = (await card.boundingBox())!;
+          expect(actionBox.x).toBeGreaterThanOrEqual(cardBox.x);
+          expect(actionBox.x + actionBox.width).toBeLessThanOrEqual(cardBox.x + cardBox.width);
+        }
+      }
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      return;
+    }
     const table = page.getByRole('table');
     await expect(table.getByRole('button', { name: 'Xem chi tiết' })).toBeVisible();
     expect(await table.getByRole('columnheader', { name: 'Thành tiền' }).evaluate((el) => getComputedStyle(el).textAlign)).toBe('right');
@@ -154,10 +181,10 @@ test('login email and password controls have matching dimensions', async ({ page
   }
 });
 const license = {
-  id: 'license-one', productName: 'SecureDesk Pro', status: 'ACTIVE',
+  id: 'license-one', originOrderId: 'order-one', productName: 'SecureDesk Pro', status: 'ACTIVE',
   keyVersion: 1, activationKeyTrustStatus: 'TRUSTED', finality: 'CHAIN_CONFIRMED',
   plan: { name: 'Business', version: 1 }, publicLicenseId: 'EMU-TEST',
-  maxActiveDevices: 3, expiresAt: '2027-09-08', activationKeyAvailable: true,
+  maxActiveDevices: 3, activeDeviceCount: 0, expiresAt: '2027-09-08', activationKeyAvailable: true,
 };
 
 test.beforeEach(async ({ context }) => {
@@ -168,7 +195,7 @@ test.beforeEach(async ({ context }) => {
       accessToken: 'ui-test',
       user: { id: 'customer', email: 'test@example.com', displayName: 'Test', role: 'CUSTOMER', status: 'ACTIVE' },
     };
-    if (path === '/licenses') body = [license, { ...license, id: 'license-two', productName: 'Other product', activationKeyAvailable: false }];
+    if (path === '/licenses') body = [license, { ...license, id: 'license-two', originOrderId: 'order-two', productName: 'Other product', activationKeyAvailable: false }];
     if (path === '/licenses/license-one') body = license;
     if (path === '/notifications') body = { items: [], nextCursor: null, unreadCount: 0 };
     if (path.endsWith('/activation-key/retrieve')) body = { activationKey, keyVersion: 1, deliveryId: route.request().postDataJSON().deliveryId, retryUntil: '2099-01-01T00:00:00Z' };
@@ -247,7 +274,18 @@ for (const width of [320, 390, 1440]) {
   test(`keeps the one-time key scoped to its license without overflow at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     await page.goto('/buyer/licenses');
-    await page.getByRole('button', { name: 'Chi tiết' }).first().click();
+    const list = page.getByRole('region', { name: 'Danh sách bản quyền', exact: true });
+    const entries = width <= 768 ? list.getByRole('article') : list.getByRole('row').filter({
+      has: page.getByRole('button', { name: 'Chi tiết', exact: true }),
+    });
+    await expect(entries).toHaveCount(2);
+    const sectionBox = (await list.boundingBox())!;
+    const layout = width <= 768 ? list.locator('.buyer-license-card-list') : list.getByRole('region', { name: 'Bảng danh sách bản quyền' });
+    await expect(layout).toBeVisible();
+    const layoutBox = (await layout.boundingBox())!;
+    expect(layoutBox.x).toBeGreaterThanOrEqual(sectionBox.x);
+    expect(layoutBox.x + layoutBox.width).toBeLessThanOrEqual(sectionBox.x + sectionBox.width);
+    await entries.filter({ hasText: 'SecureDesk Pro' }).getByRole('button', { name: 'Chi tiết', exact: true }).click();
     const licenseDialog = page.getByRole('dialog', { name: 'Chi tiết bản quyền' });
     await licenseDialog.getByRole('button', { name: 'Mã bản quyền', exact: true }).click();
     await licenseDialog.getByRole('button', { name: 'Nhận mã bản quyền một lần', exact: true }).click();
@@ -259,15 +297,9 @@ for (const width of [320, 390, 1440]) {
     expect(dialogBox!.x + dialogBox!.width).toBeLessThanOrEqual(width);
     expect(dialogBox!.width).toBeLessThanOrEqual(width);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-    const table = await page.locator('.buyer-license-table .ant-table-wrapper').boundingBox();
-    const tableSection = await page.locator('.buyer-license-table').boundingBox();
-    expect(table).not.toBeNull();
-    expect(tableSection).not.toBeNull();
-    expect(table!.x).toBeGreaterThanOrEqual(tableSection!.x);
-    expect(table!.x + table!.width).toBeLessThanOrEqual(tableSection!.x + tableSection!.width);
     await keyDialog.getByRole('button', { name: 'Đóng', exact: true }).click();
     await expect(licenseDialog).toBeVisible();
-    const detailDialog = page.getByRole('dialog');
+    const detailDialog = licenseDialog;
     await detailDialog.getByRole('button', { name: 'Tổng quan', exact: true }).click();
     await detailDialog.getByRole('button', { name: 'Mã bản quyền', exact: true }).click();
     await detailDialog.getByRole('button', { name: 'Xem mã bản quyền', exact: true }).click();
@@ -275,17 +307,18 @@ for (const width of [320, 390, 1440]) {
     await expect(reopenedKeyDialog.getByLabel('Mã bản quyền đã cấp')).toHaveValue(activationKey);
     await reopenedKeyDialog.getByRole('button', { name: 'Đóng', exact: true }).click();
     const keyTabs = detailDialog.getByRole('button', { name: 'Mã bản quyền', exact: true });
-    await expect(keyTabs).toHaveClass(/active/);
+    await expect(keyTabs).toHaveAttribute('aria-pressed', 'true');
     await detailDialog.getByRole('button', { name: 'Thiết bị', exact: true }).click();
-    await expect(detailDialog.getByRole('button', { name: 'Thiết bị', exact: true })).toHaveClass(/active/);
-    await expect(detailDialog.getByText('Đang sử dụng 0/3 thiết bị.')).toBeVisible();
-    await detailDialog.getByRole('button', { name: 'Tổng quan', exact: true }).click();
+    const deviceDialog = page.getByRole('dialog', { name: 'Quản lý thiết bị' });
+    await expect(deviceDialog.getByRole('button', { name: 'Thiết bị', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(deviceDialog.getByText('Đang sử dụng 0/3 thiết bị.')).toBeVisible();
+    await deviceDialog.getByRole('button', { name: 'Tổng quan', exact: true }).click();
     await detailDialog.getByRole('button', { name: 'Close', exact: true }).click();
-    await page.getByRole('button', { name: 'Chi tiết' }).nth(1).click();
+    await entries.filter({ hasText: 'Other product' }).getByRole('button', { name: 'Chi tiết', exact: true }).click();
     const otherLicenseDialog = page.getByRole('dialog', { name: 'Chi tiết bản quyền' });
     await otherLicenseDialog.getByRole('button', { name: 'Mã bản quyền', exact: true }).click();
     await expect(otherLicenseDialog.getByText('Mã bản quyền hiện không sẵn sàng để nhận.')).toBeVisible();
     await expect(otherLicenseDialog.getByLabel('Mã bản quyền đã cấp')).toHaveCount(0);
-    await expect(page.locator('code')).toHaveCount(0);
+    await expect(page.locator('code').filter({ hasText: activationKey })).toHaveCount(0);
   });
 }

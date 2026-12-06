@@ -221,30 +221,51 @@ test('provider mobile navigation traps focus and restores it on Escape', async (
   const trigger = page.getByRole('button', { name: 'Mở menu vai trò', exact: true });
   await trigger.click();
   const menu = page.getByRole('dialog', { name: 'Menu điều hướng' });
-  await expect(menu.getByRole('button', { name: 'Đóng menu', exact: true })).toBeFocused();
+  const close = menu.getByRole('button', { name: 'Đóng menu', exact: true });
+  const brand = menu.getByRole('link', { name: 'Về trang chủ EmuKey' });
+  await expect(close).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(brand).toBeFocused();
   await page.keyboard.press('Shift+Tab');
   await expect(menu.getByRole('button', { name: 'Đăng xuất', exact: true })).toBeFocused();
   await page.keyboard.press('Tab');
-  await expect(menu.getByRole('button', { name: 'Đóng menu', exact: true })).toBeFocused();
+  await expect(brand).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(close).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(menu).toHaveCount(0);
   await expect(trigger).toBeFocused();
 });
 
 // Navigation/empty-state checks with an isolated API; these are not live integration evidence.
+const publicRoutes = [
+  ['/', 'Phần mềm bản quyền cho công việc của bạn'],
+  ['/catalog', 'Danh mục phần mềm'],
+  ['/compare', 'So sánh gói bản quyền'],
+  ['/verify', 'Xác minh Blockchain'],
+  ['/help', 'Trung tâm hướng dẫn'],
+  ['/auth', 'Đăng nhập'],
+  ['/auth?mode=register', 'Đăng ký tài khoản'],
+  ['/auth?mode=forgot', 'Quên mật khẩu'],
+  ['/auth?mode=verify', 'Xác minh email'],
+] as const;
+
 for (const width of [390, 1280]) {
-  for (const path of ['/', '/catalog', '/compare', '/verify', '/help', '/auth', '/auth?mode=register', '/auth?mode=forgot', '/auth?mode=verify']) {
-  test(`public and auth pages keep titles and fit the viewport at ${width}px ${path}`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 900 });
-    await page.route('**/api/v1/**', (route) => route.fulfill(route.request().url().endsWith('/auth/refresh')
-      ? { status: 401, json: { message: 'Unauthorized' } }
-      : { json: [] }));
+  for (const [path, title] of publicRoutes) {
+    test(`public and auth pages keep titles and fit the viewport at ${width}px ${path}`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.route('**/api/v1/**', (route) => route.fulfill(route.request().url().endsWith('/auth/refresh')
+        ? { status: 401, json: { message: 'Unauthorized' } }
+        : { json: [] }));
       await page.goto(path);
-      await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
-      // The home, catalog and verification pages introduce their purpose.
-      await expect(page.locator('h1 + p, .auth-card > p')).toHaveCount(['/', '/catalog', '/verify'].includes(path) ? 1 : 0);
+      const heading = page.getByRole('heading', { level: 1 });
+      await expect(heading).toHaveText(title);
+      await expect(heading).toBeVisible();
+      const intro = page.locator('h1 + p');
+      await expect(intro).toBeVisible();
+      await expect(intro).toHaveText(/\S/);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-  });
+    });
   }
 }
 
@@ -253,6 +274,7 @@ const workspaces = [
     ['/provider', 'Tổng quan nhà cung cấp'],
     ['/provider/catalog', 'Sản phẩm và gói bán'],
     ['/provider/licenses', 'Bản quyền'],
+    ['/provider/integration', 'Tích hợp'],
     ['/provider/knowledge', 'Tài liệu sản phẩm'],
     ['/provider/operations', 'Thanh toán & đối soát'],
     ['/provider/profile', 'Hồ sơ tài khoản'],
@@ -293,13 +315,17 @@ for (const workspace of workspaces) {
       });
       for (const [path, heading] of workspace.routes) {
         await page.goto(path);
-        await expect(page.getByRole('heading', { name: heading, exact: true }).first()).toBeVisible();
+        await expect(page.getByRole('heading', { level: 1, name: heading, exact: true })).toBeVisible();
         await expect(page.locator('.role-label')).toHaveCount(0);
-        await expect(page.locator('.workspace-page-header p, .catalog-help')).toHaveCount(0);
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
       }
-      if (width <= 760) await page.getByRole('button', { name: 'Mở menu vai trò' }).click();
-      await page.getByRole('button', { name: 'Thông báo', exact: true }).click();
+      const mobile = width < 992;
+      if (mobile) await page.getByRole('button', { name: 'Mở menu vai trò' }).click();
+      const shell = mobile ? page.getByRole('dialog', { name: 'Menu điều hướng' }) : page.getByRole('complementary');
+      if (workspace.role === 'PROVIDER_ADMIN') {
+        await expect(shell.getByRole('link', { name: 'Tích hợp', exact: true })).toHaveAttribute('href', '/provider/integration');
+      }
+      await shell.getByRole('button', { name: 'Thông báo', exact: true }).click();
       await page.getByRole('button', { name: 'Xem thêm thông báo' }).click();
       await expect(page.getByText('Notice 8', { exact: true })).toBeVisible();
       expect(errors).toEqual([]);
