@@ -27,7 +27,7 @@ import { VerifyLicenseScreen } from '../screens/licenses/VerifyLicenseScreen';
 import { OrderDetailScreen } from '../screens/orders/OrderDetailScreen';
 import { OrdersScreen } from '../screens/orders/OrdersScreen';
 import { PaymentHistoryScreen } from '../screens/orders/PaymentHistoryScreen';
-import { colors, sizes, typography } from '../theme/tokens';
+import { colors, fontFamilies, sizes, typography } from '../theme/tokens';
 import type {
   AccountStackParamList,
   CartStackParamList,
@@ -425,10 +425,15 @@ export function CustomerTabs() {
         headerShown: false,
         tabBarActiveTintColor: colors.primary,
         tabBarInactiveTintColor: colors.muted,
-        tabBarActiveBackgroundColor: colors.infoSurface,
+        tabBarActiveBackgroundColor: colors.primarySurface,
         tabBarLabelVisibilityMode: 'labeled',
         tabBarAllowFontScaling: true,
         tabBarLabelStyle: typography.tabLabel,
+        tabBarBadgeStyle: {
+          backgroundColor: colors.primary,
+          color: colors.onPrimary,
+          fontFamily: fontFamilies.semibold,
+        },
         tabBarItemStyle: {
           minHeight: sizes.minHitTarget,
           paddingHorizontal: 2,

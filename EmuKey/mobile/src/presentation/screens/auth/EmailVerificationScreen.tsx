@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Platform, StyleSheet, View } from 'react-native';
 
 import {
   MobileApiError,
@@ -11,6 +12,7 @@ import { AppButton } from '../../components/ui/AppButton';
 import { AppText } from '../../components/ui/AppText';
 import { InlineNotice } from '../../components/ui/InlineNotice';
 import { SurfaceCard } from '../../components/ui/SurfaceCard';
+import { spacing } from '../../theme/tokens';
 
 export interface EmailVerificationScreenProps {
   readonly email?: string;
@@ -79,10 +81,18 @@ export function EmailVerificationScreen({
 
   return (
     <Screen
+      contentContainerStyle={styles.scrollContent}
       edges={['bottom']}
       header={<AppHeader onBack={onBackToLogin} title="Xác minh email" />}
       keyboardAware
+      keyboardVerticalOffset={Platform.OS === 'ios' ? 64 : 0}
     >
+      <View style={styles.brandBlock}>
+        <AppText tone="primary" variant="brandWordmark">
+          EmuKey
+        </AppText>
+      </View>
+
       <SurfaceCard>
         {verificationState === 'pending' ? (
           <InlineNotice message="Đang xác minh email..." tone="info" />
@@ -117,6 +127,7 @@ export function EmailVerificationScreen({
                 label="Gửi lại email xác minh"
                 loading={resending}
                 onPress={() => void handleResend()}
+                size="large"
                 variant="primary"
               />
             ) : null}
@@ -127,9 +138,19 @@ export function EmailVerificationScreen({
           fullWidth
           label="Quay lại đăng nhập"
           onPress={onBackToLogin}
-          variant={verificationState === 'verified' ? 'primary' : 'secondary'}
+          size={verificationState === 'verified' ? 'large' : 'regular'}
+          variant={verificationState === 'verified' ? 'primary' : 'tertiary'}
         />
       </SurfaceCard>
     </Screen>
   );
 }
+
+const styles = StyleSheet.create({
+  scrollContent: {
+    paddingBottom: spacing.xl,
+  },
+  brandBlock: {
+    gap: spacing.xxs,
+  },
+});

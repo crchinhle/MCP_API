@@ -159,15 +159,21 @@ export function OrdersScreen({
           return (
             <Pressable
               key={tab.key}
+              accessibilityLabel={tab.label}
               accessibilityRole="tab"
               accessibilityState={{ selected: active }}
+              android_ripple={{ color: colors.subtle }}
               hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
               onPress={() => setStatusFilter(tab.key)}
-              style={[styles.chip, active ? styles.chipActive : null]}
+              style={({ pressed }) => [
+                styles.chip,
+                active ? styles.chipActive : null,
+                pressed && !active ? styles.pressed : null,
+              ]}
             >
               <AppText
                 singleLineSafe
-                tone={active ? 'info' : 'secondary'}
+                tone={active ? 'primaryText' : 'secondary'}
                 variant={active ? 'secondarySemibold' : 'secondary'}
               >
                 {tab.label}
@@ -178,13 +184,18 @@ export function OrdersScreen({
         <Pressable
           accessibilityLabel="Chọn trạng thái khác"
           accessibilityRole="button"
+          android_ripple={{ color: colors.subtle }}
           hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
           onPress={() => setFilterSheetOpen(true)}
-          style={[styles.chip, isExtraStatus ? styles.chipActive : null]}
+          style={({ pressed }) => [
+            styles.chip,
+            isExtraStatus ? styles.chipActive : null,
+            pressed && !isExtraStatus ? styles.pressed : null,
+          ]}
         >
           <AppText
             singleLineSafe
-            tone={isExtraStatus ? 'info' : 'secondary'}
+            tone={isExtraStatus ? 'primaryText' : 'secondary'}
             variant={isExtraStatus ? 'secondarySemibold' : 'secondary'}
           >
             {isExtraStatus ? orderStatusLabel(statusFilter) : 'Khác...'}
@@ -272,8 +283,9 @@ export function OrdersScreen({
               <Pressable
                 accessibilityLabel="Xóa từ khóa tìm đơn hàng"
                 accessibilityRole="button"
+                android_ripple={{ color: colors.subtle }}
                 onPress={() => setQuery('')}
-                style={styles.clearBtn}
+                style={({ pressed }) => [styles.clearBtn, pressed ? styles.pressed : null]}
               >
                 <AppIcon name="close" size={sizes.iconSm} tone="muted" />
               </Pressable>
@@ -282,16 +294,18 @@ export function OrdersScreen({
           <Pressable
             accessibilityLabel="Lọc thêm trạng thái đơn hàng"
             accessibilityRole="button"
+            android_ripple={{ color: colors.subtle }}
             onPress={() => setFilterSheetOpen(true)}
-            style={[
+            style={({ pressed }) => [
               styles.filterBtn,
               statusFilter !== 'ALL' ? styles.filterBtnActive : null,
+              pressed && statusFilter === 'ALL' ? styles.pressed : null,
             ]}
           >
             <AppIcon
               name="filter"
               size={sizes.iconMd}
-              tone={statusFilter !== 'ALL' ? 'info' : 'secondary'}
+              tone={statusFilter !== 'ALL' ? 'primaryText' : 'secondary'}
             />
           </Pressable>
         </View>
@@ -396,8 +410,12 @@ export function OrdersScreen({
         transparent
         visible={actionsMenuOpen}
       >
-        <Pressable onPress={() => setActionsMenuOpen(false)} style={styles.menuBackdrop}>
-          <Pressable style={styles.menuCard}>
+        <Pressable
+          accessibilityRole="none"
+          onPress={() => setActionsMenuOpen(false)}
+          style={styles.menuBackdrop}
+        >
+          <Pressable accessible={false} style={styles.menuCard}>
             <AppText accessibilityRole="header" variant="sectionTitle">
               Tùy chọn danh sách đơn hàng
             </AppText>
@@ -472,9 +490,11 @@ const styles = StyleSheet.create({
   },
   clearBtn: {
     alignItems: 'center',
+    borderRadius: radius.pill,
     justifyContent: 'center',
     minHeight: sizes.minHitTarget,
     minWidth: sizes.minHitTarget,
+    overflow: 'hidden',
   },
   filterBtn: {
     alignItems: 'center',
@@ -485,10 +505,11 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     minHeight: sizes.minHitTarget,
     minWidth: sizes.minHitTarget,
+    overflow: 'hidden',
   },
   filterBtnActive: {
-    backgroundColor: colors.infoSurface,
-    borderColor: colors.primary,
+    backgroundColor: colors.primarySurface,
+    borderColor: colors.primaryBorder,
   },
   chipsScroll: {
     gap: spacing.xs,
@@ -502,11 +523,15 @@ const styles = StyleSheet.create({
     borderWidth: sizes.borderWidth,
     justifyContent: 'center',
     minHeight: 36,
+    overflow: 'hidden',
     paddingHorizontal: spacing.md,
   },
   chipActive: {
-    backgroundColor: colors.infoSurface,
-    borderColor: colors.primary,
+    backgroundColor: colors.primarySurface,
+    borderColor: colors.primaryBorder,
+  },
+  pressed: {
+    backgroundColor: colors.subtle,
   },
   listContent: {
     flexGrow: 1,

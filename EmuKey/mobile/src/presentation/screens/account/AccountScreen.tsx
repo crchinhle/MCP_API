@@ -33,7 +33,9 @@ interface MenuRowProps {
 function MenuRow({ icon, title, subtitle, onPress }: MenuRowProps) {
   return (
     <Pressable
+      accessibilityLabel={subtitle ? `${title}, ${subtitle}` : title}
       accessibilityRole="button"
+      android_ripple={{ color: colors.subtle }}
       onPress={onPress}
       style={({ pressed }) => [styles.menuRow, pressed ? styles.menuRowPressed : null]}
     >
@@ -221,6 +223,7 @@ const styles = StyleSheet.create({
   },
   menuCard: {
     gap: 0,
+    overflow: 'hidden',
     padding: 0,
   },
   menuRow: {
@@ -232,12 +235,14 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.sm,
   },
   menuRowPressed: {
-    backgroundColor: colors.surfaceSelected,
+    backgroundColor: colors.subtle,
   },
   menuIconBox: {
     alignItems: 'center',
-    backgroundColor: colors.infoSurface,
+    backgroundColor: colors.primarySurface,
+    borderColor: colors.primaryBorder,
     borderRadius: radius.control,
+    borderWidth: sizes.borderWidth,
     height: 36,
     justifyContent: 'center',
     width: 36,

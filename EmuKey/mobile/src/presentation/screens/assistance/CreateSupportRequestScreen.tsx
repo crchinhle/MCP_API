@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Platform, StyleSheet } from 'react-native';
 
 import {
   conversationContextLabels,
@@ -14,6 +15,7 @@ import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { FormField } from '../../components/ui/FormField';
 import { InlineNotice } from '../../components/ui/InlineNotice';
 import { SurfaceCard } from '../../components/ui/SurfaceCard';
+import { spacing } from '../../theme/tokens';
 
 export interface CreateSupportRequestScreenProps {
   readonly contextType?: SupportContextType;
@@ -82,13 +84,15 @@ export function CreateSupportRequestScreen({
 
   return (
     <Screen
+      contentContainerStyle={styles.scrollContent}
       edges={['bottom']}
       header={<AppHeader onBack={handleBackPress} title="Tạo yêu cầu hỗ trợ" />}
       keyboardAware
+      keyboardVerticalOffset={Platform.OS === 'ios' ? 64 : 0}
     >
       {contextType !== 'GENERAL' ? (
-        <SurfaceCard>
-          <AppText tone="muted" variant="secondarySemibold">
+        <SurfaceCard variant="accent">
+          <AppText tone="primaryText" variant="secondarySemibold">
             Ngữ cảnh liên quan
           </AppText>
           <AppText variant="bodySemibold">
@@ -158,3 +162,9 @@ export function CreateSupportRequestScreen({
     </Screen>
   );
 }
+
+const styles = StyleSheet.create({
+  scrollContent: {
+    paddingBottom: spacing.xl,
+  },
+});

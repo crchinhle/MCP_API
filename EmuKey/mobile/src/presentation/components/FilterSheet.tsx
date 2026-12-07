@@ -51,8 +51,9 @@ export function FilterSheet({
             <Pressable
               accessibilityLabel="Đóng bộ lọc"
               accessibilityRole="button"
+              android_ripple={{ color: colors.subtle }}
               onPress={onClose}
-              style={styles.closeBtn}
+              style={({ pressed }) => [styles.closeBtn, pressed ? styles.pressed : null]}
             >
               <AppIcon name="close" size={sizes.iconMd} tone="secondary" />
             </Pressable>
@@ -63,22 +64,28 @@ export function FilterSheet({
               return (
                 <Pressable
                   key={option.value}
+                  accessibilityLabel={option.label}
                   accessibilityRole="radio"
                   accessibilityState={{ selected }}
+                  android_ripple={{ color: colors.subtle }}
                   onPress={() => {
                     onSelect(option.value);
                     onClose();
                   }}
-                  style={[styles.optionRow, selected ? styles.optionSelected : null]}
+                  style={({ pressed }) => [
+                    styles.optionRow,
+                    selected ? styles.optionSelected : null,
+                    pressed && !selected ? styles.pressed : null,
+                  ]}
                 >
                   <AppText
-                    tone={selected ? 'info' : 'default'}
+                    tone={selected ? 'primaryText' : 'default'}
                     variant={selected ? 'bodySemibold' : 'body'}
                   >
                     {option.label}
                   </AppText>
                   {selected ? (
-                    <AppIcon name="check" size={sizes.iconSm} tone="info" />
+                    <AppIcon name="check" size={sizes.iconSm} tone="primaryText" />
                   ) : null}
                 </Pressable>
               );
@@ -128,24 +135,33 @@ const styles = StyleSheet.create({
   },
   closeBtn: {
     alignItems: 'center',
+    borderRadius: radius.pill,
     justifyContent: 'center',
     minHeight: sizes.minHitTarget,
     minWidth: sizes.minHitTarget,
+    overflow: 'hidden',
   },
   optionsList: {
     flexGrow: 0,
   },
   optionRow: {
     alignItems: 'center',
+    borderColor: 'transparent',
     borderRadius: radius.control,
+    borderWidth: sizes.borderWidth,
     flexDirection: 'row',
     justifyContent: 'space-between',
     minHeight: sizes.minHitTarget,
+    overflow: 'hidden',
     paddingHorizontal: spacing.sm,
     paddingVertical: spacing.xs,
   },
   optionSelected: {
-    backgroundColor: colors.infoSurface,
+    backgroundColor: colors.primarySurface,
+    borderColor: colors.primaryBorder,
+  },
+  pressed: {
+    backgroundColor: colors.subtle,
   },
   footer: {
     flexDirection: 'row',

@@ -72,13 +72,14 @@ export function TermsAcceptance({
             accessibilityLabel="Tôi đã đọc và đồng ý với điều khoản dịch vụ"
             accessibilityRole="checkbox"
             accessibilityState={{ checked: accepted, disabled }}
+            android_ripple={disabled ? undefined : { color: colors.subtle }}
             disabled={disabled}
             onPress={() => onChangeAccepted(!accepted)}
             style={({ pressed }) => [
               styles.checkboxRow,
               accepted ? styles.checkboxSelected : null,
               disabled ? styles.checkboxDisabled : null,
-              pressed && !disabled ? styles.pressed : null,
+              pressed && !disabled && !accepted ? styles.pressed : null,
             ]}
           >
             <View
@@ -125,11 +126,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: spacing.sm,
     minHeight: sizes.minHitTarget,
+    overflow: 'hidden',
     padding: spacing.sm,
   },
   checkboxSelected: {
-    backgroundColor: colors.infoSurface,
-    borderColor: colors.primary,
+    backgroundColor: colors.primarySurface,
+    borderColor: colors.primaryBorder,
   },
   checkboxDisabled: {
     backgroundColor: colors.surfaceDisabled,

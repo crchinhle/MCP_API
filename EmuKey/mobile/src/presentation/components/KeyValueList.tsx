@@ -11,9 +11,10 @@ export interface KeyValueRow {
 
 export interface KeyValueListProps {
   readonly rows: readonly KeyValueRow[];
+  readonly inverse?: boolean;
 }
 
-export function KeyValueList({ rows }: KeyValueListProps) {
+export function KeyValueList({ rows, inverse = false }: KeyValueListProps) {
   if (!rows.length) return null;
 
   return (
@@ -21,13 +22,17 @@ export function KeyValueList({ rows }: KeyValueListProps) {
       {rows.map((row, index) => (
         <View
           key={`${row.label}-${index}`}
-          style={[styles.row, index > 0 ? styles.rowDivider : null]}
+          style={[
+            styles.row,
+            index > 0 ? (inverse ? styles.rowDividerInverse : styles.rowDivider) : null,
+          ]}
         >
-          <AppText tone="muted" variant="secondary">
+          <AppText tone={inverse ? 'inverseMuted' : 'muted'} variant="secondary">
             {row.label}
           </AppText>
           <AppText
             selectable
+            tone={inverse ? 'inverse' : 'default'}
             variant={row.mono ? 'mono' : 'bodySemibold'}
           >
             {row.value}
@@ -48,6 +53,11 @@ const styles = StyleSheet.create({
   },
   rowDivider: {
     borderTopColor: colors.border,
+    borderTopWidth: sizes.borderWidth,
+    paddingTop: spacing.xs,
+  },
+  rowDividerInverse: {
+    borderTopColor: colors.inverseBorder,
     borderTopWidth: sizes.borderWidth,
     paddingTop: spacing.xs,
   },

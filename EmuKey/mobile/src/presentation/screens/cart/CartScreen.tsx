@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { FlatList, StyleSheet, View } from 'react-native';
+import { FlatList, RefreshControl, StyleSheet, View } from 'react-native';
 
 import { useCart } from '../../../application/cart/cartContext';
 import { useCatalogProducts } from '../../../application/catalog/useCatalog';
@@ -14,7 +14,7 @@ import { InlineNotice } from '../../components/ui/InlineNotice';
 import { StatusBadge } from '../../components/ui/StatusBadge';
 import { SurfaceCard } from '../../components/ui/SurfaceCard';
 import { formatPlanDisplayName, formatVnd } from '../../formatters';
-import { spacing } from '../../theme/tokens';
+import { colors, spacing } from '../../theme/tokens';
 
 export interface CartScreenProps {
   readonly onOpenNotifications: () => void;
@@ -61,6 +61,14 @@ export function CartScreen({
   }, [catalog.products]);
 
   const catalogReady = !catalog.loading && !catalog.error;
+  const totalReferenceVnd = useMemo(
+    () =>
+      items.reduce((sum, item) => {
+        const livePlan = planLookup.get(item.planId);
+        return sum + (livePlan?.priceVnd ?? item.referencePriceVnd);
+      }, 0),
+    [items, planLookup],
+  );
 
   return (
     <Screen
@@ -105,6 +113,21 @@ export function CartScreen({
           contentContainerStyle={styles.listContent}
           data={items}
           keyExtractor={(item) => item.id}
+          ListHeaderComponent={
+            items.length > 0 ? (
+              <SurfaceCard variant="accent">
+                <AppText tone="primaryText" variant="secondarySemibold">
+                  {items.length} gói đã lưu
+                </AppText>
+                <AppText tone="primaryText" variant="priceDetail">
+                  {formatVnd(totalReferenceVnd)}
+                </AppText>
+                <AppText tone="secondary" variant="secondary">
+                  Tổng giá tham khảo của các gói trong giỏ · Thanh toán từng gói.
+                </AppText>
+              </SurfaceCard>
+            ) : null
+          }
           ListEmptyComponent={
             <FeedbackState
               actionLabel="Khám phá sản phẩm"
@@ -113,6 +136,14 @@ export function CartScreen({
               mode="empty"
               onAction={onBrowseCatalog}
               title="Chưa có gói được lưu"
+            />
+          }
+          refreshControl={
+            <RefreshControl
+              colors={[colors.primary]}
+              onRefresh={() => void catalog.refresh()}
+              refreshing={catalog.refreshing}
+              tintColor={colors.primary}
             />
           }
           renderItem={({ item }) => {
@@ -142,8 +173,10 @@ export function CartScreen({
                 </View>
 
                 <View style={styles.priceBlock}>
-                  <AppText tone={isCustomized ? 'secondary' : 'primary'} variant={isCustomized ? 'secondarySemibold' : 'priceCard'}>
-                    {isCustomized ? 'Giá gói gốc (tham khảo): ' : 'Giá tham khảo: '}
+                  <AppText tone="secondary" variant="secondary">
+                    {isCustomized ? 'Giá gói gốc (tham khảo)' : 'Giá tham khảo'}
+                  </AppText>
+                  <AppText tone="primary" variant="priceCard">
                     {formatVnd(livePlan?.priceVnd ?? item.referencePriceVnd)}
                   </AppText>
                   {isCustomized ? (

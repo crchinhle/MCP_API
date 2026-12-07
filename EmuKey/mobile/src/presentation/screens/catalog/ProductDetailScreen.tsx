@@ -40,6 +40,16 @@ export function ProductDetailScreen({
   const [selectedPlanId, setSelectedPlanId] = useState<string>('');
   const [compareIds, setCompareIds] = useState<string[]>([]);
   const [imageFailed, setImageFailed] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const handleRefresh = async () => {
+    setRefreshing(true);
+    try {
+      await reload();
+    } finally {
+      setRefreshing(false);
+    }
+  };
 
   useEffect(() => {
     if (!product) return;
@@ -139,6 +149,8 @@ export function ProductDetailScreen({
         ) : undefined
       }
       header={<AppHeader onBack={onBack} title="Chi tiết sản phẩm" />}
+      onRefresh={() => void handleRefresh()}
+      refreshing={refreshing}
     >
       <SurfaceCard>
         <View style={styles.heroRow}>
@@ -152,7 +164,7 @@ export function ProductDetailScreen({
             />
           ) : (
             <View style={styles.artworkFallback}>
-              <AppText tone="primary" variant="pageTitle">
+              <AppText tone="primaryText" variant="pageTitle">
                 {getInitials(product.name)}
               </AppText>
             </View>
@@ -256,7 +268,11 @@ export function ProductDetailScreen({
             Hướng dẫn liên quan
           </AppText>
           {helpDocs.data.items.map((doc) => (
-            <SurfaceCard key={doc.id} onPress={() => onOpenHelpDocument(doc.id)}>
+            <SurfaceCard
+              key={doc.id}
+              accessibilityLabel={doc.title}
+              onPress={() => onOpenHelpDocument(doc.id)}
+            >
               <AppText variant="bodySemibold">{doc.title}</AppText>
               {doc.summary ? (
                 <AppText numberOfLines={2} tone="secondary" variant="secondary">
@@ -288,8 +304,8 @@ const styles = StyleSheet.create({
   },
   artworkFallback: {
     alignItems: 'center',
-    backgroundColor: colors.infoSurface,
-    borderColor: colors.infoBorder,
+    backgroundColor: colors.primarySurface,
+    borderColor: colors.primaryBorder,
     borderRadius: radius.card,
     borderWidth: sizes.borderWidth,
     height: 72,

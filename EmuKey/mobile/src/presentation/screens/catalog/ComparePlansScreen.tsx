@@ -58,8 +58,21 @@ export function ComparePlansScreen({
   );
   const [selectorOpen, setSelectorOpen] = useState(selectedIds.length < 2);
   const [choiceSearch, setChoiceSearch] = useState('');
+  const [refreshing, setRefreshing] = useState(false);
   const catalog = useCatalogProducts();
   const { comparison, loading, error, reload } = useComparePlans(selectedIds);
+
+  const handleRefresh = async () => {
+    setRefreshing(true);
+    try {
+      await Promise.all([
+        catalog.refresh(),
+        selectedIds.length >= 2 ? reload() : Promise.resolve(),
+      ]);
+    } finally {
+      setRefreshing(false);
+    }
+  };
 
   const planById = useMemo(() => {
     const map = new Map<
@@ -119,7 +132,11 @@ export function ComparePlansScreen({
   };
 
   return (
-    <Screen header={<AppHeader onBack={onBack} title="So sánh gói" />}>
+    <Screen
+      header={<AppHeader onBack={onBack} title="So sánh gói" />}
+      onRefresh={() => void handleRefresh()}
+      refreshing={refreshing}
+    >
       <SurfaceCard>
         <View style={styles.selectorHeader}>
           <View style={styles.selectorTitle}>
@@ -147,13 +164,23 @@ export function ComparePlansScreen({
                   key={id}
                   accessibilityLabel={`Bỏ chọn ${label}`}
                   accessibilityRole="button"
+                  android_ripple={{ color: colors.subtle }}
+                  hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
                   onPress={() => toggleId(id)}
-                  style={styles.selectedChip}
+                  style={({ pressed }) => [
+                    styles.selectedChip,
+                    pressed ? styles.chipPressed : null,
+                  ]}
                 >
-                  <AppText numberOfLines={1} style={styles.selectedChipText} tone="info" variant="secondarySemibold">
+                  <AppText
+                    numberOfLines={1}
+                    style={styles.selectedChipText}
+                    tone="primaryText"
+                    variant="secondarySemibold"
+                  >
                     {label}
                   </AppText>
-                  <AppIcon name="close" size={14} tone="info" />
+                  <AppIcon name="close" size={14} tone="primaryText" />
                 </Pressable>
               );
             })}
@@ -205,20 +232,23 @@ export function ComparePlansScreen({
                       return (
                         <Pressable
                           key={plan.id}
+                          accessibilityLabel={`${product.name} · ${formatPlanDisplayName(plan.name)} · ${formatVnd(plan.priceVnd)}`}
                           accessibilityRole="checkbox"
                           accessibilityState={{ checked, disabled }}
+                          android_ripple={disabled ? undefined : { color: colors.subtle }}
                           disabled={disabled}
                           onPress={() => toggleId(plan.id)}
-                          style={[
+                          style={({ pressed }) => [
                             styles.choiceRow,
                             checked ? styles.choiceSelected : null,
                             disabled ? styles.choiceDisabled : null,
+                            pressed && !disabled && !checked ? styles.rowPressed : null,
                           ]}
                         >
                           <AppIcon
                             name={checked ? 'checkCircle' : 'plus'}
                             size={sizes.iconSm}
-                            tone={checked ? 'info' : 'muted'}
+                            tone={checked ? 'primaryText' : 'muted'}
                           />
                           <AppText style={styles.choiceText} variant="secondarySemibold">
                             {formatPlanDisplayName(plan.name)}
@@ -273,7 +303,11 @@ export function ComparePlansScreen({
                       {plan.productName} · {plan.name} (v{plan.version})
                     </AppText>
                   </View>
-                  <AppText style={styles.valueText} variant="bodySemibold">
+                  <AppText
+                    style={styles.valueText}
+                    tone={dimension.key === 'priceVnd' ? 'primary' : 'default'}
+                    variant={dimension.key === 'priceVnd' ? 'priceCard' : 'bodySemibold'}
+                  >
                     {formatDimensionValue(dimension.key, dimension.values[plan.id])}
                   </AppText>
                 </View>
@@ -323,16 +357,20 @@ const styles = StyleSheet.create({
   },
   selectedChip: {
     alignItems: 'center',
-    backgroundColor: colors.infoSurface,
-    borderColor: colors.primary,
+    backgroundColor: colors.primarySurface,
+    borderColor: colors.primaryBorder,
     borderRadius: radius.pill,
     borderWidth: sizes.borderWidth,
     flexDirection: 'row',
     gap: spacing.xxs,
     maxWidth: '100%',
     minHeight: 36,
+    overflow: 'hidden',
     paddingHorizontal: spacing.sm,
     paddingVertical: spacing.xxs,
+  },
+  chipPressed: {
+    backgroundColor: colors.primaryBorder,
   },
   selectedChipText: {
     flexShrink: 1,
@@ -358,12 +396,16 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: spacing.xs,
     minHeight: sizes.minHitTarget,
+    overflow: 'hidden',
     paddingHorizontal: spacing.sm,
     paddingVertical: spacing.xs,
   },
   choiceSelected: {
-    backgroundColor: colors.infoSurface,
-    borderColor: colors.primary,
+    backgroundColor: colors.primarySurface,
+    borderColor: colors.primaryBorder,
+  },
+  rowPressed: {
+    backgroundColor: colors.subtle,
   },
   choiceDisabled: {
     backgroundColor: colors.surfaceDisabled,

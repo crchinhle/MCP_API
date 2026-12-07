@@ -43,10 +43,20 @@ export function DevicesScreen({ licenseId, onBack }: DevicesScreenProps) {
   );
 
   const [deviceNames, setDeviceNames] = useState<Record<string, string>>({});
+  const [refreshing, setRefreshing] = useState(false);
   const [revokeTarget, setRevokeTarget] = useState<{
     id: string;
     label: string;
   } | null>(null);
+
+  const handleRefresh = async () => {
+    setRefreshing(true);
+    try {
+      await Promise.all([reloadLicense(), devicesState.reload()]);
+    } finally {
+      setRefreshing(false);
+    }
+  };
 
   if (licenseLoading && !license) {
     return (
@@ -97,6 +107,9 @@ export function DevicesScreen({ licenseId, onBack }: DevicesScreenProps) {
           }
         />
       }
+      keyboardAware
+      onRefresh={() => void handleRefresh()}
+      refreshing={refreshing}
     >
       <SurfaceCard>
         <AppText variant="cardTitle">{license.productName}</AppText>

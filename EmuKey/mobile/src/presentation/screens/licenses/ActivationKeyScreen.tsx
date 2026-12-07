@@ -17,7 +17,7 @@ import { AppText } from '../../components/ui/AppText';
 import { FeedbackState } from '../../components/ui/FeedbackState';
 import { InlineNotice } from '../../components/ui/InlineNotice';
 import { SurfaceCard } from '../../components/ui/SurfaceCard';
-import { spacing } from '../../theme/tokens';
+import { colors, radius, sizes, spacing } from '../../theme/tokens';
 
 export interface ActivationKeyScreenProps {
   readonly licenseId: string;
@@ -135,24 +135,32 @@ export function ActivationKeyScreen({
 
         {activationKey ? (
           <View style={styles.keyBox}>
-            <AppText
-              accessibilityLabel="Mã bản quyền"
-              selectable={revealed}
-              variant="mono"
-            >
-              {revealed ? activationKey : maskActivationKey(activationKey)}
-            </AppText>
+            <View style={styles.keyCodeBlock}>
+              <AppText
+                accessibilityLabel="Mã bản quyền"
+                selectable={revealed}
+                style={styles.keyCodeText}
+                tone="inverse"
+                variant="mono"
+              >
+                {revealed ? activationKey : maskActivationKey(activationKey)}
+              </AppText>
+            </View>
             <View style={styles.keyActions}>
               <AppButton
                 icon={revealed ? 'eyeOff' : 'eye'}
                 label={revealed ? 'Ẩn mã' : 'Hiện mã'}
                 onPress={() => setRevealed((v) => !v)}
+                size="large"
+                style={styles.keyActionBtn}
                 variant="secondary"
               />
               <AppButton
                 icon="copy"
                 label={copied ? 'Đã sao chép' : 'Sao chép mã'}
                 onPress={() => void copyKey()}
+                size="large"
+                style={styles.keyActionBtn}
                 variant="primary"
               />
             </View>
@@ -237,10 +245,27 @@ const styles = StyleSheet.create({
   keyBox: {
     gap: spacing.sm,
   },
+  keyCodeBlock: {
+    backgroundColor: colors.inverseSurface,
+    borderColor: colors.inverseBorder,
+    borderRadius: radius.control,
+    borderWidth: sizes.borderWidth,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.md,
+  },
+  keyCodeText: {
+    fontSize: 16,
+    letterSpacing: 0.6,
+    lineHeight: 24,
+  },
   keyActions: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: spacing.xs,
+  },
+  keyActionBtn: {
+    flexGrow: 1,
+    minWidth: 140,
   },
   emailActions: {
     gap: spacing.xs,

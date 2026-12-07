@@ -15,8 +15,11 @@
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
+    "@expo-google-fonts/bricolage-grotesque": "0.4.1",
     "@expo-google-fonts/great-vibes": "0.4.1",
+    "@expo-google-fonts/ibm-plex-mono": "0.4.2",
     "@expo-google-fonts/ibm-plex-sans": "0.4.1",
+    "@expo-google-fonts/inter": "0.4.2",
     "@expo/vector-icons": "15.0.2",
     "@noble/curves": "1.9.1",
     "@noble/hashes": "1.8.0",

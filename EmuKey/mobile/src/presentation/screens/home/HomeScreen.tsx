@@ -253,24 +253,24 @@ export function HomeScreen({
         />
       </View>
 
-      <View style={styles.heroBanner}>
-        <AppText style={styles.heroEyebrow} variant="secondarySemibold">
+      <SurfaceCard style={styles.heroBanner} variant="inverse">
+        <AppText tone="inverseMuted" variant="secondarySemibold">
           Cửa hàng phần mềm EmuKey
         </AppText>
-        <AppText style={styles.heroTitle} variant="sectionTitle">
+        <AppText tone="inverse" variant="sectionTitle">
           Phần mềm bản quyền cho công việc của bạn
         </AppText>
-        <AppText style={styles.heroSubtitle} variant="secondary">
+        <AppText tone="inverseMuted" variant="secondary">
           Chọn gói phù hợp, quản lý giấy phép tập trung và xác minh trạng thái on-chain.
         </AppText>
         <View style={styles.heroActions}>
           <AppButton
             label="Khám phá danh mục"
             onPress={() => onOpenCatalog()}
-            variant="secondary"
+            variant="primary"
           />
         </View>
-      </View>
+      </SurfaceCard>
 
       <View style={styles.section}>
         <AppText accessibilityRole="header" variant="sectionTitle">
@@ -367,9 +367,14 @@ export function HomeScreen({
             <>
               <View style={styles.metricsRow}>
                 <Pressable
+                  accessibilityLabel={`${metrics.activeLicenses} bản quyền đang hoạt động`}
                   accessibilityRole="button"
+                  android_ripple={{ color: colors.subtle }}
                   onPress={() => onOpenLicenses('ACTIVE')}
-                  style={styles.metricTile}
+                  style={({ pressed }) => [
+                    styles.metricTile,
+                    pressed ? styles.metricTilePressed : null,
+                  ]}
                 >
                   <AppText tone="primary" variant="pageTitle">
                     {metrics.activeLicenses}
@@ -380,9 +385,14 @@ export function HomeScreen({
                 </Pressable>
 
                 <Pressable
+                  accessibilityLabel={`${metrics.licensesExpiringWithin30Days} bản quyền sắp hết hạn`}
                   accessibilityRole="button"
+                  android_ripple={{ color: colors.subtle }}
                   onPress={() => onOpenLicenses('expiring')}
-                  style={styles.metricTile}
+                  style={({ pressed }) => [
+                    styles.metricTile,
+                    pressed ? styles.metricTilePressed : null,
+                  ]}
                 >
                   <AppText
                     tone={metrics.licensesExpiringWithin30Days > 0 ? 'warning' : 'default'}
@@ -396,12 +406,21 @@ export function HomeScreen({
                 </Pressable>
 
                 <Pressable
+                  accessibilityLabel={
+                    metrics.activeDevices === null
+                      ? 'Theo gói, bên bán quản lý thiết bị'
+                      : `${metrics.activeDevices} thiết bị đang dùng`
+                  }
                   accessibilityRole="button"
+                  android_ripple={{ color: colors.subtle }}
                   onPress={() => onOpenLicenses()}
-                  style={styles.metricTile}
+                  style={({ pressed }) => [
+                    styles.metricTile,
+                    pressed ? styles.metricTilePressed : null,
+                  ]}
                 >
                   <AppText
-                    tone={metrics.activeDevices === null ? 'info' : 'default'}
+                    tone={metrics.activeDevices === null ? 'primaryText' : 'default'}
                     variant={metrics.activeDevices === null ? 'bodySemibold' : 'cardTitle'}
                   >
                     {metrics.activeDevices === null ? 'Theo gói' : String(metrics.activeDevices)}
@@ -473,7 +492,9 @@ export function HomeScreen({
           {shortcuts.map((item) => (
             <Pressable
               key={item.key}
+              accessibilityLabel={item.label}
               accessibilityRole="button"
+              android_ripple={{ color: colors.subtle }}
               onPress={item.onPress}
               style={({ pressed }) => [
                 styles.shortcutTile,
@@ -512,19 +533,7 @@ const styles = StyleSheet.create({
     minHeight: sizes.minHitTarget,
   },
   heroBanner: {
-    backgroundColor: '#122952',
-    borderRadius: radius.card,
     gap: spacing.xs,
-    padding: spacing.md,
-  },
-  heroEyebrow: {
-    color: '#d1e1ff',
-  },
-  heroTitle: {
-    color: colors.onPrimary,
-  },
-  heroSubtitle: {
-    color: '#e0eaff',
   },
   heroActions: {
     alignItems: 'flex-start',
@@ -557,8 +566,14 @@ const styles = StyleSheet.create({
     flexBasis: '30%',
     flexGrow: 1,
     gap: spacing.xxs,
+    minHeight: sizes.minHitTarget,
     minWidth: 92,
+    overflow: 'hidden',
     padding: spacing.xs,
+  },
+  metricTilePressed: {
+    backgroundColor: colors.primarySurface,
+    borderColor: colors.primaryBorder,
   },
   shortcutGrid: {
     flexDirection: 'row',
@@ -574,6 +589,7 @@ const styles = StyleSheet.create({
     flexGrow: 1,
     gap: spacing.xs,
     minHeight: 80,
+    overflow: 'hidden',
     padding: spacing.md,
   },
   shortcutPressed: {
@@ -581,8 +597,10 @@ const styles = StyleSheet.create({
   },
   shortcutIconBox: {
     alignItems: 'center',
-    backgroundColor: colors.infoSurface,
+    backgroundColor: colors.primarySurface,
+    borderColor: colors.primaryBorder,
     borderRadius: radius.control,
+    borderWidth: sizes.borderWidth,
     height: 36,
     justifyContent: 'center',
     width: 36,

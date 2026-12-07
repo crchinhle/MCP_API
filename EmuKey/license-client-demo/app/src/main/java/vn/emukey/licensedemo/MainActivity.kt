@@ -5,18 +5,25 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import java.security.SecureRandom
@@ -59,8 +66,15 @@ class MainActivity : ComponentActivity() {
             .onFailure { storeReadable = false; storageError = true }
 
         setContent {
-            MaterialTheme {
-                Surface(Modifier.fillMaxSize()) {
+            MaterialTheme(
+                colorScheme = lightColorScheme(
+                    primary = AppTeal,
+                    onPrimary = Color.White,
+                    background = Color(0xFFF9FAFB),
+                    surface = Color(0xFFF9FAFB),
+                ),
+            ) {
+                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     val selected = devices.firstOrNull { it.code == selectedCode }
                     BackHandler(enabled = creating || selected != null, onBack = ::showList)
                     LaunchedEffect(selected?.code, foreground) {
@@ -99,15 +113,70 @@ class MainActivity : ComponentActivity() {
             OutlinedButton(onClick = ::refreshDevices, enabled = !refreshing) { Text("Làm mới") }
         }
         PullToRefreshBox(isRefreshing = refreshing, onRefresh = ::refreshDevices, modifier = Modifier.fillMaxSize()) {
-            LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (devices.isEmpty()) item { Text("Chưa có máy ảo.") }
                 items(devices, key = { it.code }) { device ->
-                    OutlinedCard(onClick = { showDevice(device.code) }, modifier = Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text("${device.name} · ${device.code}", style = MaterialTheme.typography.titleMedium)
-                            Text("${device.productName} / ${device.planName}")
-                            Text(device.statusText())
-                            device.latest?.let { Text("Kiểm tra lúc ${it.time.asTime()}") }
+                    val status = device.currentStatus()
+                    val palette = status.tone().colors()
+                    val summaryLine = device.summaryLine(status)
+                    Card(
+                        onClick = { showDevice(device.code) },
+                        modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = CardDefaults.cardColors(containerColor = Color.White),
+                        border = BorderStroke(1.dp, CardBorderColor),
+                    ) {
+                        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+                            Box(
+                                modifier = Modifier
+                                    .width(4.dp)
+                                    .fillMaxHeight()
+                                    .background(palette.text),
+                            )
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = device.name,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    StatusChip(
+                                        status = status,
+                                        modifier = Modifier.widthIn(max = 190.dp),
+                                    )
+                                }
+                                Text(
+                                    text = "${device.code} · ${device.productName} · ${device.planName}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = SecondaryTextColor,
+                                )
+                                if (summaryLine != null) {
+                                    Text(
+                                        text = summaryLine,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = Color(0xFF1F2937),
+                                    )
+                                }
+                                device.latest?.let {
+                                    Text(
+                                        text = "Kiểm tra lúc ${it.time.asTime()}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MutedTextColor,
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -186,24 +255,44 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun DeviceDetail(device: VirtualDevice) {
         val busy = device.code in busyDevices
+        val status = device.currentStatus()
         val removed = device.lastResponse?.status == ActivationStatus.DEVICE_REMOVED
+        val lastSummary = device.lastResponse?.let { "${it.status.message}, ${it.time.asTime()}" }
+        val explanation = statusExplanation(
+            status = status,
+            devicePlanName = device.planName,
+            mismatchedPlanName = device.latest?.planName,
+            lastResponseSummary = lastSummary,
+        )
         Column(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             OutlinedButton(onClick = ::showList) { Text("Danh sách máy") }
             Text("${device.name} · ${device.code}", style = MaterialTheme.typography.headlineSmall)
-            Text("Ứng dụng · ${device.productName}")
-            Text("Gói bản quyền · ${device.planName}")
-            Text("Bắt đầu · ${device.periodStart?.asDate() ?: "—"}")
-            Text("Hết hạn · ${device.expiresAt?.asDate() ?: "—"}")
-            Text("Số máy · ${device.usage() ?: "—"}")
-            Text("Mã thiết bị · ${device.deviceId ?: "—"}")
-            Text(device.statusText(), style = MaterialTheme.typography.titleMedium)
-            device.latest?.let { check ->
-                Text("Kiểm tra lúc ${check.time.asTime()}")
-                if (check.status == ActivationStatus.PLAN_MISMATCH) {
-                    Text("Key thuộc gói ${check.planName ?: "không rõ"}, máy này cần gói ${device.planName}")
+            StatusHeroCard(
+                status = status,
+                explanation = explanation,
+                checkedAtLabel = device.latest?.time?.asTime(),
+                expiresAtLabel = device.expiresAt?.asDate(),
+                usageLabel = device.usage(),
+            )
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+                border = BorderStroke(1.dp, CardBorderColor),
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text("Ứng dụng · ${device.productName}")
+                    Text("Gói bản quyền · ${device.planName}")
+                    Text("Bắt đầu · ${device.periodStart?.asDate() ?: "—"}")
+                    Text("Hết hạn · ${device.expiresAt?.asDate() ?: "—"}")
+                    Text("Số máy · ${device.usage() ?: "—"}")
+                    Text("Mã thiết bị · ${device.deviceId ?: "—"}")
                 }
             }
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -324,12 +413,14 @@ private fun VirtualDevice.usage(): String? {
     return "${activeDevices ?: "—"}/$max máy"
 }
 
-private fun VirtualDevice.statusText(): String {
-    val status = latest?.status ?: ActivationStatus.NO_KEY
-    return when (status) {
-        ActivationStatus.ACTIVE -> listOfNotNull(status.message, expiresAt?.let { "hết hạn ${it.asDate()}" }, usage()).joinToString(" · ")
-        ActivationStatus.OFFLINE -> lastResponse?.let { "${status.message} (lần cuối: ${it.status.message}, ${it.time.asTime()})" }
-            ?: status.message
-        else -> status.message
-    }
+private fun VirtualDevice.currentStatus(): ActivationStatus = latest?.status ?: ActivationStatus.NO_KEY
+
+private fun VirtualDevice.summaryLine(status: ActivationStatus): String? = when (status) {
+    ActivationStatus.ACTIVE -> listOfNotNull(
+        expiresAt?.let { "Hết hạn ${it.asDate()}" },
+        usage(),
+    ).joinToString(" · ").takeIf { it.isNotEmpty() }
+    ActivationStatus.OFFLINE -> lastResponse?.let { "Lần cuối: ${it.status.message}, ${it.time.asTime()}" }
+    ActivationStatus.PLAN_MISMATCH -> "Key thuộc gói ${latest?.planName ?: "không rõ"}"
+    else -> null
 }

@@ -2,7 +2,7 @@ import { Pressable, StyleSheet, View } from 'react-native';
 
 import { useNotifications } from '../../application/notifications/notificationContext';
 import { formatUnreadBadge } from '../formatters';
-import { colors, radius, sizes, spacing } from '../theme/tokens';
+import { colors, fontFamilies, radius, sizes, spacing } from '../theme/tokens';
 import { AppIcon } from './ui/AppIcon';
 import { AppText } from './ui/AppText';
 
@@ -23,6 +23,7 @@ export function NotificationBell({ onPress, visible = true }: NotificationBellPr
     <Pressable
       accessibilityLabel={accessibilityLabel}
       accessibilityRole="button"
+      android_ripple={{ color: colors.subtle }}
       onPress={onPress}
       style={({ pressed }) => [styles.button, pressed ? styles.pressed : null]}
       testID="header-notification-bell"
@@ -46,6 +47,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     minHeight: sizes.minHitTarget,
     minWidth: sizes.minHitTarget,
+    overflow: 'hidden',
     paddingHorizontal: spacing.xs,
   },
   pressed: {
@@ -64,8 +66,8 @@ const styles = StyleSheet.create({
     top: 4,
   },
   badgeText: {
+    fontFamily: fontFamilies.bold,
     fontSize: 11,
-    fontWeight: '700',
     lineHeight: 14,
   },
 });

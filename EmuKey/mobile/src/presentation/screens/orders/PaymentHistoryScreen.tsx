@@ -42,6 +42,11 @@ function PaymentHistoryCard({
 
   return (
     <SurfaceCard
+      accessibilityLabel={
+        item.orderId
+          ? `${productLabel}, ${orderLabel}, ${formatVnd(item.amountVnd)}`
+          : undefined
+      }
       onPress={item.orderId ? () => onOpenOrderDetail(item.orderId!) : undefined}
     >
       <View style={styles.headerRow}>
@@ -65,16 +70,31 @@ function PaymentHistoryCard({
       </View>
 
       <View style={styles.metaBlock}>
-        <AppText tone="secondary" variant="secondary">
-          Mã đơn: {orderLabel}
-        </AppText>
+        <View style={styles.metaRow}>
+          <AppText tone="secondary" variant="secondary">
+            Mã đơn:
+          </AppText>
+          <AppText
+            selectable
+            style={styles.metaCode}
+            tone={item.orderNumber ? 'default' : 'secondary'}
+            variant={item.orderNumber ? 'mono' : 'secondary'}
+          >
+            {orderLabel}
+          </AppText>
+        </View>
         <AppText tone="secondary" variant="secondary">
           Thời điểm: {formatDateTimeVi(item.providerOccurredAt)}
         </AppText>
         {item.providerTransactionReference ? (
-          <AppText tone="secondary" variant="secondary">
-            Mã tham chiếu: {item.providerTransactionReference}
-          </AppText>
+          <View style={styles.metaRow}>
+            <AppText tone="secondary" variant="secondary">
+              Mã tham chiếu:
+            </AppText>
+            <AppText selectable style={styles.metaCode} variant="mono">
+              {item.providerTransactionReference}
+            </AppText>
+          </View>
         ) : null}
         {reviewLabel ? (
           <AppText tone="muted" variant="secondary">
@@ -180,6 +200,15 @@ const styles = StyleSheet.create({
   },
   metaBlock: {
     gap: spacing.xxs,
+  },
+  metaRow: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.xxs,
+  },
+  metaCode: {
+    flexShrink: 1,
   },
   footerRow: {
     alignItems: 'center',

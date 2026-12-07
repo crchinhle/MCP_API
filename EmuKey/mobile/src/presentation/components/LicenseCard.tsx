@@ -29,7 +29,10 @@ export function LicenseCard({ license, onOpen }: LicenseCardProps) {
       : `${license.activeDeviceCount}/${license.maxActiveDevices} thiết bị`;
 
   return (
-    <SurfaceCard onPress={() => onOpen(license.id)}>
+    <SurfaceCard
+      accessibilityLabel={`${license.productName} · ${license.plan.name}`}
+      onPress={() => onOpen(license.id)}
+    >
       <View style={styles.headerRow}>
         <View style={styles.titleCol}>
           <AppText variant="cardTitle">{license.productName}</AppText>
@@ -51,7 +54,7 @@ export function LicenseCard({ license, onOpen }: LicenseCardProps) {
         <AppText tone="secondary" variant="secondary">
           Mã: {licenseKeyStatusText(license)} · {deviceScope}
         </AppText>
-        <AppText ellipsizeMode="middle" numberOfLines={1} tone="muted" variant="secondary">
+        <AppText ellipsizeMode="middle" numberOfLines={1} tone="muted" variant="mono">
           {license.publicLicenseId}
         </AppText>
       </View>

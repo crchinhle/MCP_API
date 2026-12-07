@@ -41,15 +41,22 @@ describe('mobile design system primitives', () => {
   });
 
   it('uses Web brand light canvas, semantic roles, and overlay tokens without drift', () => {
-    expect(colors.canvas).toBe('#f7f9fb');
-    expect(colors.primary).toBe('#1a4dc7');
-    expect(colors.primaryPressed).toBe('#163fa4');
-    expect(colors.link).toBe('#163fa4');
-    expect(colors.surface).toBe('#ffffff');
-    expect(colors.subtle).toBe('#f1f5f9');
-    expect(colors.surfaceDisabled).toBe('#f1f5f9');
-    expect(colors.overlayBackdrop).toBe('rgba(28, 28, 26, 0.45)');
-    expect(colors.dangerPressed).toBe('#7f1b1e');
+    expect(colors.canvas).toBe('#F9FAFB');
+    expect(colors.primary).toBe('#0F766E');
+    expect(colors.primaryPressed).toBe('#115E59');
+    expect(colors.primarySurface).toBe('#F0FDFA');
+    expect(colors.primaryBorder).toBe('#CCFBF1');
+    expect(colors.primaryText).toBe('#115E59');
+    expect(colors.link).toBe('#0F766E');
+    expect(colors.surface).toBe('#FFFFFF');
+    expect(colors.subtle).toBe('#F3F4F6');
+    expect(colors.surfaceDisabled).toBe('#F3F4F6');
+    expect(colors.inverseSurface).toBe('#111827');
+    expect(colors.inverseBorder).toBe('#1F2937');
+    expect(colors.inverseText).toBe('#F9FAFB');
+    expect(colors.inverseMuted).toBe('#9CA3AF');
+    expect(colors.overlayBackdrop).toBe('rgba(17, 24, 39, 0.45)');
+    expect(colors.dangerPressed).toBe('#991B1B');
   });
 
   it('uses semantic surfaceDisabled styling (not container opacity) for disabled AppButton and link tone for tertiary', async () => {

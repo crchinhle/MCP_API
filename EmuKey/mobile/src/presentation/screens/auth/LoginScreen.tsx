@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Platform, StyleSheet, View } from 'react-native';
 
 import { login, MobileApiError, type MobileSession } from '../../../infrastructure/api/client';
 import { Screen } from '../../components/layout/Screen';
@@ -78,7 +78,12 @@ export function LoginScreen({
   };
 
   return (
-    <Screen edges={['top', 'bottom']} keyboardAware>
+    <Screen
+      contentContainerStyle={styles.scrollContent}
+      edges={['top', 'bottom']}
+      keyboardAware
+      keyboardVerticalOffset={Platform.OS === 'ios' ? 24 : 0}
+    >
       <View style={styles.brandBlock}>
         <AppText accessibilityRole="header" tone="primary" variant="brandWordmark">
           EmuKey
@@ -208,6 +213,9 @@ export function LoginScreen({
 }
 
 const styles = StyleSheet.create({
+  scrollContent: {
+    paddingBottom: spacing.xl,
+  },
   brandBlock: {
     gap: spacing.xxs,
     marginTop: spacing.xs,

@@ -140,6 +140,7 @@ export function ConversationThreadScreen({
             testID="thread-message-list"
             contentContainerStyle={styles.listContent}
             data={messages}
+            keyboardShouldPersistTaps="handled"
             keyExtractor={(item) => `${item.id}:${item.senderType}`}
             ListEmptyComponent={
               <FeedbackState
@@ -187,15 +188,20 @@ export function ConversationThreadScreen({
           />
           {hasUnreadBelow ? (
             <Pressable
+              accessibilityLabel="Cuộn xuống tin nhắn mới"
               accessibilityRole="button"
+              android_ripple={{ color: colors.subtle }}
               onPress={() => {
                 nearBottomRef.current = true;
                 setHasUnreadBelow(false);
                 listRef.current?.scrollToEnd({ animated: true });
               }}
-              style={styles.jumpPill}
+              style={({ pressed }) => [
+                styles.jumpPill,
+                pressed ? styles.jumpPillPressed : null,
+              ]}
             >
-              <AppText tone="info" variant="secondarySemibold">
+              <AppText tone="primaryText" variant="secondarySemibold">
                 Tin nhắn mới ↓
               </AppText>
             </Pressable>
@@ -276,15 +282,22 @@ const styles = StyleSheet.create({
     paddingTop: spacing.xs,
   },
   jumpPill: {
+    alignItems: 'center',
     alignSelf: 'center',
-    backgroundColor: colors.infoSurface,
-    borderColor: colors.infoBorder,
+    backgroundColor: colors.primarySurface,
+    borderColor: colors.primaryBorder,
     borderRadius: radius.pill,
     borderWidth: sizes.borderWidth,
     bottom: spacing.sm,
+    justifyContent: 'center',
+    minHeight: sizes.minHitTarget,
+    overflow: 'hidden',
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.xs,
     position: 'absolute',
+  },
+  jumpPillPressed: {
+    backgroundColor: colors.primaryBorder,
   },
   listContent: {
     flexGrow: 1,

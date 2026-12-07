@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, View } from 'react-native';
 
 import { MobileApiError, register } from '../../../infrastructure/api/client';
 import type { RegisterDto } from '../../../infrastructure/api/generated';
@@ -93,10 +93,18 @@ export function RegisterScreen({ onBack, onRegistered }: RegisterScreenProps) {
 
   return (
     <Screen
+      contentContainerStyle={styles.scrollContent}
       edges={['bottom']}
       header={<AppHeader onBack={onBack} title="Đăng ký tài khoản" />}
       keyboardAware
+      keyboardVerticalOffset={Platform.OS === 'ios' ? 64 : 0}
     >
+      <View style={styles.brandBlock}>
+        <AppText tone="primary" variant="brandWordmark">
+          EmuKey
+        </AppText>
+      </View>
+
       <InlineNotice
         message="Tạo tài khoản khách hàng EmuKey để mua và quản lý bản quyền."
         tone="info"
@@ -128,14 +136,20 @@ export function RegisterScreen({ onBack, onRegistered }: RegisterScreenProps) {
               return (
                 <Pressable
                   key={option.value}
+                  accessibilityLabel={option.label}
                   accessibilityRole="radio"
                   accessibilityState={{ selected }}
+                  android_ripple={{ color: colors.subtle }}
                   disabled={pending}
                   onPress={() => setCustomerType(option.value)}
-                  style={[styles.chip, selected ? styles.chipSelected : null]}
+                  style={({ pressed }) => [
+                    styles.chip,
+                    selected ? styles.chipSelected : null,
+                    pressed ? styles.chipPressed : null,
+                  ]}
                 >
                   <AppText
-                    tone={selected ? 'info' : 'secondary'}
+                    tone={selected ? 'primaryText' : 'secondary'}
                     variant={selected ? 'secondarySemibold' : 'secondary'}
                   >
                     {option.label}
@@ -204,6 +218,12 @@ export function RegisterScreen({ onBack, onRegistered }: RegisterScreenProps) {
 }
 
 const styles = StyleSheet.create({
+  scrollContent: {
+    paddingBottom: spacing.xl,
+  },
+  brandBlock: {
+    gap: spacing.xxs,
+  },
   group: {
     gap: spacing.xs,
   },
@@ -220,11 +240,15 @@ const styles = StyleSheet.create({
     borderWidth: sizes.borderWidth,
     justifyContent: 'center',
     minHeight: sizes.minHitTarget,
+    overflow: 'hidden',
     paddingHorizontal: spacing.sm,
     paddingVertical: spacing.xs,
   },
   chipSelected: {
-    backgroundColor: colors.infoSurface,
-    borderColor: colors.primary,
+    backgroundColor: colors.primarySurface,
+    borderColor: colors.primaryBorder,
+  },
+  chipPressed: {
+    backgroundColor: colors.subtle,
   },
 });

@@ -121,8 +121,9 @@ export function CatalogScreen({
             <Pressable
               accessibilityLabel="Xóa từ khóa tìm kiếm"
               accessibilityRole="button"
+              android_ripple={{ color: colors.subtle }}
               onPress={() => setQuery('')}
-              style={styles.clearBtn}
+              style={({ pressed }) => [styles.clearBtn, pressed ? styles.pressed : null]}
             >
               <AppIcon name="close" size={sizes.iconSm} tone="muted" />
             </Pressable>
@@ -135,26 +136,40 @@ export function CatalogScreen({
           </AppText>
           <View style={styles.sortRow}>
             <Pressable
+              accessibilityLabel="Mặc định"
               accessibilityRole="radio"
               accessibilityState={{ selected: sort === 'default' }}
+              android_ripple={{ color: colors.subtle }}
+              hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
               onPress={() => setSort('default')}
-              style={[styles.sortChip, sort === 'default' ? styles.sortChipActive : null]}
+              style={({ pressed }) => [
+                styles.sortChip,
+                sort === 'default' ? styles.sortChipActive : null,
+                pressed && sort !== 'default' ? styles.pressed : null,
+              ]}
             >
               <AppText
-                tone={sort === 'default' ? 'info' : 'secondary'}
+                tone={sort === 'default' ? 'primaryText' : 'secondary'}
                 variant="secondarySemibold"
               >
                 Mặc định
               </AppText>
             </Pressable>
             <Pressable
+              accessibilityLabel="Giá tăng dần"
               accessibilityRole="radio"
               accessibilityState={{ selected: sort === 'price-asc' }}
+              android_ripple={{ color: colors.subtle }}
+              hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
               onPress={() => setSort('price-asc')}
-              style={[styles.sortChip, sort === 'price-asc' ? styles.sortChipActive : null]}
+              style={({ pressed }) => [
+                styles.sortChip,
+                sort === 'price-asc' ? styles.sortChipActive : null,
+                pressed && sort !== 'price-asc' ? styles.pressed : null,
+              ]}
             >
               <AppText
-                tone={sort === 'price-asc' ? 'info' : 'secondary'}
+                tone={sort === 'price-asc' ? 'primaryText' : 'secondary'}
                 variant="secondarySemibold"
               >
                 Giá tăng dần
@@ -251,9 +266,11 @@ const styles = StyleSheet.create({
   },
   clearBtn: {
     alignItems: 'center',
+    borderRadius: radius.pill,
     justifyContent: 'center',
     minHeight: sizes.minHitTarget,
     minWidth: sizes.minHitTarget,
+    overflow: 'hidden',
   },
   metaRow: {
     alignItems: 'center',
@@ -275,11 +292,15 @@ const styles = StyleSheet.create({
     borderWidth: sizes.borderWidth,
     justifyContent: 'center',
     minHeight: 36,
+    overflow: 'hidden',
     paddingHorizontal: spacing.sm,
   },
   sortChipActive: {
-    backgroundColor: colors.infoSurface,
-    borderColor: colors.primary,
+    backgroundColor: colors.primarySurface,
+    borderColor: colors.primaryBorder,
+  },
+  pressed: {
+    backgroundColor: colors.subtle,
   },
   listContent: {
     flexGrow: 1,

@@ -1,6 +1,6 @@
 import { DefaultTheme, type Theme } from '@react-navigation/native';
 
-import { colors } from './tokens';
+import { colors, fontFamilies } from './tokens';
 
 export const mobileNavigationTheme: Theme = {
   ...DefaultTheme,
@@ -13,5 +13,23 @@ export const mobileNavigationTheme: Theme = {
     text: colors.text,
     border: colors.border,
     notification: colors.errorText,
+  },
+  fonts: {
+    regular: {
+      fontFamily: fontFamilies.regular,
+      fontWeight: 'normal',
+    },
+    medium: {
+      fontFamily: fontFamilies.medium,
+      fontWeight: 'normal',
+    },
+    bold: {
+      fontFamily: fontFamilies.semibold,
+      fontWeight: 'normal',
+    },
+    heavy: {
+      fontFamily: fontFamilies.bold,
+      fontWeight: 'normal',
+    },
   },
 };

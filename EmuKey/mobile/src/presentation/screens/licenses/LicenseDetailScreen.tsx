@@ -106,13 +106,13 @@ export function LicenseDetailScreen({
         />
       ) : null}
 
-      <SurfaceCard>
+      <SurfaceCard variant="inverse">
         <View style={styles.headerRow}>
           <View style={styles.titleCol}>
-            <AppText accessibilityRole="header" variant="sectionTitle">
+            <AppText accessibilityRole="header" tone="inverse" variant="sectionTitle">
               {license.productName}
             </AppText>
-            <AppText tone="secondary" variant="secondary">
+            <AppText tone="inverseMuted" variant="secondary">
               {license.plan.name} · v{license.plan.version}
             </AppText>
           </View>
@@ -126,6 +126,7 @@ export function LicenseDetailScreen({
         </View>
 
         <KeyValueList
+          inverse
           rows={[
             { label: 'Hạn sử dụng', value: formatDateVi(license.expiresAt) },
             { label: 'Tình trạng mã', value: licenseKeyStatusText(license) },

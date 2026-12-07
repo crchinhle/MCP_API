@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 
 import { usePaymentStatus } from '../../../application/orders/usePaymentStatus';
@@ -6,6 +7,7 @@ import { orderStatusLabel, orderStatusTone } from '../../../application/orders/o
 import { FulfillmentProgress, type FulfillmentStep } from '../../components/FulfillmentProgress';
 import { KeyValueList } from '../../components/KeyValueList';
 import { AppHeader } from '../../components/layout/AppHeader';
+import { BottomActionBar } from '../../components/layout/BottomActionBar';
 import { Screen } from '../../components/layout/Screen';
 import { AppButton } from '../../components/ui/AppButton';
 import { AppText } from '../../components/ui/AppText';
@@ -46,6 +48,16 @@ export function PaymentScreen({ navigation, route }: PaymentScreenProps) {
     closeCheckout,
     handlePaymentReturn,
   } = usePaymentStatus(orderId, true);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const handleRefresh = async () => {
+    setRefreshing(true);
+    try {
+      await refresh();
+    } finally {
+      setRefreshing(false);
+    }
+  };
 
   if (checkout) {
     return (
@@ -156,8 +168,81 @@ export function PaymentScreen({ navigation, route }: PaymentScreenProps) {
       ]
     : [];
 
+  const bottomFooter =
+    waitingPayment && !hasOpenReview && (decision?.allowed || decision?.canResume) ? (
+      <BottomActionBar
+        primary={
+          <AppButton
+            fullWidth
+            label={
+              decision.canResume
+                ? 'Tiếp tục phiên thanh toán'
+                : 'Thanh toán trên SePay'
+            }
+            loading={busy}
+            onPress={() => void openCheckout()}
+            size="large"
+          />
+        }
+        summaryLabel="Tổng thanh toán"
+        summaryValue={order ? formatVnd(order.priceVndSnapshot) : undefined}
+      />
+    ) : waitingPayment && !hasOpenReview && decision?.customerNextAction === 'CONTACT_SUPPORT' ? (
+      <BottomActionBar
+        primary={
+          <AppButton
+            fullWidth
+            label="Liên hệ hỗ trợ"
+            onPress={openOrderSupport}
+            size="large"
+            variant="secondary"
+          />
+        }
+        summaryLabel="Tổng thanh toán"
+        summaryValue={order ? formatVnd(order.priceVndSnapshot) : undefined}
+      />
+    ) : paymentAccepted && order ? (
+      <BottomActionBar
+        primary={
+          <AppButton
+            fullWidth
+            label="Xem bản quyền của tôi"
+            onPress={() => {
+              const targetLicenseId = order.licenseId ?? order.targetLicenseId;
+              if (targetLicenseId) {
+                navigation.navigate('LicenseDetail', { licenseId: targetLicenseId });
+              } else {
+                navigation.navigate('Licenses');
+              }
+            }}
+            size="large"
+          />
+        }
+        summaryLabel="Tổng thanh toán"
+        summaryValue={formatVnd(order.priceVndSnapshot)}
+      />
+    ) : isTerminal ? (
+      <BottomActionBar
+        primary={
+          <AppButton
+            fullWidth
+            label="Về đơn hàng"
+            onPress={() =>
+              navigation.navigate('CustomerTabs', {
+                screen: 'OrdersTab',
+                params: { screen: 'Orders' },
+              })
+            }
+            size="large"
+            variant="secondary"
+          />
+        }
+      />
+    ) : undefined;
+
   return (
     <Screen
+      footer={bottomFooter}
       header={
         <AppHeader
           onBack={navigation.goBack}
@@ -172,38 +257,45 @@ export function PaymentScreen({ navigation, route }: PaymentScreenProps) {
           }
         />
       }
+      onRefresh={() => void handleRefresh()}
+      refreshing={refreshing}
     >
-      <SurfaceCard>
-        <AppText variant="cardTitle">
-          {order?.orderNumber ?? 'Đang tải đơn hàng...'}
-        </AppText>
+      <SurfaceCard variant="inverse">
         {order ? (
           <>
-            <AppText tone="secondary" variant="secondary">
+            <AppText selectable tone="inverseMuted" variant="mono">
+              {order.orderNumber}
+            </AppText>
+            <AppText tone="inverse" variant="cardTitle">
               {order.productNameSnapshot} · {order.planNameSnapshot}
             </AppText>
             <StatusBadge
               label={orderStatusLabel(order.orderStatus)}
               tone={orderStatusTone(order.orderStatus)}
             />
-            <AppText tone="primary" variant="priceDetail">
+            <AppText tone="inverse" variant="priceDetail">
               {formatVnd(order.priceVndSnapshot)}
             </AppText>
-            <KeyValueList
-              rows={[
-                { label: 'Hạn thanh toán', value: formatDateTimeVi(order.paymentDueAt) },
-              ]}
-            />
           </>
         ) : (
-          <AppText tone="secondary" variant="secondary">
-            Đang tải trạng thái
-          </AppText>
+          <>
+            <AppText tone="inverse" variant="cardTitle">
+              Đang tải đơn hàng...
+            </AppText>
+            <AppText tone="inverseMuted" variant="secondary">
+              Đang tải trạng thái
+            </AppText>
+          </>
         )}
       </SurfaceCard>
 
       {order ? (
         <SurfaceCard>
+          <KeyValueList
+            rows={[
+              { label: 'Hạn thanh toán', value: formatDateTimeVi(order.paymentDueAt) },
+            ]}
+          />
           <AppText variant="cardTitle">Tiến trình xử lý</AppText>
           <FulfillmentProgress steps={timelineSteps} />
         </SurfaceCard>
@@ -219,36 +311,15 @@ export function PaymentScreen({ navigation, route }: PaymentScreenProps) {
             tone="warning"
           />
         ) : decision?.allowed || decision?.canResume ? (
-          <SurfaceCard>
-            <InlineNotice
-              message="Nếu đã chuyển tiền, hãy chờ xác nhận và không thanh toán thêm."
-              tone="info"
-            />
-            <AppButton
-              fullWidth
-              label={
-                decision.canResume
-                  ? 'Tiếp tục phiên thanh toán'
-                  : 'Thanh toán trên SePay'
-              }
-              loading={busy}
-              onPress={() => void openCheckout()}
-              size="large"
-            />
-          </SurfaceCard>
+          <InlineNotice
+            message="Nếu đã chuyển tiền, hãy chờ xác nhận và không thanh toán thêm."
+            tone="info"
+          />
         ) : decision?.customerNextAction === 'CONTACT_SUPPORT' ? (
-          <SurfaceCard>
-            <InlineNotice
-              message="Đã có kết quả kiểm tra giao dịch. Đơn chưa được mở thanh toán lại; liên hệ hỗ trợ kèm mã đơn để tiếp tục."
-              tone="warning"
-            />
-            <AppButton
-              fullWidth
-              label="Liên hệ hỗ trợ"
-              onPress={openOrderSupport}
-              variant="secondary"
-            />
-          </SurfaceCard>
+          <InlineNotice
+            message="Đã có kết quả kiểm tra giao dịch. Đơn chưa được mở thanh toán lại; liên hệ hỗ trợ kèm mã đơn để tiếp tục."
+            tone="warning"
+          />
         ) : (
           <InlineNotice
             message="Đang chờ xác nhận hoặc đối soát thanh toán. Không chuyển tiền thêm."
@@ -277,44 +348,18 @@ export function PaymentScreen({ navigation, route }: PaymentScreenProps) {
             }
             tone={licenseReady ? 'success' : 'info'}
           />
-          <AppButton
-            fullWidth
-            label="Xem bản quyền của tôi"
-            onPress={() => {
-              const targetLicenseId = order.licenseId ?? order.targetLicenseId;
-              if (targetLicenseId) {
-                navigation.navigate('LicenseDetail', { licenseId: targetLicenseId });
-              } else {
-                navigation.navigate('Licenses');
-              }
-            }}
-            size="large"
-          />
         </SurfaceCard>
       ) : null}
 
       {isTerminal ? (
-        <SurfaceCard>
-          <InlineNotice
-            message={
-              order?.orderStatus === 'CANCELLED'
-                ? 'Đơn hàng này đã được hủy và không thể thanh toán.'
-                : 'Đơn hàng đã quá hạn thanh toán. Bạn có thể quay lại chọn gói để tạo đơn mới.'
-            }
-            tone="error"
-          />
-          <AppButton
-            fullWidth
-            label="Về đơn hàng"
-            onPress={() =>
-              navigation.navigate('CustomerTabs', {
-                screen: 'OrdersTab',
-                params: { screen: 'Orders' },
-              })
-            }
-            variant="secondary"
-          />
-        </SurfaceCard>
+        <InlineNotice
+          message={
+            order?.orderStatus === 'CANCELLED'
+              ? 'Đơn hàng này đã được hủy và không thể thanh toán.'
+              : 'Đơn hàng đã quá hạn thanh toán. Bạn có thể quay lại chọn gói để tạo đơn mới.'
+          }
+          tone="error"
+        />
       ) : null}
 
       {error ? <InlineNotice message={error} tone="error" /> : null}

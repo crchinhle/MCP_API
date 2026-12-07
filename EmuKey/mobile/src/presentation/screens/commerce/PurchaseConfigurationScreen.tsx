@@ -298,9 +298,14 @@ export function PurchaseConfigurationScreen({
               <Pressable
                 accessibilityLabel="Giảm số thiết bị"
                 accessibilityRole="button"
+                android_ripple={minusDisabled ? undefined : { color: colors.subtle }}
                 disabled={minusDisabled}
                 onPress={() => adjustDevices(-1)}
-                style={[styles.stepperBtn, minusDisabled ? styles.stepperBtnDisabled : null]}
+                style={({ pressed }) => [
+                  styles.stepperBtn,
+                  minusDisabled ? styles.stepperBtnDisabled : null,
+                  pressed && !minusDisabled ? styles.stepperBtnPressed : null,
+                ]}
               >
                 <AppIcon
                   name="minus"
@@ -322,8 +327,12 @@ export function PurchaseConfigurationScreen({
               <Pressable
                 accessibilityLabel="Tăng số thiết bị"
                 accessibilityRole="button"
+                android_ripple={{ color: colors.subtle }}
                 onPress={() => adjustDevices(1)}
-                style={styles.stepperBtn}
+                style={({ pressed }) => [
+                  styles.stepperBtn,
+                  pressed ? styles.stepperBtnPressed : null,
+                ]}
               >
                 <AppIcon name="plus" size={sizes.iconMd} tone="default" />
               </Pressable>
@@ -349,13 +358,19 @@ export function PurchaseConfigurationScreen({
                 return (
                   <Pressable
                     key={months}
+                    accessibilityLabel={`${months} tháng`}
                     accessibilityRole="radio"
                     accessibilityState={{ selected: active }}
+                    android_ripple={{ color: colors.subtle }}
                     onPress={() => setDurationMonths(months)}
-                    style={[styles.monthChip, active ? styles.monthChipActive : null]}
+                    style={({ pressed }) => [
+                      styles.monthChip,
+                      active ? styles.monthChipActive : null,
+                      pressed && !active ? styles.chipPressed : null,
+                    ]}
                   >
                     <AppText
-                      tone={active ? 'info' : 'secondary'}
+                      tone={active ? 'primaryText' : 'secondary'}
                       variant={active ? 'secondarySemibold' : 'secondary'}
                     >
                       {months} tháng
@@ -398,6 +413,10 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     minHeight: sizes.minHitTarget,
     minWidth: sizes.minHitTarget,
+    overflow: 'hidden',
+  },
+  stepperBtnPressed: {
+    backgroundColor: colors.border,
   },
   stepperBtnDisabled: {
     backgroundColor: colors.surfaceDisabled,
@@ -431,10 +450,14 @@ const styles = StyleSheet.create({
     borderWidth: sizes.borderWidth,
     justifyContent: 'center',
     minHeight: sizes.minHitTarget,
+    overflow: 'hidden',
     paddingHorizontal: spacing.md,
   },
   monthChipActive: {
-    backgroundColor: colors.infoSurface,
-    borderColor: colors.primary,
+    backgroundColor: colors.primarySurface,
+    borderColor: colors.primaryBorder,
+  },
+  chipPressed: {
+    backgroundColor: colors.subtle,
   },
 });

@@ -47,46 +47,58 @@ export function FormField({
       </AppText>
       <View
         style={[
-          styles.inputWrap,
-          focused ? styles.inputFocused : null,
-          errorText ? styles.inputError : null,
-          editable === false ? styles.inputDisabled : null,
+          styles.focusRing,
+          focused && !errorText ? styles.focusRingActive : null,
+          focused && errorText ? styles.focusRingError : null,
         ]}
       >
-        <TextInput
-          cursorColor={colors.primary}
-          placeholderTextColor={colors.muted}
-          selectionColor={colors.primary}
-          {...rest}
-          accessibilityLabel={accessibilityLabel ?? label}
-          editable={editable}
-          multiline={multiline}
-          onBlur={(event) => {
-            setFocused(false);
-            onBlur?.(event);
-          }}
-          onFocus={(event) => {
-            setFocused(true);
-            onFocus?.(event);
-          }}
-          secureTextEntry={effectiveSecure}
+        <View
           style={[
-            styles.input,
-            editable === false ? styles.inputTextDisabled : null,
-            multiline ? styles.multiline : null,
-            style,
+            styles.inputWrap,
+            focused ? styles.inputFocused : null,
+            errorText ? styles.inputError : null,
+            editable === false ? styles.inputDisabled : null,
           ]}
-        />
-        {isSecret && passwordToggle ? (
-          <Pressable
-            accessibilityLabel={revealed ? `Ẩn ${label.toLowerCase()}` : `Hiện ${label.toLowerCase()}`}
-            accessibilityRole="button"
-            onPress={() => setRevealed((current) => !current)}
-            style={styles.toggleButton}
-          >
-            <AppIcon name={revealed ? 'eyeOff' : 'eye'} size={sizes.iconMd} tone="muted" />
-          </Pressable>
-        ) : null}
+        >
+          <TextInput
+            cursorColor={colors.primary}
+            placeholderTextColor={colors.muted}
+            selectionColor={colors.primary}
+            {...rest}
+            accessibilityLabel={accessibilityLabel ?? label}
+            editable={editable}
+            multiline={multiline}
+            onBlur={(event) => {
+              setFocused(false);
+              onBlur?.(event);
+            }}
+            onFocus={(event) => {
+              setFocused(true);
+              onFocus?.(event);
+            }}
+            secureTextEntry={effectiveSecure}
+            style={[
+              styles.input,
+              editable === false ? styles.inputTextDisabled : null,
+              multiline ? styles.multiline : null,
+              style,
+            ]}
+          />
+          {isSecret && passwordToggle ? (
+            <Pressable
+              accessibilityLabel={revealed ? `Ẩn ${label.toLowerCase()}` : `Hiện ${label.toLowerCase()}`}
+              accessibilityRole="button"
+              android_ripple={{ color: colors.surfaceSelected }}
+              onPress={() => setRevealed((current) => !current)}
+              style={({ pressed }) => [
+                styles.toggleButton,
+                pressed ? styles.toggleButtonPressed : null,
+              ]}
+            >
+              <AppIcon name={revealed ? 'eyeOff' : 'eye'} size={sizes.iconMd} tone="muted" />
+            </Pressable>
+          ) : null}
+        </View>
       </View>
       {errorText ? (
         <AppText accessibilityRole="alert" tone="error" variant="secondary">
@@ -105,6 +117,17 @@ const styles = StyleSheet.create({
   field: {
     gap: spacing.xs,
   },
+  focusRing: {
+    borderRadius: radius.control + 3,
+    margin: -3,
+    padding: 3,
+  },
+  focusRingActive: {
+    backgroundColor: colors.focusHalo,
+  },
+  focusRingError: {
+    backgroundColor: colors.errorSurface,
+  },
   inputWrap: {
     alignItems: 'center',
     backgroundColor: colors.surface,
@@ -113,6 +136,7 @@ const styles = StyleSheet.create({
     borderWidth: sizes.borderWidth,
     flexDirection: 'row',
     minHeight: sizes.controlHeight,
+    overflow: 'hidden',
   },
   inputFocused: {
     borderColor: colors.primary,
@@ -126,7 +150,7 @@ const styles = StyleSheet.create({
     borderColor: colors.disabledBorder,
   },
   inputTextDisabled: {
-    color: colors.muted,
+    color: colors.textDisabled,
   },
   input: {
     ...typography.body,
@@ -145,5 +169,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     minHeight: sizes.minHitTarget,
     minWidth: sizes.minHitTarget,
+  },
+  toggleButtonPressed: {
+    backgroundColor: colors.surfaceSelected,
   },
 });

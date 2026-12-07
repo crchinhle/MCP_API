@@ -150,23 +150,25 @@ export function CheckoutReviewScreen({
       }
       header={<AppHeader onBack={onBack} title="Xác nhận đơn hàng" />}
     >
-      <SurfaceCard>
-        <AppText variant="cardTitle">
+      <SurfaceCard variant="inverse">
+        <AppText tone="inverse" variant="cardTitle">
           {order ? order.productNameSnapshot : productName ?? 'Sản phẩm bản quyền'}
         </AppText>
-        <AppText tone="secondary" variant="secondary">
+        <AppText tone="inverseMuted" variant="secondary">
           {formatPlanDisplayName(order ? order.planNameSnapshot : planName ?? 'Gói đã chọn')}
         </AppText>
         {order ? (
-          <AppText tone="primary" variant="priceDetail">
+          <AppText tone="inverse" variant="priceDetail">
             {formatVnd(order.priceVndSnapshot)}
           </AppText>
         ) : !customized && typeof priceVnd === 'number' ? (
-          <AppText tone="primary" variant="priceDetail">
+          <AppText tone="inverse" variant="priceDetail">
             {formatVnd(priceVnd)}
           </AppText>
         ) : null}
+      </SurfaceCard>
 
+      <SurfaceCard>
         <KeyValueList
           rows={[
             ...(order
@@ -294,6 +296,32 @@ export function CheckoutScreen({
 
   return (
     <Screen
+      footer={
+        !order ? (
+          <BottomActionBar
+            primary={
+              <AppButton
+                label="Tiếp tục"
+                loading={busy}
+                onPress={() => void startOrder()}
+                size="large"
+              />
+            }
+          />
+        ) : order.orderStatus === 'WAITING_SERVICE_TERMS_ACCEPTANCE' ? (
+          <BottomActionBar
+            primary={
+              <AppButton
+                disabled={busy || termsState !== 'ready' || !accepted}
+                label="Tiếp tục thanh toán"
+                loading={busy}
+                onPress={() => void continueToPayment()}
+                size="large"
+              />
+            }
+          />
+        ) : undefined
+      }
       header={
         <AppHeader
           onBack={navigation.goBack}
@@ -301,14 +329,14 @@ export function CheckoutScreen({
         />
       }
     >
-      <SurfaceCard>
+      <SurfaceCard variant="accent">
         <AppText variant="cardTitle">
           {order ? order.productNameSnapshot : route.params.productName}
         </AppText>
         <AppText tone="secondary" variant="secondary">
           {order ? order.planNameSnapshot : route.params.planName}
         </AppText>
-        <AppText tone="primary" variant="priceDetail">
+        <AppText tone="primaryText" variant="priceDetail">
           {formatVnd(order ? order.priceVndSnapshot : route.params.priceVnd)}
         </AppText>
         {order && order.priceVndSnapshot !== route.params.priceVnd ? (
@@ -319,14 +347,7 @@ export function CheckoutScreen({
         ) : null}
       </SurfaceCard>
 
-      {!order ? (
-        <AppButton
-          label="Tiếp tục"
-          loading={busy}
-          onPress={() => void startOrder()}
-          size="large"
-        />
-      ) : order.orderStatus === 'WAITING_SERVICE_TERMS_ACCEPTANCE' ? (
+      {!order ? null : order.orderStatus === 'WAITING_SERVICE_TERMS_ACCEPTANCE' ? (
         <View style={styles.termsBlock}>
           <TermsAcceptance
             accepted={accepted}
@@ -335,13 +356,6 @@ export function CheckoutScreen({
             onRetry={() => void loadTerms(order.id)}
             state={termsState}
             terms={terms}
-          />
-          <AppButton
-            disabled={busy || termsState !== 'ready' || !accepted}
-            label="Tiếp tục thanh toán"
-            loading={busy}
-            onPress={() => void continueToPayment()}
-            size="large"
           />
         </View>
       ) : (

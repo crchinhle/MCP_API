@@ -221,7 +221,11 @@ export function HelpDetailScreen({
             Bài viết cùng chủ đề
           </AppText>
           {document.relatedDocuments.map((rel) => (
-            <SurfaceCard key={rel.id} onPress={() => onOpenDocument(rel.id)}>
+            <SurfaceCard
+              key={rel.id}
+              accessibilityLabel={`${rel.title} · ${rel.productName}`}
+              onPress={() => onOpenDocument(rel.id)}
+            >
               <AppText variant="bodySemibold">{rel.title}</AppText>
               <AppText tone="muted" variant="secondary">
                 {rel.productName}
@@ -253,8 +257,12 @@ export function HelpDetailScreen({
               <Pressable
                 accessibilityLabel="Đóng mục lục"
                 accessibilityRole="button"
+                android_ripple={{ color: colors.subtle }}
                 onPress={() => setTocOpen(false)}
-                style={styles.closeBtn}
+                style={({ pressed }) => [
+                  styles.closeBtn,
+                  pressed ? styles.pressablePressed : null,
+                ]}
               >
                 <AppIcon name="close" size={sizes.iconMd} tone="secondary" />
               </Pressable>
@@ -263,9 +271,14 @@ export function HelpDetailScreen({
               {headings.map((heading, idx) => (
                 <Pressable
                   key={heading.id}
+                  accessibilityLabel={`${idx + 1}. ${heading.title}`}
                   accessibilityRole="button"
+                  android_ripple={{ color: colors.subtle }}
                   onPress={() => jumpToHeading(heading.id)}
-                  style={styles.tocItem}
+                  style={({ pressed }) => [
+                    styles.tocItem,
+                    pressed ? styles.pressablePressed : null,
+                  ]}
                 >
                   <AppText variant="body">
                     {idx + 1}. {heading.title}
@@ -328,15 +341,22 @@ const styles = StyleSheet.create({
   },
   closeBtn: {
     alignItems: 'center',
+    borderRadius: radius.pill,
     justifyContent: 'center',
     minHeight: sizes.minHitTarget,
     minWidth: sizes.minHitTarget,
+    overflow: 'hidden',
   },
   tocItem: {
     borderBottomColor: colors.border,
     borderBottomWidth: sizes.borderWidth,
     justifyContent: 'center',
     minHeight: sizes.minHitTarget,
+    overflow: 'hidden',
+    paddingHorizontal: spacing.xs,
     paddingVertical: spacing.sm,
+  },
+  pressablePressed: {
+    backgroundColor: colors.subtle,
   },
 });

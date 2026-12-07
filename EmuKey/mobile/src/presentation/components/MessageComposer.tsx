@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { StyleSheet, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -46,6 +47,7 @@ export function MessageComposer({
   includeBottomInset = true,
 }: MessageComposerProps) {
   const insets = useSafeAreaInsets();
+  const [focused, setFocused] = useState(false);
   const paddingBottom = spacing.sm + (includeBottomInset ? insets.bottom : 0);
   const nearLimit = draft.length >= Math.floor(maxLength * 0.85);
 
@@ -64,13 +66,17 @@ export function MessageComposer({
     <View style={[styles.container, { paddingBottom }]}>
       <TextInput
         accessibilityLabel={accessibilityLabel}
+        cursorColor={colors.primary}
         editable={!pending}
         maxLength={maxLength}
         multiline
+        onBlur={() => setFocused(false)}
         onChangeText={onChangeDraft}
+        onFocus={() => setFocused(true)}
         placeholder={placeholder}
         placeholderTextColor={colors.muted}
-        style={styles.input}
+        selectionColor={colors.primary}
+        style={[styles.input, focused ? styles.inputFocused : null]}
         value={draft}
       />
       <View style={styles.footerRow}>
@@ -128,6 +134,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.sm,
     paddingVertical: spacing.xs,
     textAlignVertical: 'top',
+  },
+  inputFocused: {
+    borderColor: colors.primary,
+    borderWidth: 1.5,
   },
   footerRow: {
     alignItems: 'center',

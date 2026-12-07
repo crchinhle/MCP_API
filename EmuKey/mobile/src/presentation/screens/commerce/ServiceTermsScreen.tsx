@@ -98,10 +98,13 @@ export function ServiceTermsScreen({
       header={<AppHeader onBack={onBack} title="Điều khoản dịch vụ" />}
     >
       {order ? (
-        <SurfaceCard>
+        <SurfaceCard variant="accent">
           <AppText variant="cardTitle">{order.productNameSnapshot}</AppText>
           <AppText tone="secondary" variant="secondary">
-            {order.planNameSnapshot} · {order.orderNumber}
+            {order.planNameSnapshot}
+          </AppText>
+          <AppText selectable tone="primaryText" variant="mono">
+            {order.orderNumber}
           </AppText>
         </SurfaceCard>
       ) : null}

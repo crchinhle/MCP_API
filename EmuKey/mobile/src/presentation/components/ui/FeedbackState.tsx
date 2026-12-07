@@ -1,6 +1,6 @@
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 
-import { colors, spacing } from '../../theme/tokens';
+import { colors, sizes, spacing } from '../../theme/tokens';
 import { AppButton } from './AppButton';
 import { AppIcon, type AppIconName } from './AppIcon';
 import { AppText } from './AppText';
@@ -25,9 +25,11 @@ export function FeedbackState({
   actionLoading = false,
 }: FeedbackStateProps) {
   const resolvedIcon: AppIconName = icon ?? (mode === 'error' ? 'warning' : 'info');
+  const resolvedActionLabel = actionLabel ?? (mode === 'error' && onAction ? 'Thử lại' : undefined);
 
   return (
     <View
+      accessibilityLiveRegion={mode === 'loading' ? 'polite' : undefined}
       accessibilityRole={mode === 'error' ? 'alert' : undefined}
       style={styles.container}
     >
@@ -42,7 +44,7 @@ export function FeedbackState({
           />
         </View>
       )}
-      <AppText style={styles.centerText} variant="cardTitle">
+      <AppText style={styles.centerText} variant="sectionTitle">
         {title}
       </AppText>
       {description ? (
@@ -50,10 +52,10 @@ export function FeedbackState({
           {description}
         </AppText>
       ) : null}
-      {actionLabel && onAction ? (
+      {resolvedActionLabel && onAction ? (
         <View style={styles.actionWrap}>
           <AppButton
-            label={actionLabel}
+            label={resolvedActionLabel}
             loading={actionLoading}
             onPress={onAction}
             variant={mode === 'error' ? 'primary' : 'secondary'}
@@ -74,14 +76,17 @@ const styles = StyleSheet.create({
   },
   iconCircle: {
     alignItems: 'center',
-    backgroundColor: colors.infoSurface,
+    backgroundColor: colors.primarySurface,
+    borderColor: colors.primaryBorder,
     borderRadius: 28,
+    borderWidth: sizes.borderWidth,
     height: 56,
     justifyContent: 'center',
     width: 56,
   },
   errorCircle: {
     backgroundColor: colors.errorSurface,
+    borderColor: colors.errorBorder,
   },
   centerText: {
     textAlign: 'center',

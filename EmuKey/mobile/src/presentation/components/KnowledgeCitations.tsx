@@ -123,8 +123,12 @@ export function KnowledgeCitations({
               <Pressable
                 accessibilityLabel="Đóng nguồn"
                 accessibilityRole="button"
+                android_ripple={{ color: colors.subtle }}
                 onPress={() => setOpened(null)}
-                style={styles.closeBtn}
+                style={({ pressed }) => [
+                  styles.closeBtn,
+                  pressed ? styles.closeBtnPressed : null,
+                ]}
               >
                 <AppIcon name="close" size={sizes.iconMd} tone="secondary" />
               </Pressable>
@@ -183,9 +187,14 @@ const styles = StyleSheet.create({
   },
   closeBtn: {
     alignItems: 'center',
+    borderRadius: radius.pill,
     justifyContent: 'center',
     minHeight: sizes.minHitTarget,
     minWidth: sizes.minHitTarget,
+    overflow: 'hidden',
+  },
+  closeBtnPressed: {
+    backgroundColor: colors.subtle,
   },
   sheetScroll: {
     flexGrow: 0,

@@ -82,7 +82,7 @@ export function MessageBubble({
       <View style={[styles.bubble, isCustomer ? styles.bubbleCustomer : styles.bubbleOther]}>
         <View style={styles.header}>
           <AppText
-            tone={isCustomer ? 'info' : 'muted'}
+            tone={isCustomer ? 'primaryText' : 'muted'}
             variant="secondarySemibold"
           >
             {senderLabel}
@@ -169,8 +169,8 @@ const styles = StyleSheet.create({
     padding: spacing.sm,
   },
   bubbleCustomer: {
-    backgroundColor: colors.infoSurface,
-    borderColor: colors.infoBorder,
+    backgroundColor: colors.primarySurface,
+    borderColor: colors.primaryBorder,
   },
   bubbleOther: {
     backgroundColor: colors.surface,

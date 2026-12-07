@@ -184,12 +184,17 @@ export function VerifyLicenseScreen({ onBack }: VerifyLicenseScreenProps = {}) {
                 return (
                   <Pressable
                     key={event.id}
+                    accessibilityLabel={`${event.title}, ${expanded ? 'thu gọn chi tiết' : 'mở rộng chi tiết'}`}
                     accessibilityRole="button"
                     accessibilityState={{ expanded }}
+                    android_ripple={{ color: colors.subtle }}
                     onPress={() =>
                       setExpandedEventId((curr) => (curr === event.id ? null : event.id))
                     }
-                    style={styles.eventBox}
+                    style={({ pressed }) => [
+                      styles.eventBox,
+                      pressed ? styles.eventBoxPressed : null,
+                    ]}
                   >
                     <View style={styles.eventHeader}>
                       <AppText style={styles.eventTitle} variant="bodySemibold">
@@ -247,7 +252,12 @@ const styles = StyleSheet.create({
     borderRadius: radius.control,
     borderWidth: sizes.borderWidth,
     gap: spacing.xxs,
+    minHeight: sizes.minHitTarget,
+    overflow: 'hidden',
     padding: spacing.sm,
+  },
+  eventBoxPressed: {
+    backgroundColor: colors.subtle,
   },
   eventHeader: {
     alignItems: 'center',

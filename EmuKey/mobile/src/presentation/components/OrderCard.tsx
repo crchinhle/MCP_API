@@ -30,7 +30,10 @@ export function OrderCard({
   const action = selectOrderPrimaryAction(order);
 
   return (
-    <SurfaceCard onPress={() => onOpenDetail(order.id)}>
+    <SurfaceCard
+      accessibilityLabel={`${order.productNameSnapshot}, ${order.orderNumber}, ${orderStatusLabel(order.orderStatus)}`}
+      onPress={() => onOpenDetail(order.id)}
+    >
       <View style={styles.headerBlock}>
         <AppText variant="cardTitle">{order.productNameSnapshot}</AppText>
         <AppText tone="secondary" variant="secondary">
@@ -52,7 +55,7 @@ export function OrderCard({
             numberOfLines={1}
             style={styles.orderNumber}
             tone="muted"
-            variant="secondary"
+            variant="mono"
           >
             {order.orderNumber}
           </AppText>

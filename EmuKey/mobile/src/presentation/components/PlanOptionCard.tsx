@@ -48,21 +48,22 @@ export function PlanOptionCard({
             accessibilityLabel={`${plan.name} - So sánh`}
             accessibilityRole="checkbox"
             accessibilityState={{ checked: compared, disabled: compareDisabled && !compared }}
+            android_ripple={compareDisabled && !compared ? undefined : { color: colors.subtle }}
             disabled={compareDisabled && !compared}
             onPress={() => onToggleCompare(plan.id)}
             style={({ pressed }) => [
               styles.compareChip,
               compared ? styles.compareChipSelected : null,
               compareDisabled && !compared ? styles.compareDisabled : null,
-              pressed ? styles.pressed : null,
+              pressed && !(compareDisabled && !compared) ? styles.pressed : null,
             ]}
           >
             <AppIcon
               name={compared ? 'check' : 'plus'}
               size={14}
-              tone={compared ? 'info' : 'secondary'}
+              tone={compared ? 'primaryText' : 'secondary'}
             />
-            <AppText tone={compared ? 'info' : 'secondary'} variant="secondarySemibold">
+            <AppText tone={compared ? 'primaryText' : 'secondary'} variant="secondarySemibold">
               {compared ? 'Đã chọn so sánh' : 'So sánh'}
             </AppText>
           </Pressable>
@@ -92,17 +93,18 @@ const styles = StyleSheet.create({
   compareChip: {
     alignItems: 'center',
     borderColor: colors.control,
-    borderRadius: radius.control,
+    borderRadius: radius.pill,
     borderWidth: sizes.borderWidth,
     flexDirection: 'row',
     gap: spacing.xxs,
     minHeight: sizes.minHitTarget,
-    paddingHorizontal: spacing.sm,
+    overflow: 'hidden',
+    paddingHorizontal: spacing.md,
     paddingVertical: spacing.xs,
   },
   compareChipSelected: {
-    backgroundColor: colors.infoSurface,
-    borderColor: colors.primary,
+    backgroundColor: colors.primarySurface,
+    borderColor: colors.primaryBorder,
   },
   compareDisabled: {
     backgroundColor: colors.surfaceDisabled,

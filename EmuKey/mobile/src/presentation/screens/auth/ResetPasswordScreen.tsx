@@ -1,12 +1,15 @@
 import { useState } from 'react';
+import { Platform, StyleSheet, View } from 'react-native';
 
 import { resetPassword } from '../../../infrastructure/api/client';
 import { AppHeader } from '../../components/layout/AppHeader';
 import { Screen } from '../../components/layout/Screen';
 import { AppButton } from '../../components/ui/AppButton';
+import { AppText } from '../../components/ui/AppText';
 import { FormField } from '../../components/ui/FormField';
 import { InlineNotice } from '../../components/ui/InlineNotice';
 import { SurfaceCard } from '../../components/ui/SurfaceCard';
+import { spacing } from '../../theme/tokens';
 
 const STRONG_PASSWORD_PATTERN = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9\s]).+$/;
 
@@ -64,10 +67,18 @@ export function ResetPasswordScreen({
 
   return (
     <Screen
+      contentContainerStyle={styles.scrollContent}
       edges={['bottom']}
       header={<AppHeader onBack={onBackToLogin} title="Đặt lại mật khẩu" />}
       keyboardAware
+      keyboardVerticalOffset={Platform.OS === 'ios' ? 64 : 0}
     >
+      <View style={styles.brandBlock}>
+        <AppText tone="primary" variant="brandWordmark">
+          EmuKey
+        </AppText>
+      </View>
+
       <SurfaceCard>
         {done ? (
           <>
@@ -92,6 +103,7 @@ export function ResetPasswordScreen({
               fullWidth
               label="Yêu cầu liên kết mới"
               onPress={onRequestNewLink}
+              size="large"
               variant="primary"
             />
           </>
@@ -142,3 +154,12 @@ export function ResetPasswordScreen({
     </Screen>
   );
 }
+
+const styles = StyleSheet.create({
+  scrollContent: {
+    paddingBottom: spacing.xl,
+  },
+  brandBlock: {
+    gap: spacing.xxs,
+  },
+});

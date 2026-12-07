@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Platform, StyleSheet, View } from 'react-native';
 
 import { forgotPassword } from '../../../infrastructure/api/client';
 import { AppHeader } from '../../components/layout/AppHeader';
@@ -8,6 +9,7 @@ import { AppText } from '../../components/ui/AppText';
 import { FormField } from '../../components/ui/FormField';
 import { InlineNotice } from '../../components/ui/InlineNotice';
 import { SurfaceCard } from '../../components/ui/SurfaceCard';
+import { spacing } from '../../theme/tokens';
 
 export interface ForgotPasswordScreenProps {
   readonly onBack: () => void;
@@ -35,10 +37,18 @@ export function ForgotPasswordScreen({ onBack }: ForgotPasswordScreenProps) {
 
   return (
     <Screen
+      contentContainerStyle={styles.scrollContent}
       edges={['bottom']}
       header={<AppHeader onBack={onBack} title="Quên mật khẩu" />}
       keyboardAware
+      keyboardVerticalOffset={Platform.OS === 'ios' ? 64 : 0}
     >
+      <View style={styles.brandBlock}>
+        <AppText tone="primary" variant="brandWordmark">
+          EmuKey
+        </AppText>
+      </View>
+
       <SurfaceCard>
         <AppText tone="secondary" variant="body">
           Nhập email tài khoản. Nếu email hợp lệ, hướng dẫn đặt lại mật khẩu sẽ được gửi qua email.
@@ -77,9 +87,18 @@ export function ForgotPasswordScreen({ onBack }: ForgotPasswordScreenProps) {
           fullWidth
           label="Quay lại đăng nhập"
           onPress={onBack}
-          variant="secondary"
+          variant="tertiary"
         />
       </SurfaceCard>
     </Screen>
   );
 }
+
+const styles = StyleSheet.create({
+  scrollContent: {
+    paddingBottom: spacing.xl,
+  },
+  brandBlock: {
+    gap: spacing.xxs,
+  },
+});

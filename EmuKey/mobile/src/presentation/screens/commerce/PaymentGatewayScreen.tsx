@@ -6,10 +6,11 @@ import { WebView } from 'react-native-webview';
 import { checkoutDocument } from '../../../application/orders/sepayHelpers';
 import type { MobileCheckoutSession } from '../../../infrastructure/api/client';
 import { AppHeader } from '../../components/layout/AppHeader';
+import { BottomActionBar } from '../../components/layout/BottomActionBar';
 import { AppButton } from '../../components/ui/AppButton';
 import { AppText } from '../../components/ui/AppText';
 import { InlineNotice } from '../../components/ui/InlineNotice';
-import { colors, spacing } from '../../theme/tokens';
+import { colors, sizes, spacing } from '../../theme/tokens';
 
 export interface PaymentGatewayScreenProps {
   readonly checkout: MobileCheckoutSession;
@@ -59,34 +60,42 @@ export function PaymentGatewayScreen({
       {loading && !loadError ? (
         <View accessibilityRole="progressbar" style={styles.loadingBar}>
           <ActivityIndicator color={colors.primary} size="small" />
-          <AppText tone="secondary" variant="secondary">
+          <AppText tone="primaryText" variant="secondary">
             Đang tải trang thanh toán SePay...
           </AppText>
         </View>
       ) : null}
 
       {loadError ? (
-        <View style={styles.errorPanel}>
-          <InlineNotice
-            message={`${loadError} Lỗi hiển thị trang không đồng nghĩa thanh toán thất bại; hãy kiểm tra lại trạng thái đơn hàng nếu bạn đã chuyển tiền.`}
-            title="Chưa tải được trang cổng thanh toán"
-            tone="warning"
-          />
-          <View style={styles.errorActions}>
-            <AppButton
-              fullWidth
-              label="Tải lại trang thanh toán"
-              onPress={handleRetryPage}
-              size="large"
-            />
-            <AppButton
-              fullWidth
-              label="Về trạng thái đơn hàng"
-              onPress={onBack}
-              variant="secondary"
+        <>
+          <View style={styles.errorPanel}>
+            <InlineNotice
+              message={`${loadError} Lỗi hiển thị trang không đồng nghĩa thanh toán thất bại; hãy kiểm tra lại trạng thái đơn hàng nếu bạn đã chuyển tiền.`}
+              title="Chưa tải được trang cổng thanh toán"
+              tone="warning"
             />
           </View>
-        </View>
+          <BottomActionBar
+            includeBottomInset={false}
+            primary={
+              <AppButton
+                fullWidth
+                label="Tải lại trang thanh toán"
+                onPress={handleRetryPage}
+                size="large"
+              />
+            }
+            secondary={
+              <AppButton
+                fullWidth
+                label="Về trạng thái đơn hàng"
+                onPress={onBack}
+                size="large"
+                variant="secondary"
+              />
+            }
+          />
+        </>
       ) : (
         <WebView
           key={reloadKey}
@@ -133,9 +142,9 @@ const styles = StyleSheet.create({
   },
   loadingBar: {
     alignItems: 'center',
-    backgroundColor: colors.infoSurface,
-    borderBottomColor: colors.border,
-    borderBottomWidth: 1,
+    backgroundColor: colors.primarySurface,
+    borderBottomColor: colors.primaryBorder,
+    borderBottomWidth: sizes.borderWidth,
     flexDirection: 'row',
     gap: spacing.xs,
     paddingHorizontal: spacing.md,
@@ -145,9 +154,6 @@ const styles = StyleSheet.create({
     flex: 1,
     gap: spacing.md,
     padding: spacing.md,
-  },
-  errorActions: {
-    gap: spacing.sm,
   },
   webView: {
     flex: 1,

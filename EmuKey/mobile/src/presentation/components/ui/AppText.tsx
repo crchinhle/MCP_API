@@ -15,8 +15,11 @@ export type TextTone =
   | 'muted'
   | 'disabled'
   | 'primary'
+  | 'primaryText'
   | 'link'
   | 'onPrimary'
+  | 'inverse'
+  | 'inverseMuted'
   | 'info'
   | 'success'
   | 'warning'
@@ -28,8 +31,11 @@ const toneColorMap: Record<TextTone, string> = {
   muted: colors.muted,
   disabled: colors.textDisabled,
   primary: colors.primary,
+  primaryText: colors.primaryText,
   link: colors.link,
   onPrimary: colors.onPrimary,
+  inverse: colors.inverseText,
+  inverseMuted: colors.inverseMuted,
   info: colors.infoText,
   success: colors.successText,
   warning: colors.warningText,

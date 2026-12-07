@@ -90,22 +90,32 @@ export function SupportListScreen({
               tintColor={colors.primary}
             />
           }
-          renderItem={({ item }) => (
-            <SurfaceCard onPress={() => onOpenThread(item.id)}>
-              <AppText variant="cardTitle">
-                {typeof item.title === 'string' && item.title.trim()
-                  ? item.title
-                  : 'Hội thoại hỗ trợ'}
-              </AppText>
-              <AppText tone="secondary" variant="secondary">
-                Chủ đề: {conversationContextLabels[item.contextType] ?? item.contextType}
-              </AppText>
-              <StatusBadge
-                label={conversationStatusLabels[item.status] ?? item.status}
-                tone={statusTone(item.status)}
-              />
-            </SurfaceCard>
-          )}
+          renderItem={({ item }) => {
+            const title =
+              typeof item.title === 'string' && item.title.trim()
+                ? item.title
+                : 'Hội thoại hỗ trợ';
+            const contextLabel =
+              conversationContextLabels[item.contextType] ?? item.contextType;
+            const statusLabel =
+              conversationStatusLabels[item.status] ?? item.status;
+
+            return (
+              <SurfaceCard
+                accessibilityLabel={`${title} · ${contextLabel} · ${statusLabel}`}
+                onPress={() => onOpenThread(item.id)}
+              >
+                <AppText variant="cardTitle">{title}</AppText>
+                <AppText tone="secondary" variant="secondary">
+                  Chủ đề: {contextLabel}
+                </AppText>
+                <StatusBadge
+                  label={statusLabel}
+                  tone={statusTone(item.status)}
+                />
+              </SurfaceCard>
+            );
+          }}
         />
       )}
     </Screen>

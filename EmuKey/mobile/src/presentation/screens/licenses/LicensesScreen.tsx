@@ -143,8 +143,12 @@ export function LicensesScreen({
               <Pressable
                 accessibilityLabel="Xóa từ khóa tìm bản quyền"
                 accessibilityRole="button"
+                android_ripple={{ color: colors.subtle }}
                 onPress={() => setQuery('')}
-                style={styles.clearBtn}
+                style={({ pressed }) => [
+                  styles.clearBtn,
+                  pressed ? styles.pressablePressed : null,
+                ]}
               >
                 <AppIcon name="close" size={sizes.iconSm} tone="muted" />
               </Pressable>
@@ -153,16 +157,18 @@ export function LicensesScreen({
           <Pressable
             accessibilityLabel="Chọn bộ lọc trạng thái bản quyền"
             accessibilityRole="button"
+            android_ripple={{ color: colors.subtle }}
             onPress={() => setFilterSheetOpen(true)}
-            style={[
+            style={({ pressed }) => [
               styles.filterBtn,
               filter !== 'all' ? styles.filterBtnActive : null,
+              pressed ? styles.pressablePressed : null,
             ]}
           >
             <AppIcon
               name="filter"
               size={sizes.iconMd}
-              tone={filter !== 'all' ? 'info' : 'secondary'}
+              tone={filter !== 'all' ? 'primaryText' : 'secondary'}
             />
           </Pressable>
         </View>
@@ -177,15 +183,20 @@ export function LicensesScreen({
             return (
               <Pressable
                 key={tab.key}
+                accessibilityLabel={tab.label}
                 accessibilityRole="tab"
                 accessibilityState={{ selected: active }}
-                hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
+                android_ripple={{ color: colors.subtle }}
                 onPress={() => setFilter(tab.key)}
-                style={[styles.chip, active ? styles.chipActive : null]}
+                style={({ pressed }) => [
+                  styles.chip,
+                  active ? styles.chipActive : null,
+                  pressed ? styles.pressablePressed : null,
+                ]}
               >
                 <AppText
                   singleLineSafe
-                  tone={active ? 'info' : 'secondary'}
+                  tone={active ? 'primaryText' : 'secondary'}
                   variant={active ? 'secondarySemibold' : 'secondary'}
                 >
                   {tab.label}
@@ -331,10 +342,11 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     minHeight: sizes.minHitTarget,
     minWidth: sizes.minHitTarget,
+    overflow: 'hidden',
   },
   filterBtnActive: {
-    backgroundColor: colors.infoSurface,
-    borderColor: colors.primary,
+    backgroundColor: colors.primarySurface,
+    borderColor: colors.primaryBorder,
   },
   scopeRow: {
     alignItems: 'center',
@@ -355,13 +367,15 @@ const styles = StyleSheet.create({
   },
   clearBtn: {
     alignItems: 'center',
+    borderRadius: radius.pill,
     justifyContent: 'center',
     minHeight: sizes.minHitTarget,
     minWidth: sizes.minHitTarget,
+    overflow: 'hidden',
   },
   chipsScroll: {
     gap: spacing.xs,
-    paddingVertical: 6,
+    paddingVertical: spacing.xxs,
   },
   chip: {
     alignItems: 'center',
@@ -370,12 +384,16 @@ const styles = StyleSheet.create({
     borderRadius: radius.pill,
     borderWidth: sizes.borderWidth,
     justifyContent: 'center',
-    minHeight: 36,
+    minHeight: sizes.minHitTarget,
+    overflow: 'hidden',
     paddingHorizontal: spacing.md,
   },
   chipActive: {
-    backgroundColor: colors.infoSurface,
-    borderColor: colors.primary,
+    backgroundColor: colors.primarySurface,
+    borderColor: colors.primaryBorder,
+  },
+  pressablePressed: {
+    backgroundColor: colors.subtle,
   },
   listContent: {
     flexGrow: 1,

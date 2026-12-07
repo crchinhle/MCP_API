@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Platform, StyleSheet } from 'react-native';
 
 import { useUnsavedChangesGuard } from '../../../application/navigation/useUnsavedChangesGuard';
 import {
@@ -15,6 +16,7 @@ import { FeedbackState } from '../../components/ui/FeedbackState';
 import { FormField } from '../../components/ui/FormField';
 import { InlineNotice } from '../../components/ui/InlineNotice';
 import { SurfaceCard } from '../../components/ui/SurfaceCard';
+import { spacing } from '../../theme/tokens';
 
 export interface ProfileScreenProps {
   readonly isFocused?: boolean;
@@ -117,10 +119,12 @@ export function ProfileScreen({
 
   return (
     <Screen
+      contentContainerStyle={styles.scrollContent}
       header={
         onBack ? <AppHeader onBack={handleBackPress} title="Hồ sơ cá nhân" /> : undefined
       }
       keyboardAware
+      keyboardVerticalOffset={Platform.OS === 'ios' ? 64 : 0}
     >
       {loading && !profile && !notice ? (
         <FeedbackState mode="loading" title="Đang tải hồ sơ tài khoản..." />
@@ -215,3 +219,9 @@ export function ProfileScreen({
     </Screen>
   );
 }
+
+const styles = StyleSheet.create({
+  scrollContent: {
+    paddingBottom: spacing.xl,
+  },
+});

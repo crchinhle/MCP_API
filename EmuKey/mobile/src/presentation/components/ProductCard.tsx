@@ -26,7 +26,7 @@ export function ProductCard({ product, onOpen, compact = false, variant = 'list'
     return (
       <SurfaceCard style={styles.featuredCard}>
         <View style={styles.featuredArtwork}>
-          <AppText tone="primary" variant="pageTitle">{getInitials(product.name)}</AppText>
+          <AppText tone="primaryText" variant="pageTitle">{getInitials(product.name)}</AppText>
           {showImage ? (
             <Image
               accessibilityIgnoresInvertColors
@@ -69,7 +69,7 @@ export function ProductCard({ product, onOpen, compact = false, variant = 'list'
     >
       <View style={styles.topRow}>
         <View style={styles.artworkFallback}>
-          <AppText tone="primary" variant="cardTitle">
+          <AppText tone="primaryText" variant="cardTitle">
             {getInitials(product.name)}
           </AppText>
           {showImage ? (
@@ -123,7 +123,9 @@ const styles = StyleSheet.create({
   },
   featuredArtwork: {
     alignItems: 'center',
-    backgroundColor: colors.infoSurface,
+    backgroundColor: colors.primarySurface,
+    borderBottomColor: colors.primaryBorder,
+    borderBottomWidth: sizes.borderWidth,
     height: 180,
     justifyContent: 'center',
     width: '100%',
@@ -150,8 +152,8 @@ const styles = StyleSheet.create({
   },
   artworkFallback: {
     alignItems: 'center',
-    backgroundColor: colors.infoSurface,
-    borderColor: colors.infoBorder,
+    backgroundColor: colors.primarySurface,
+    borderColor: colors.primaryBorder,
     borderRadius: radius.control,
     borderWidth: sizes.borderWidth,
     height: 56,

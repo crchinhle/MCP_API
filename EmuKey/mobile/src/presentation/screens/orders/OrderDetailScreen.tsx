@@ -15,6 +15,7 @@ import { useOrderDetail } from '../../../application/orders/useOrders';
 import { createConversation } from '../../../infrastructure/api/client';
 import { KeyValueList } from '../../components/KeyValueList';
 import { AppHeader } from '../../components/layout/AppHeader';
+import { BottomActionBar } from '../../components/layout/BottomActionBar';
 import { Screen } from '../../components/layout/Screen';
 import { AppButton } from '../../components/ui/AppButton';
 import { AppText } from '../../components/ui/AppText';
@@ -63,6 +64,16 @@ export function OrderDetailScreen({
   const [copiedOrderNumber, setCopiedOrderNumber] = useState(false);
   const [supportPending, setSupportPending] = useState(false);
   const [supportError, setSupportError] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const handleRefresh = async () => {
+    setRefreshing(true);
+    try {
+      await reload();
+    } finally {
+      setRefreshing(false);
+    }
+  };
 
   const handleRequestSupport = async () => {
     if (!order || supportPending) return;
@@ -111,23 +122,77 @@ export function OrderDetailScreen({
   );
   const relatedLicenseId = order.licenseId ?? order.targetLicenseId;
 
+  const primaryFooter =
+    order.orderStatus === 'WAITING_SERVICE_TERMS_ACCEPTANCE' ? (
+      <BottomActionBar
+        primary={
+          <AppButton
+            fullWidth
+            label="Tiếp tục mua hàng"
+            onPress={() => {
+              if (onOpenTerms) onOpenTerms(order.id);
+              else {
+                navigation.navigate('Checkout', {
+                  orderId: order.id,
+                  planId: order.planId,
+                  planName: order.planNameSnapshot,
+                  productName: order.productNameSnapshot,
+                  priceVnd: order.priceVndSnapshot,
+                });
+              }
+            }}
+            size="large"
+          />
+        }
+        summaryLabel="Tổng thanh toán"
+        summaryValue={formatVnd(order.priceVndSnapshot)}
+      />
+    ) : order.orderStatus === 'WAITING_PAYMENT' ||
+      order.orderStatus === 'PAYMENT_ACCEPTED' ? (
+      <BottomActionBar
+        primary={
+          <AppButton
+            fullWidth
+            label="Xem trạng thái thanh toán"
+            onPress={() => {
+              if (onOpenPayment) onOpenPayment(order.id);
+              else navigation.navigate('Payment', { orderId: order.id });
+            }}
+            size="large"
+          />
+        }
+        summaryLabel="Tổng thanh toán"
+        summaryValue={formatVnd(order.priceVndSnapshot)}
+      />
+    ) : undefined;
+
   return (
     <Screen
+      footer={primaryFooter}
       header={
         <AppHeader
           onBack={navigation.goBack}
           title="Chi tiết đơn hàng"
         />
       }
+      onRefresh={() => void handleRefresh()}
+      refreshing={refreshing}
     >
-      <SurfaceCard>
+      <SurfaceCard variant="inverse">
         <View style={styles.headerRow}>
           <View style={styles.headerCol}>
-            <AppText accessibilityRole="header" selectable variant="sectionTitle">
+            <AppText
+              accessibilityRole="header"
+              selectable
+              tone="inverseMuted"
+              variant="mono"
+            >
               {order.orderNumber}
             </AppText>
-            <AppText variant="cardTitle">{order.productNameSnapshot}</AppText>
-            <AppText tone="secondary" variant="secondary">
+            <AppText tone="inverse" variant="cardTitle">
+              {order.productNameSnapshot}
+            </AppText>
+            <AppText tone="inverseMuted" variant="secondary">
               {order.planNameSnapshot} · phiên bản {order.planVersionSnapshot}
             </AppText>
           </View>
@@ -137,6 +202,12 @@ export function OrderDetailScreen({
           />
         </View>
 
+        <AppText tone="inverse" variant="priceDetail">
+          {formatVnd(order.priceVndSnapshot)}
+        </AppText>
+      </SurfaceCard>
+
+      <SurfaceCard>
         <View style={styles.copyOrderRow}>
           <AppButton
             icon="copy"
@@ -149,10 +220,6 @@ export function OrderDetailScreen({
             variant="tertiary"
           />
         </View>
-
-        <AppText tone="primary" variant="priceDetail">
-          {formatVnd(order.priceVndSnapshot)}
-        </AppText>
 
         <KeyValueList
           rows={[
@@ -193,39 +260,6 @@ export function OrderDetailScreen({
       ) : null}
 
       <View style={styles.actions}>
-        {order.orderStatus === 'WAITING_SERVICE_TERMS_ACCEPTANCE' ? (
-          <AppButton
-            fullWidth
-            label="Tiếp tục mua hàng"
-            onPress={() => {
-              if (onOpenTerms) onOpenTerms(order.id);
-              else {
-                navigation.navigate('Checkout', {
-                  orderId: order.id,
-                  planId: order.planId,
-                  planName: order.planNameSnapshot,
-                  productName: order.productNameSnapshot,
-                  priceVnd: order.priceVndSnapshot,
-                });
-              }
-            }}
-            size="large"
-          />
-        ) : null}
-
-        {order.orderStatus === 'WAITING_PAYMENT' ||
-        order.orderStatus === 'PAYMENT_ACCEPTED' ? (
-          <AppButton
-            fullWidth
-            label="Xem trạng thái thanh toán"
-            onPress={() => {
-              if (onOpenPayment) onOpenPayment(order.id);
-              else navigation.navigate('Payment', { orderId: order.id });
-            }}
-            size="large"
-          />
-        ) : null}
-
         {relatedLicenseId ? (
           <AppButton
             fullWidth

@@ -121,12 +121,16 @@ export function HelpListScreen({
               <Pressable
                 accessibilityLabel="Xóa từ khóa tìm tài liệu"
                 accessibilityRole="button"
+                android_ripple={{ color: colors.subtle }}
                 onPress={() => {
                   setSearchInput('');
                   setSubmittedSearch('');
                   setPage(1);
                 }}
-                style={styles.clearBtn}
+                style={({ pressed }) => [
+                  styles.clearBtn,
+                  pressed ? styles.pressablePressed : null,
+                ]}
               >
                 <AppIcon name="close" size={sizes.iconSm} tone="muted" />
               </Pressable>
@@ -135,16 +139,18 @@ export function HelpListScreen({
           <Pressable
             accessibilityLabel="Lọc theo sản phẩm"
             accessibilityRole="button"
+            android_ripple={{ color: colors.subtle }}
             onPress={() => setProductSheetOpen(true)}
-            style={[
+            style={({ pressed }) => [
               styles.filterBtn,
               selectedProductId ? styles.filterBtnActive : null,
+              pressed ? styles.pressablePressed : null,
             ]}
           >
             <AppIcon
               name="filter"
               size={sizes.iconMd}
-              tone={selectedProductId ? 'info' : 'secondary'}
+              tone={selectedProductId ? 'primaryText' : 'secondary'}
             />
           </Pressable>
         </View>
@@ -159,20 +165,25 @@ export function HelpListScreen({
             return (
               <Pressable
                 key={tag}
+                accessibilityLabel={tag}
                 accessibilityRole="tab"
                 accessibilityState={{ selected: active }}
-                hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
+                android_ripple={{ color: colors.subtle }}
                 onPress={() => {
                   setSelectedTag((curr) =>
                     curr === tag && tag !== 'Tất cả' ? 'Tất cả' : tag,
                   );
                   setPage(1);
                 }}
-                style={[styles.chip, active ? styles.chipActive : null]}
+                style={({ pressed }) => [
+                  styles.chip,
+                  active ? styles.chipActive : null,
+                  pressed ? styles.pressablePressed : null,
+                ]}
               >
                 <AppText
                   singleLineSafe
-                  tone={active ? 'info' : 'secondary'}
+                  tone={active ? 'primaryText' : 'secondary'}
                   variant={active ? 'secondarySemibold' : 'secondary'}
                 >
                   {tag}
@@ -250,7 +261,10 @@ export function HelpListScreen({
             />
           }
           renderItem={({ item }) => (
-            <SurfaceCard onPress={() => onOpenDocument(item.id)}>
+            <SurfaceCard
+              accessibilityLabel={`${item.productName} · ${item.title}`}
+              onPress={() => onOpenDocument(item.id)}
+            >
               <AppText tone="primary" variant="secondarySemibold">
                 {item.productName}
                 {item.planName ? ` · ${item.planName}` : ''}
@@ -324,9 +338,11 @@ const styles = StyleSheet.create({
   },
   clearBtn: {
     alignItems: 'center',
+    borderRadius: radius.pill,
     justifyContent: 'center',
     minHeight: sizes.minHitTarget,
     minWidth: sizes.minHitTarget,
+    overflow: 'hidden',
   },
   filterBtn: {
     alignItems: 'center',
@@ -337,14 +353,15 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     minHeight: sizes.minHitTarget,
     minWidth: sizes.minHitTarget,
+    overflow: 'hidden',
   },
   filterBtnActive: {
-    backgroundColor: colors.infoSurface,
-    borderColor: colors.primary,
+    backgroundColor: colors.primarySurface,
+    borderColor: colors.primaryBorder,
   },
   tagsScroll: {
     gap: spacing.xs,
-    paddingVertical: 6,
+    paddingVertical: spacing.xxs,
   },
   scopeRow: {
     alignItems: 'center',
@@ -364,12 +381,16 @@ const styles = StyleSheet.create({
     borderRadius: radius.pill,
     borderWidth: sizes.borderWidth,
     justifyContent: 'center',
-    minHeight: 36,
+    minHeight: sizes.minHitTarget,
+    overflow: 'hidden',
     paddingHorizontal: spacing.md,
   },
   chipActive: {
-    backgroundColor: colors.infoSurface,
-    borderColor: colors.primary,
+    backgroundColor: colors.primarySurface,
+    borderColor: colors.primaryBorder,
+  },
+  pressablePressed: {
+    backgroundColor: colors.subtle,
   },
   listContent: {
     flexGrow: 1,

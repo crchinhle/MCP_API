@@ -39,6 +39,7 @@ export function AppHeader({
             <Pressable
               accessibilityLabel="Quay lại"
               accessibilityRole="button"
+              android_ripple={{ color: colors.surfaceSelected }}
               onPress={onBack}
               style={({ pressed }) => [styles.iconBtn, pressed ? styles.pressed : null]}
             >
@@ -47,7 +48,13 @@ export function AppHeader({
           ) : null}
           {brand ? (
             onBrandPress ? (
-              <Pressable accessibilityLabel="Về trang chủ EmuKey" accessibilityRole="button" onPress={onBrandPress}>
+              <Pressable
+                accessibilityLabel="Về trang chủ EmuKey"
+                accessibilityRole="button"
+                android_ripple={{ color: colors.surfaceSelected }}
+                onPress={onBrandPress}
+                style={({ pressed }) => [styles.brandBtn, pressed ? styles.pressed : null]}
+              >
                 <AppText
                   accessibilityRole="header"
                   numberOfLines={1}
@@ -123,6 +130,14 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     minHeight: sizes.minHitTarget,
     minWidth: sizes.minHitTarget,
+    overflow: 'hidden',
+  },
+  brandBtn: {
+    borderRadius: radius.sm,
+    justifyContent: 'center',
+    minHeight: sizes.minHitTarget,
+    overflow: 'hidden',
+    paddingHorizontal: spacing.xxs,
   },
   pressed: {
     backgroundColor: colors.surfaceSelected,

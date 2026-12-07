@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Platform, StyleSheet } from 'react-native';
 
 import { useCustomerSession } from '../../../application/auth/useCustomerSession';
 import { changePassword, MobileApiError } from '../../../infrastructure/api/client';
@@ -8,6 +9,7 @@ import { AppButton } from '../../components/ui/AppButton';
 import { FormField } from '../../components/ui/FormField';
 import { InlineNotice } from '../../components/ui/InlineNotice';
 import { SurfaceCard } from '../../components/ui/SurfaceCard';
+import { spacing } from '../../theme/tokens';
 
 const STRONG_PASSWORD_PATTERN = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9\s]).+$/;
 
@@ -72,7 +74,12 @@ export function ChangePasswordScreen({ onBack }: ChangePasswordScreenProps) {
   };
 
   return (
-    <Screen header={<AppHeader onBack={onBack} title="Đổi mật khẩu" />} keyboardAware>
+    <Screen
+      contentContainerStyle={styles.scrollContent}
+      header={<AppHeader onBack={onBack} title="Đổi mật khẩu" />}
+      keyboardAware
+      keyboardVerticalOffset={Platform.OS === 'ios' ? 64 : 0}
+    >
       <InlineNotice
         message="Sau khi đổi mật khẩu thành công, phiên hiện tại sẽ tự đăng xuất để bảo vệ tài khoản. Bạn cần đăng nhập lại bằng mật khẩu mới."
         tone="info"
@@ -136,3 +143,9 @@ export function ChangePasswordScreen({ onBack }: ChangePasswordScreenProps) {
     </Screen>
   );
 }
+
+const styles = StyleSheet.create({
+  scrollContent: {
+    paddingBottom: spacing.xl,
+  },
+});

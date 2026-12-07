@@ -18,6 +18,7 @@ export interface ScreenProps {
   readonly scroll?: 'none' | 'scroll';
   readonly scrollRef?: RefObject<ScrollView | null>;
   readonly keyboardAware?: boolean;
+  readonly keyboardVerticalOffset?: number;
   readonly edges?: readonly Edge[];
   readonly header?: ReactNode;
   readonly footer?: ReactNode;
@@ -33,6 +34,7 @@ export function Screen({
   scroll = 'scroll',
   scrollRef,
   keyboardAware = false,
+  keyboardVerticalOffset = 0,
   edges = [],
   header,
   footer,
@@ -75,6 +77,7 @@ export function Screen({
       {keyboardAware ? (
         <KeyboardAvoidingView
           behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          keyboardVerticalOffset={keyboardVerticalOffset}
           style={styles.keyboardWrap}
         >
           {body}

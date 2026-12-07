@@ -51,11 +51,21 @@ export function AppButton({
         ? colors.link
         : colors.primary;
 
+  const rippleColor =
+    variant === 'primary'
+      ? colors.primaryPressed
+      : variant === 'danger'
+        ? colors.dangerPressed
+        : variant === 'tertiary'
+          ? colors.primarySurface
+          : colors.surfaceSelected;
+
   return (
     <Pressable
       accessibilityLabel={accessibilityLabel ?? label}
       accessibilityRole="button"
       accessibilityState={{ busy: loading, disabled: isLocked }}
+      android_ripple={isLocked ? undefined : { color: rippleColor }}
       disabled={isLocked}
       onPress={onPress}
       style={({ pressed }) => [
@@ -76,16 +86,17 @@ export function AppButton({
       ]}
       testID={testID}
     >
-      <View style={styles.content}>
-        {loading ? (
-          <ActivityIndicator color={spinnerColor} size="small" />
-        ) : icon ? (
-          <AppIcon name={icon} size={sizes.iconSm} tone={textTone} />
-        ) : null}
+      <View style={[styles.content, loading ? styles.contentHidden : null]}>
+        {icon ? <AppIcon name={icon} size={sizes.iconSm} tone={textTone} /> : null}
         <AppText style={styles.label} tone={textTone} variant="bodySemibold">
           {label}
         </AppText>
       </View>
+      {loading ? (
+        <View pointerEvents="none" style={styles.loadingOverlay}>
+          <ActivityIndicator color={spinnerColor} size="small" />
+        </View>
+      ) : null}
     </Pressable>
   );
 }
@@ -95,6 +106,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     borderRadius: radius.control,
     justifyContent: 'center',
+    overflow: 'hidden',
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.xs,
   },
@@ -113,6 +125,18 @@ const styles = StyleSheet.create({
     gap: spacing.xs,
     justifyContent: 'center',
   },
+  contentHidden: {
+    opacity: 0,
+  },
+  loadingOverlay: {
+    alignItems: 'center',
+    bottom: 0,
+    justifyContent: 'center',
+    left: 0,
+    position: 'absolute',
+    right: 0,
+    top: 0,
+  },
   label: {
     textAlign: 'center',
   },
@@ -129,12 +153,13 @@ const styles = StyleSheet.create({
   },
   secondaryPressed: {
     backgroundColor: colors.surfaceSelected,
+    borderColor: colors.controlBorderStrong,
   },
   tertiary: {
     backgroundColor: 'transparent',
   },
   tertiaryPressed: {
-    backgroundColor: colors.infoSurface,
+    backgroundColor: colors.primarySurface,
   },
   danger: {
     backgroundColor: colors.errorText,
@@ -149,5 +174,6 @@ const styles = StyleSheet.create({
   },
   tertiaryDisabled: {
     backgroundColor: 'transparent',
+    opacity: 0.7,
   },
 });
