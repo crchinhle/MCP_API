@@ -20,7 +20,7 @@ describe('W17-W18 Internal consoles', () => {
     let finishSend!: (response: Response) => void;
     const sending = new Promise<Response>(resolve => { finishSend = resolve; });
     vi.mocked(fetch).mockImplementation(async (input, init) => {
-      const url = String(input);
+      const url = new URL(String(input), 'http://localhost').pathname;
       if (url.endsWith('/conversations/queue')) return Response.json([row]);
       if (url.endsWith('/heartbeat')) return Response.json(row);
       if (url.endsWith('/messages') && init?.method === 'POST') {
@@ -68,7 +68,7 @@ describe('W17-W18 Internal consoles', () => {
     const conversation = () => ({ id, status, claimVersion, assignedSupportUserId: status === 'SUPPORT_ACTIVE' ? 'staff' : null,
       claimExpiresAt: '2030-01-01T00:00:00.000Z', customerUserId: 'customer', contextType: 'GENERAL', contextId: null, title: 'Lease regression' });
     vi.mocked(fetch).mockImplementation(async (input, init) => {
-      const url = String(input);
+      const url = new URL(String(input), 'http://localhost').pathname;
       if (url.endsWith('/conversations/queue')) return Response.json([conversation()]);
       if (url.endsWith(`/conversations/${id}/messages`) && init?.method === 'POST') { status = 'WAITING_SUPPORT'; return Response.json({ error: { code: 'CONVERSATION_CLAIM_EXPIRED' } }, { status: 409 }); }
       if (url.endsWith(`/conversations/${id}/messages`) || url.endsWith('/messages/queue-preview')) return Response.json([]);
@@ -97,7 +97,7 @@ describe('W17-W18 Internal consoles', () => {
     let finishHeartbeat: ((response: Response) => void) | undefined;
     const id = '00000000-0000-4000-8000-000000000702';
     vi.mocked(fetch).mockImplementation(async (input, init) => {
-      const url = String(input);
+      const url = new URL(String(input), 'http://localhost').pathname;
       if (url.endsWith('/conversations/queue')) { reads += 1; return Response.json([{ id, status, claimVersion: 1, assignedSupportUserId: status === 'SUPPORT_ACTIVE' ? 'staff' : null,
         claimExpiresAt: '2030-01-01T00:00:00.000Z', customerUserId: 'customer', contextType: 'GENERAL', contextId: null, title: 'Foreground lease' }]); }
       if (url.endsWith('/heartbeat')) return holdHeartbeat ? new Promise<Response>((resolve) => { finishHeartbeat = resolve; }) : Response.json({});
@@ -136,7 +136,7 @@ describe('W17-W18 Internal consoles', () => {
     const row = { id: '00000000-0000-4000-8000-000000000704', status: 'SUPPORT_ACTIVE', claimVersion: 1,
       assignedSupportUserId: 'staff', claimExpiresAt: '2030-01-01T00:00:00.000Z', customerUserId: 'customer', contextType: 'GENERAL', contextId: null, title: 'Heartbeat transient' };
     vi.mocked(fetch).mockImplementation(async (input, init) => {
-      const url = String(input);
+      const url = new URL(String(input), 'http://localhost').pathname;
       if (url.endsWith('/conversations/queue')) return Response.json([row]);
       if (url.endsWith('/messages')) return Response.json([]);
       if (url.endsWith('/heartbeat')) return Response.json({}, { status: unavailable ? 503 : 200 });
@@ -309,8 +309,15 @@ describe('W17-W18 Internal consoles', () => {
 
   it('separates open payment work from closed review evidence on the overview', async () => {
     const original = vi.mocked(fetch).getMockImplementation()!;
-    vi.mocked(fetch).mockImplementation((input, init) => String(input).endsWith('/payments/review')
-      ? Promise.resolve(Response.json([{ id: 'open', reviewStatus: 'OPEN' }, { id: 'closed', reviewStatus: 'RESOLVED' }])) : original(input, init));
+    vi.mocked(fetch).mockImplementation((input, init) => new URL(String(input), 'http://localhost').pathname.endsWith('/admin/overview-counts')
+      ? Promise.resolve(Response.json({
+        totalUsers: 0,
+        activeProviderAdmins: 0,
+        publishedDocuments: 0,
+        pendingDocuments: 0,
+        openPaymentReviews: 1,
+        invitations: { PENDING: 0, EXPIRED: 0, ACCEPTED: 0 },
+      })) : original(input, init));
     try {
       render(<App initialEntries={['/system/console']} />);
       const work = await screen.findByRole('region', { name: 'Công việc cần xử lý' });
@@ -323,7 +330,7 @@ describe('W17-W18 Internal consoles', () => {
 
   it('keeps closed payment reviews available as evidence without presenting them as open work', async () => {
     const original = vi.mocked(fetch).getMockImplementation()!;
-    vi.mocked(fetch).mockImplementation((input, init) => String(input).endsWith('/payments/review')
+    vi.mocked(fetch).mockImplementation((input, init) => new URL(String(input), 'http://localhost').pathname.endsWith('/payments/review')
       ? Promise.resolve(Response.json([{ id: 'closed', providerEventId: 'CLOSED-EVENT', amountVnd: 10000, classification: 'AMOUNT_MISMATCH', reviewStatus: 'RESOLVED', reviewReason: 'Đã đối chiếu ngân hàng', receivedAt: '2026-10-21T00:00:00Z', providerOccurredAt: '2026-10-21T00:00:00Z' }])) : original(input, init));
     try {
       render(<App initialEntries={['/system/console?view=payments']} />);
@@ -476,7 +483,7 @@ describe('W17-W18 Internal consoles', () => {
     let fail = true;
     vi.mocked(fetch).mockImplementation(async (input, init) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-      if (fail && url.endsWith('/auth/provider-invitations') && (!init?.method || init.method === 'GET')) {
+      if (fail && new URL(url, 'http://localhost').pathname.endsWith('/admin/overview-counts') && (!init?.method || init.method === 'GET')) {
         fail = false;
         return Response.json({ message: 'Unavailable' }, { status: 500 });
       }
@@ -485,7 +492,8 @@ describe('W17-W18 Internal consoles', () => {
     try {
       render(<App initialEntries={['/system/console']} />);
       expect(await screen.findByText('Không thể tải lời mời nhà cung cấp.')).toBeTruthy();
-      fireEvent.click(screen.getByRole('button', { name: 'Thử lại' }));
+      const invitationsSection = screen.getByRole('region', { name: 'Lời mời nhà cung cấp' });
+      fireEvent.click(within(invitationsSection).getByRole('button', { name: 'Thử lại' }));
       expect(await screen.findByText('Chưa có lời mời đang chờ.')).toBeTruthy();
       await waitFor(() => expect(screen.queryByText('Không thể tải lời mời nhà cung cấp.')).toBeNull());
     } finally {

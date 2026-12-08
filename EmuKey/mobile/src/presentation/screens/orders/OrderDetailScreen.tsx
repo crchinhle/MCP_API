@@ -121,6 +121,11 @@ export function OrderDetailScreen({
     (item) => item.included,
   );
   const relatedLicenseId = order.licenseId ?? order.targetLicenseId;
+  const discountVnd =
+    typeof order.discountVnd === 'number' && order.discountVnd > 0
+      ? order.discountVnd
+      : 0;
+  const listPriceVnd = order.listPriceVnd ?? order.priceVndSnapshot + discountVnd;
 
   const primaryFooter =
     order.orderStatus === 'WAITING_SERVICE_TERMS_ACCEPTANCE' ? (
@@ -202,9 +207,22 @@ export function OrderDetailScreen({
           />
         </View>
 
-        <AppText tone="inverse" variant="priceDetail">
-          {formatVnd(order.priceVndSnapshot)}
-        </AppText>
+        <View style={styles.priceStack}>
+          {discountVnd > 0 ? (
+            <>
+              <AppText style={styles.strikethrough} tone="inverseMuted" variant="secondary">
+                {formatVnd(listPriceVnd)}
+              </AppText>
+              <AppText tone="inverseMuted" variant="secondary">
+                Giảm giá: -{formatVnd(discountVnd)}
+                {order.promotionCode ? ` (${order.promotionCode})` : ''}
+              </AppText>
+            </>
+          ) : null}
+          <AppText tone="inverse" variant="priceDetail">
+            {formatVnd(order.priceVndSnapshot)}
+          </AppText>
+        </View>
       </SurfaceCard>
 
       <SurfaceCard>
@@ -223,6 +241,16 @@ export function OrderDetailScreen({
 
         <KeyValueList
           rows={[
+            ...(discountVnd > 0
+              ? [
+                  { label: 'Giá gốc', value: formatVnd(listPriceVnd) },
+                  {
+                    label: 'Giảm giá',
+                    value: `-${formatVnd(discountVnd)}${order.promotionCode ? ` (${order.promotionCode})` : ''}`,
+                  },
+                  { label: 'Cần thanh toán', value: formatVnd(order.priceVndSnapshot) },
+                ]
+              : []),
             { label: 'Nhà cung cấp', value: order.providerNameSnapshot },
             {
               label: 'Loại đơn',
@@ -340,6 +368,12 @@ const styles = StyleSheet.create({
   },
   copyOrderRow: {
     alignItems: 'flex-start',
+  },
+  priceStack: {
+    gap: spacing.xxs,
+  },
+  strikethrough: {
+    textDecorationLine: 'line-through',
   },
   actions: {
     gap: spacing.sm,

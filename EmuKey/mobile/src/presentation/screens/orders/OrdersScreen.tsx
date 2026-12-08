@@ -1,5 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import {
+  ActivityIndicator,
   FlatList,
   Modal,
   Pressable,
@@ -17,7 +18,7 @@ import {
 import { useSafeFocusRefresh } from '../../../application/navigation/useSafeFocusRefresh';
 import { useOrders } from '../../../application/orders/useOrders';
 import { providerHandoffLabel } from '../../../application/licenses/licensePresentation';
-import type { MobileOrderSummary } from '../../../infrastructure/api/client';
+import type { MobileLicense, MobileOrderSummary } from '../../../infrastructure/api/client';
 import { exportOrdersCsv } from '../../../infrastructure/order-export';
 import { FilterSheet, type FilterOption } from '../../components/FilterSheet';
 import { OrderCard } from '../../components/OrderCard';
@@ -73,7 +74,20 @@ export function OrdersScreen({
   onOpenPaymentHistory,
   onBrowseCatalog,
 }: OrdersScreenProps) {
-  const { orders, licenses, loading, refreshing, error, refreshError, reload, refresh } = useOrders();
+  const {
+    orders,
+    licenses,
+    loading,
+    refreshing,
+    loadingMore,
+    hasMore,
+    error,
+    refreshError,
+    loadMoreError,
+    reload,
+    refresh,
+    loadMore,
+  } = useOrders();
   useSafeFocusRefresh(() => {
     void refresh();
   });
@@ -115,20 +129,59 @@ export function OrdersScreen({
     });
   }, [orders, query, statusFilter]);
 
-  const handlePrimaryAction = (
-    order: MobileOrderSummary,
-    action: OrderPrimaryAction,
-  ) => {
-    if (action.kind === 'terms') {
-      onOpenTerms(order.id);
-      return;
+  const licenseMaps = useMemo(() => {
+    const byOriginOrderId = new Map<string, MobileLicense>();
+    const byId = new Map<string, MobileLicense>();
+    for (const lic of licenses) {
+      if (lic.originOrderId && !byOriginOrderId.has(lic.originOrderId)) {
+        byOriginOrderId.set(lic.originOrderId, lic);
+      }
+      if (!byId.has(lic.id)) {
+        byId.set(lic.id, lic);
+      }
     }
-    if (action.kind === 'payment') {
-      onOpenPayment(order.id);
-      return;
-    }
-    onOpenOrderDetail(order.id);
-  };
+    return { byOriginOrderId, byId };
+  }, [licenses]);
+
+  const handlePrimaryAction = useCallback(
+    (order: MobileOrderSummary, action: OrderPrimaryAction) => {
+      if (action.kind === 'terms') {
+        onOpenTerms(order.id);
+        return;
+      }
+      if (action.kind === 'payment') {
+        onOpenPayment(order.id);
+        return;
+      }
+      onOpenOrderDetail(order.id);
+    },
+    [onOpenOrderDetail, onOpenPayment, onOpenTerms],
+  );
+
+  const renderOrderItem = useCallback(
+    ({ item }: { item: MobileOrderSummary }) => {
+      const linkedLicense =
+        licenseMaps.byOriginOrderId.get(item.id) ??
+        (item.targetLicenseId ? licenseMaps.byId.get(item.targetLicenseId) : undefined);
+      const fulfillmentHint =
+        item.orderStatus === 'PAYMENT_ACCEPTED' && linkedLicense
+          ? linkedLicense.fulfillmentMode === 'PROVIDER_HANDOFF'
+            ? providerHandoffLabel(linkedLicense)
+            : linkedLicense.status === 'ACTIVE'
+              ? 'Bản quyền sẵn sàng'
+              : 'Đang phát hành bản quyền'
+          : null;
+      return (
+        <OrderCard
+          fulfillmentHint={fulfillmentHint}
+          onOpenDetail={onOpenOrderDetail}
+          onPrimaryAction={handlePrimaryAction}
+          order={item}
+        />
+      );
+    },
+    [handlePrimaryAction, licenseMaps, onOpenOrderDetail],
+  );
 
   const handleExport = async () => {
     if (!filteredOrders.length || exportState.pending) return;
@@ -322,11 +375,38 @@ export function OrdersScreen({
         />
       ) : (
         <FlatList
+          testID="orders-list"
           contentContainerStyle={styles.listContent}
           data={filteredOrders}
           keyboardShouldPersistTaps="handled"
           keyExtractor={(item) => item.id}
           ListHeaderComponent={listHeader}
+          ListFooterComponent={
+            loadingMore ? (
+              <View style={styles.listFooter} testID="orders-loading-more">
+                <ActivityIndicator color={colors.primary} size="small" />
+                <AppText tone="secondary" variant="secondary">
+                  Đang tải thêm đơn hàng...
+                </AppText>
+              </View>
+            ) : loadMoreError ? (
+              <View style={styles.listFooterNotice}>
+                <InlineNotice
+                  actionLabel="Thử lại"
+                  actionLoading={loadingMore}
+                  message={loadMoreError}
+                  onAction={() => void loadMore()}
+                  tone="warning"
+                />
+              </View>
+            ) : null
+          }
+          onEndReached={() => {
+            if (hasMore && !loadingMore && !loadMoreError) {
+              void loadMore();
+            }
+          }}
+          onEndReachedThreshold={0.3}
           ListEmptyComponent={
             <FeedbackState
               actionLabel={
@@ -364,29 +444,7 @@ export function OrdersScreen({
               tintColor={colors.primary}
             />
           }
-          renderItem={({ item }) => {
-            const linkedLicense = licenses.find(
-              (lic) =>
-                lic.originOrderId === item.id ||
-                (item.targetLicenseId && lic.id === item.targetLicenseId),
-            );
-            const fulfillmentHint =
-              item.orderStatus === 'PAYMENT_ACCEPTED' && linkedLicense
-                ? linkedLicense.fulfillmentMode === 'PROVIDER_HANDOFF'
-                  ? providerHandoffLabel(linkedLicense)
-                  : linkedLicense.status === 'ACTIVE'
-                    ? 'Bản quyền sẵn sàng'
-                    : 'Đang phát hành bản quyền'
-                : null;
-            return (
-              <OrderCard
-                fulfillmentHint={fulfillmentHint}
-                onOpenDetail={onOpenOrderDetail}
-                onPrimaryAction={handlePrimaryAction}
-                order={item}
-              />
-            );
-          }}
+          renderItem={renderOrderItem}
         />
       )}
 
@@ -537,6 +595,16 @@ const styles = StyleSheet.create({
     flexGrow: 1,
     gap: spacing.sm,
     padding: spacing.md,
+  },
+  listFooter: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: spacing.xs,
+    justifyContent: 'center',
+    paddingVertical: spacing.md,
+  },
+  listFooterNotice: {
+    paddingVertical: spacing.xs,
   },
   scopeRow: {
     alignItems: 'center',

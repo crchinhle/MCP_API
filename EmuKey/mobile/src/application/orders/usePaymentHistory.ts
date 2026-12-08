@@ -72,6 +72,9 @@ export function usePaymentHistory() {
     setError(null);
     setRefreshError(null);
     void load(false);
+    return () => {
+      generationRef.current += 1;
+    };
   }, [load]);
 
   return {

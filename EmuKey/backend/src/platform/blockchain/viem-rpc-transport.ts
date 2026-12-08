@@ -1,8 +1,11 @@
 import { setTimeout as delay } from 'node:timers/promises';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { Logger } from '@nestjs/common';
 import { BaseError, BlockNotFoundError, HttpRequestError, TimeoutError, http, type Transport } from 'viem';
 
 const RPC_TIMEOUT_MS = 10_000;
+const RPC_REQUEST_BUDGET_MS = 25_000;
+export const chainRpcDeadline = new AsyncLocalStorage<AbortSignal>();
 const FALLBACK_WARNING_INTERVAL_MS = 60_000;
 const MAX_HISTORY_RETRIES = 3;
 const MAX_LAG_ATTEMPTS = 3;
@@ -118,35 +121,48 @@ export function findChainRpcError(error: unknown): ChainRpcError | undefined {
 export function createViemRpcTransport(
   primaryUrl: string,
   fallbackUrl?: string,
+  { attemptTimeoutMs = RPC_TIMEOUT_MS, requestBudgetMs = RPC_REQUEST_BUDGET_MS } = {},
 ): Transport {
-  const primary = http(primaryUrl, { retryCount: 0, timeout: RPC_TIMEOUT_MS });
+  const primary = http(primaryUrl, { retryCount: 0, timeout: attemptTimeoutMs });
   const standbyUrl = fallbackUrl === primaryUrl ? undefined : fallbackUrl;
 
   return (config) => {
     const transport = primary(config);
     type Request = typeof transport.request;
     const request = (async (args: Parameters<Request>[0], options?: Parameters<Request>[1]) => {
-      const signal = options?.signal;
+      const parentSignals = [options?.signal, chainRpcDeadline.getStore()]
+        .filter((value): value is AbortSignal => value !== undefined);
+      const total = AbortSignal.timeout(requestBudgetMs);
+      const deadline = AbortSignal.any([total, ...parentSignals]);
+      const timeoutError = (cause: unknown) => new ChainRpcProviderError({ reason: 'timeout' }, cause);
       // viem's fallback only propagates the last error. Keep each attempt's
       // classification so mixed outages and all-provider quota can be distinguished.
       const attempt = async (url: string) => {
         let status: number | undefined;
         const provider = http(url, {
           retryCount: 0,
-          timeout: RPC_TIMEOUT_MS,
+          timeout: attemptTimeoutMs,
           onFetchResponse: (response) => { status = response.status; },
         })(config);
         for (let retries = 0; ; retries++) {
           status = undefined;
+          deadline.throwIfAborted();
+          const attemptTimeout = AbortSignal.timeout(attemptTimeoutMs);
           try {
-            return { ok: true as const, result: await provider.request(args, { ...options, retryCount: 0 }) };
+            const result = await provider.request(args, {
+              ...options, retryCount: 0, signal: AbortSignal.any([attemptTimeout, deadline]),
+            });
+            deadline.throwIfAborted();
+            return { ok: true as const, result };
           } catch (error) {
-            signal?.throwIfAborted();
-            const failure = rpcFailure(errorChain(error), args.method, status, args.params);
+            deadline.throwIfAborted();
+            const failure = attemptTimeout.aborted
+              ? { reason: 'timeout' as const }
+              : rpcFailure(errorChain(error), args.method, status, args.params);
             if (failure.reason === 'lag' && retries < MAX_LAG_ATTEMPTS - 1) {
-              await delay(300 + Math.floor(Math.random() * 501), undefined, { signal });
+              await delay(300 + Math.floor(Math.random() * 501), undefined, { signal: deadline });
             } else if (failure.reason === 'history' && retries < MAX_HISTORY_RETRIES) {
-              await delay(150 + retries * 100 + Math.floor(Math.random() * 51), undefined, { signal });
+              await delay(150 + retries * 100 + Math.floor(Math.random() * 51), undefined, { signal: deadline });
             } else {
               return { ok: false, error, failure } as const;
             }
@@ -157,20 +173,26 @@ export function createViemRpcTransport(
       const providerError = ({ error, failure }: { error: unknown; failure: RpcFailure }) =>
         isRetryable(failure.reason) ? new ChainRpcProviderError(failure, error) : error;
 
-      const first = await attempt(primaryUrl);
-      if (first.ok) return first.result;
-      signal?.throwIfAborted();
-      if (!isRetryable(first.failure.reason)) throw first.error;
-      if (!standbyUrl) throw providerError(first);
+      try {
+        const first = await attempt(primaryUrl);
+        if (first.ok) return first.result;
+        deadline.throwIfAborted();
+        if (!isRetryable(first.failure.reason)) throw first.error;
+        if (!standbyUrl) throw providerError(first);
 
-      const now = Date.now();
-      if (now >= nextFallbackWarning) {
-        nextFallbackWarning = now + FALLBACK_WARNING_INTERVAL_MS;
-        logger.warn(`Blockchain RPC switched to the fallback provider (${first.failure.reason})`);
+        const now = Date.now();
+        if (now >= nextFallbackWarning) {
+          nextFallbackWarning = now + FALLBACK_WARNING_INTERVAL_MS;
+          logger.warn(`Blockchain RPC switched to the fallback provider (${first.failure.reason})`);
+        }
+        const second = await attempt(standbyUrl);
+        if (second.ok) return second.result;
+        throw providerError(second.failure.reason === 'quota' && first.failure.reason !== 'quota' ? first : second);
+      } catch (error) {
+        options?.signal?.throwIfAborted();
+        if (deadline.aborted) throw timeoutError(error);
+        throw error;
       }
-      const second = await attempt(standbyUrl);
-      if (second.ok) return second.result;
-      throw providerError(second.failure.reason === 'quota' && first.failure.reason !== 'quota' ? first : second);
     }) as Request;
     return { config: { ...transport.config, request }, request };
   };

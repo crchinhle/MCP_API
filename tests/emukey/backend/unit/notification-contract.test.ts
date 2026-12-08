@@ -17,7 +17,7 @@ describe('notification public contract', () => {
     const pool = poolWith([]);
     for (const value of [{ createdAt: 'not-a-date', id: 'wrong' }, { createdAt: '2026-11-01T00:00:00Z', id: 'not-a-uuid' }, { createdAt: '2026-02-30T00:00:00.000Z', id: '00000000-0000-4000-8000-000000000001' }]) {
       const cursor = Buffer.from(JSON.stringify(value)).toString('base64url');
-      await expect(new NotificationRepository(pool as never).list('owner', { limit: 20, cursor })).rejects.toThrow('INVALID_NOTIFICATION_CURSOR');
+      await expect(new NotificationRepository(pool as never).list('owner', { limit: 20, cursor })).rejects.toMatchObject({ status: 400, response: { code: 'INVALID_PAGINATION' } });
     }
     expect(pool.query).not.toHaveBeenCalled();
   });

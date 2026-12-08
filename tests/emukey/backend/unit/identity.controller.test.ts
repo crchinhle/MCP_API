@@ -10,7 +10,7 @@ describe('IdentityController HTTP boundary', () => {
   let app: INestApplication;
   const service = {
     inviteProvider: vi.fn().mockResolvedValue({ id: 'invite-1', email: 'provider@example.test' }),
-    listProviderInvitations: vi.fn().mockResolvedValue([]),
+    listProviderInvitations: vi.fn().mockResolvedValue({ items: [], nextCursor: null }),
     acceptProviderInvitation: vi.fn().mockResolvedValue({ id: 'provider-1', role: 'PROVIDER_ADMIN', status: 'ACTIVE' }),
     inspectProviderInvitation: vi.fn().mockResolvedValue({ email: 'provider@example.test', expiresAt: '2026-10-22T00:00:00Z' }),
     login: vi.fn().mockResolvedValue({ accessToken: 'access', refreshToken: 'refresh', user: { id: 'u1' } }),
@@ -170,7 +170,7 @@ describe('Provider invitation authorization', () => {
       providers: [AuthGuard, RolesGuard, { provide: IdentityService, useValue: {
         authenticate: async (role: string) => ({ sub: 'actor-1', role, sessionVersion: 1 }),
         inviteProvider: async () => ({ id: 'invitation-1' }),
-        listProviderInvitations: async () => [],
+        listProviderInvitations: async () => ({ items: [], nextCursor: null }),
         acceptProviderInvitation: async () => ({ id: 'provider-1', role: 'PROVIDER_ADMIN' }),
       } }],
     }).compile();
@@ -189,7 +189,7 @@ describe('Provider invitation authorization', () => {
   });
   it('allows System Admin management and public recipient acceptance', async () => {
     await request(server()).post('/auth/provider-invitations').set('Authorization', 'Bearer SYSTEM_ADMIN').send({}).expect(201);
-    await request(server()).get('/auth/provider-invitations').set('Authorization', 'Bearer SYSTEM_ADMIN').expect(200);
+    await request(server()).get('/auth/provider-invitations').set('Authorization', 'Bearer SYSTEM_ADMIN').expect(200, []);
     await request(server()).post('/auth/provider-invitations/accept').send({ token: 'a'.repeat(43), password: 'Provider-test@123' }).expect(201);
   });
 });

@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import {
@@ -21,13 +22,18 @@ export interface OrderCardProps {
   readonly onPrimaryAction?: (order: MobileOrderSummary, action: OrderPrimaryAction) => void;
 }
 
-export function OrderCard({
+export const OrderCard = memo(function OrderCard({
   order,
   fulfillmentHint,
   onOpenDetail,
   onPrimaryAction,
 }: OrderCardProps) {
   const action = selectOrderPrimaryAction(order);
+  const discountVnd =
+    typeof order.discountVnd === 'number' && order.discountVnd > 0
+      ? order.discountVnd
+      : 0;
+  const listPriceVnd = order.listPriceVnd ?? order.priceVndSnapshot + discountVnd;
 
   return (
     <SurfaceCard
@@ -71,7 +77,20 @@ export function OrderCard({
       </View>
 
       <View style={styles.footerRow}>
-        <AppText variant="priceCard">{formatVnd(order.priceVndSnapshot)}</AppText>
+        <View style={styles.priceBlock}>
+          {discountVnd > 0 ? (
+            <>
+              <AppText style={styles.strikethrough} tone="muted" variant="secondary">
+                {formatVnd(listPriceVnd)}
+              </AppText>
+              <AppText tone="success" variant="secondary">
+                Giảm giá: -{formatVnd(discountVnd)}
+                {order.promotionCode ? ` (${order.promotionCode})` : ''}
+              </AppText>
+            </>
+          ) : null}
+          <AppText variant="priceCard">{formatVnd(order.priceVndSnapshot)}</AppText>
+        </View>
         <AppButton
           label={action.label}
           onPress={() => {
@@ -86,7 +105,7 @@ export function OrderCard({
       </View>
     </SurfaceCard>
   );
-}
+});
 
 const styles = StyleSheet.create({
   headerBlock: {
@@ -117,5 +136,11 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
     justifyContent: 'space-between',
     marginTop: spacing.xxs,
+  },
+  priceBlock: {
+    gap: 2,
+  },
+  strikethrough: {
+    textDecorationLine: 'line-through',
   },
 });

@@ -1,6 +1,13 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type InfiniteData,
+} from '@tanstack/react-query';
+import { useEffect, useRef } from 'react';
 
-import { requestJson, useOptionalAuth } from '../auth/authContext';
+import { getPage, requestJson, useOptionalAuth, type PageResult } from '../auth/authContext';
 import type {
   AiAnswerDto,
   CatalogSourceDto,
@@ -57,11 +64,153 @@ export const conversationContextLabels: Record<
   LICENSE: 'Bản quyền',
 };
 
+export function mergeUniqueById<T extends { id: string }>(
+  pages: readonly PageResult<T>[] | undefined,
+): T[] {
+  if (!pages?.length) return [];
+  const seen = new Set<string>();
+  const items: T[] = [];
+  for (const page of pages) {
+    for (const item of page.items) {
+      if (!seen.has(item.id)) {
+        seen.add(item.id);
+        items.push(item);
+      }
+    }
+  }
+  return items;
+}
+
+export function mergeMessagePages(
+  pages: readonly PageResult<MessageDto>[] | undefined,
+): MessageDto[] {
+  if (!pages?.length) return [];
+  const order: string[] = [];
+  const byId = new Map<string, MessageDto>();
+  for (let i = pages.length - 1; i >= 0; i -= 1) {
+    const page = pages[i];
+    if (!page) continue;
+    for (const message of page.items) {
+      if (!byId.has(message.id)) {
+        order.push(message.id);
+      }
+      byId.set(message.id, message);
+    }
+  }
+  const merged = order.map((id) => byId.get(id)!);
+  if (merged.every((message) => typeof message.serverSequence === 'number')) {
+    merged.sort((a, b) => a.serverSequence - b.serverSequence);
+  }
+  return merged;
+}
+
+export function mergeLatestMessagePage(
+  current: InfiniteData<PageResult<MessageDto>, string | null> | undefined,
+  latestPage: PageResult<MessageDto>,
+): InfiniteData<PageResult<MessageDto>, string | null> {
+  if (!current || current.pages.length === 0) {
+    return { pages: [latestPage], pageParams: [null] };
+  }
+  if (current.pages.length === 1) {
+    return { pages: [latestPage], pageParams: [null] };
+  }
+  const existingFirst = current.pages[0];
+  if (!existingFirst) {
+    return { pages: [latestPage], pageParams: [null] };
+  }
+  const order: string[] = [];
+  const byId = new Map<string, MessageDto>();
+  for (const message of existingFirst.items) {
+    if (!byId.has(message.id)) order.push(message.id);
+    byId.set(message.id, message);
+  }
+  for (const message of latestPage.items) {
+    if (!byId.has(message.id)) order.push(message.id);
+    byId.set(message.id, message);
+  }
+  const mergedItems = order.map((id) => byId.get(id)!);
+  if (mergedItems.every((message) => typeof message.serverSequence === 'number')) {
+    mergedItems.sort((a, b) => a.serverSequence - b.serverSequence);
+  }
+  return {
+    ...current,
+    pages: [
+      { items: mergedItems, nextCursor: existingFirst.nextCursor },
+      ...current.pages.slice(1),
+    ],
+  };
+}
+
+export function useLatestMessagePolling(options: {
+  enabled: boolean;
+  path: string;
+  queryKey: readonly unknown[];
+  getStatus: () => ConversationDto['status'] | undefined;
+  paginated: boolean;
+}) {
+  const { enabled, path, queryKey, getStatus, paginated } = options;
+  const queryClient = useQueryClient();
+  const getStatusRef = useRef(getStatus);
+  const queryKeyRef = useRef(queryKey);
+  useEffect(() => {
+    getStatusRef.current = getStatus;
+    queryKeyRef.current = queryKey;
+  });
+  const keyHash = JSON.stringify(queryKey);
+
+  useEffect(() => {
+    if (!enabled) return;
+    let active = true;
+    let inFlight = false;
+
+    const pollLatest = async () => {
+      if (!active || inFlight) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      if (getStatusRef.current() === 'CLOSED') return;
+      const key = queryKeyRef.current;
+      if (!queryClient.getQueryData(key)) return;
+      inFlight = true;
+      try {
+        const latestPage = paginated
+          ? await getPage<MessageDto>(path, { limit: 20 })
+          : { items: await requestJson<MessageDto[]>(path), nextCursor: null };
+        if (!active) return;
+        queryClient.setQueryData<InfiniteData<PageResult<MessageDto>, string | null>>(
+          key,
+          (current) => mergeLatestMessagePage(current, latestPage),
+        );
+      } catch {
+        // Keep existing messages visible on transient polling errors.
+      } finally {
+        inFlight = false;
+      }
+    };
+
+    const timer = setInterval(() => {
+      void pollLatest();
+    }, 2_000);
+    const onFocusOrOnline = () => {
+      void pollLatest();
+    };
+    window.addEventListener('focus', onFocusOrOnline);
+    window.addEventListener('online', onFocusOrOnline);
+    return () => {
+      active = false;
+      clearInterval(timer);
+      window.removeEventListener('focus', onFocusOrOnline);
+      window.removeEventListener('online', onFocusOrOnline);
+    };
+  }, [enabled, path, paginated, keyHash, queryClient]);
+}
+
 export function useConversations() {
   const account = useOptionalAuth()?.user?.id;
-  return useQuery({
-    queryKey: ['assistance', 'conversations', account],
-    queryFn: () => requestJson<ConversationDto[]>('/conversations'),
+  return useInfiniteQuery({
+    queryKey: ['assistance', 'conversations', 'infinite', account],
+    queryFn: ({ pageParam }) =>
+      getPage<ConversationDto>('/conversations', { limit: 20, cursor: pageParam }),
+    initialPageParam: null as string | null,
+    getNextPageParam: (lastPage) => lastPage.nextCursor,
     refetchInterval: 2_000,
     refetchOnWindowFocus: 'always',
     refetchOnReconnect: 'always',
@@ -86,12 +235,27 @@ export function useCreateConversation() {
         method: 'POST',
       }),
     onSuccess: (created) => {
-      queryClient.setQueryData<ConversationDto[]>(
-        ['assistance', 'conversations', account],
-        (current = []) => [
-          ...current.filter((item) => item.id !== created.id),
-          created,
-        ],
+      queryClient.setQueryData<InfiniteData<PageResult<ConversationDto>, string | null>>(
+        ['assistance', 'conversations', 'infinite', account],
+        (current) => {
+          if (!current || current.pages.length === 0) {
+            return { pages: [{ items: [created], nextCursor: null }], pageParams: [null] };
+          }
+          const [first, ...rest] = current.pages;
+          if (!first) {
+            return { pages: [{ items: [created], nextCursor: null }], pageParams: [null] };
+          }
+          return {
+            ...current,
+            pages: [
+              {
+                nextCursor: first.nextCursor,
+                items: [created, ...first.items.filter((item) => item.id !== created.id)],
+              },
+              ...rest,
+            ],
+          };
+        },
       );
       void queryClient.invalidateQueries({
         queryKey: ['assistance', 'conversations'],
@@ -109,27 +273,53 @@ export function useConversation(conversationId: string | undefined) {
       requestJson<ConversationDto>(
         `/conversations/${encodeURIComponent(conversationId!)}`,
       ),
-    refetchInterval: 2_000,
+    refetchInterval: (query) =>
+      query.state.data?.status === 'CLOSED' ? false : 2_000,
     refetchOnWindowFocus: 'always',
     refetchOnReconnect: 'always',
     refetchIntervalInBackground: false,
   });
 }
 
-export function useConversationMessages(conversationId: string | undefined) {
+export function useConversationMessages(
+  conversationId: string | undefined,
+  conversationStatus?: ConversationDto['status'],
+) {
   const account = useOptionalAuth()?.user?.id;
-  return useQuery({
+  const queryClient = useQueryClient();
+  const path = conversationId
+    ? `/conversations/${encodeURIComponent(conversationId)}/messages`
+    : '';
+  const queryKey = ['assistance', 'messages', conversationId, 'infinite', account] as const;
+
+  const query = useInfiniteQuery({
     enabled: Boolean(conversationId),
-    queryKey: ['assistance', 'messages', conversationId, account],
-    queryFn: () =>
-      requestJson<MessageDto[]>(
-        `/conversations/${encodeURIComponent(conversationId!)}/messages`,
-      ),
-    refetchInterval: 2_000,
-    refetchOnWindowFocus: 'always',
-    refetchOnReconnect: 'always',
-    refetchIntervalInBackground: false,
+    queryKey,
+    queryFn: ({ pageParam }) =>
+      getPage<MessageDto>(path, { limit: 20, cursor: pageParam }),
+    initialPageParam: null as string | null,
+    getNextPageParam: (lastPage) => lastPage.nextCursor,
+    refetchInterval: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
   });
+
+  useLatestMessagePolling({
+    enabled: Boolean(conversationId),
+    path,
+    queryKey,
+    paginated: true,
+    getStatus: () =>
+      conversationStatus ??
+      queryClient.getQueryData<ConversationDto>([
+        'assistance',
+        'conversation',
+        conversationId,
+        account,
+      ])?.status,
+  });
+
+  return query;
 }
 
 export function useAppendConversationMessage() {

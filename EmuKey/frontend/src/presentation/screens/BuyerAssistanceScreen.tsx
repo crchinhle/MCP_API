@@ -6,12 +6,14 @@ import {
   RightOutlined,
 } from '@ant-design/icons';
 import { Alert, Button, Input, Modal } from 'antd';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 
 import {
   conversationContextLabels,
   conversationStatusLabels,
+  mergeMessagePages,
+  mergeUniqueById,
   useAppendConversationMessage,
   useAskAi,
   useConversationMessages,
@@ -21,6 +23,7 @@ import {
 import { useRequestSupport } from '../../application/assistance/supportQueries';
 import { useOptionalAuth } from '../../application/auth/authContext';
 import { ConversationPanel } from '../components/ConversationPanel';
+import { useMediaQuery } from '../hooks/useMediaQuery';
 import {
   EmptyState,
   ErrorState,
@@ -78,28 +81,9 @@ function conversationStatusTone(status: string): ExtendedStatusTone {
   return 'info';
 }
 
-function useCompactViewport(maxWidth = 768): boolean {
-  const [compact, setCompact] = useState(() =>
-    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-      ? window.matchMedia(`(max-width: ${maxWidth}px)`).matches
-      : false,
-  );
-
-  useEffect(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
-    const media = window.matchMedia(`(max-width: ${maxWidth}px)`);
-    const update = () => setCompact(media.matches);
-    update();
-    media.addEventListener('change', update);
-    return () => media.removeEventListener('change', update);
-  }, [maxWidth]);
-
-  return compact;
-}
-
 export function BuyerAssistanceScreen() {
   const auth = useOptionalAuth();
-  const isCompact = useCompactViewport(768);
+  const isCompact = useMediaQuery('(max-width: 768px)');
   const conversations = useConversations();
   const [searchParams, setSearchParams] = useSearchParams();
   const activeContextType = (['ORDER', 'LICENSE', 'PRODUCT', 'PLAN'] as const).find((type) =>
@@ -164,10 +148,18 @@ export function BuyerAssistanceScreen() {
   const askAi = useAskAi();
   const create = useCreateConversation();
   const requestSupport = useRequestSupport();
+  const conversationItems = useMemo(
+    () => mergeUniqueById(conversations.data?.pages),
+    [conversations.data?.pages],
+  );
   const conversation = selectedId
-    ? conversations.data?.find((item) => item.id === selectedId)
-    : conversations.data?.[0];
-  const messages = useConversationMessages(conversation?.id);
+    ? conversationItems.find((item) => item.id === selectedId)
+    : conversationItems[0];
+  const messages = useConversationMessages(conversation?.id, conversation?.status);
+  const messageItems = useMemo(
+    () => mergeMessagePages(messages.data?.pages),
+    [messages.data?.pages],
+  );
 
   const clearContextParams = () => {
     if (!activeContextType) return;
@@ -392,7 +384,7 @@ export function BuyerAssistanceScreen() {
     );
   }
 
-  const threadList = conversations.data ?? [conversation];
+  const threadList = conversationItems.length ? conversationItems : [conversation];
   const showThreads = !isCompact || mobilePane === 'list';
   const showChat = !isCompact || mobilePane === 'chat';
 
@@ -449,6 +441,17 @@ export function BuyerAssistanceScreen() {
                 </li>
               ))}
             </ul>
+            {conversations.hasNextPage ? (
+              <div className="buyer-support__load-more">
+                <Button
+                  block
+                  loading={conversations.isFetchingNextPage}
+                  onClick={() => void conversations.fetchNextPage()}
+                >
+                  Tải thêm
+                </Button>
+              </div>
+            ) : null}
           </nav>
         ) : null}
 
@@ -514,7 +517,10 @@ export function BuyerAssistanceScreen() {
               loading={messages.isLoading}
               loadError={messages.isError}
               onRetryLoad={() => void messages.refetch()}
-              initialMessages={(messages.data ?? []).map((message) => ({
+              hasOlderMessages={Boolean(messages.hasNextPage)}
+              loadingOlderMessages={messages.isFetchingNextPage}
+              onLoadOlderMessages={() => void messages.fetchNextPage()}
+              initialMessages={messageItems.map((message) => ({
                 body: message.content,
                 citationDetails: message.citationDetails ?? [],
                 id: message.id,

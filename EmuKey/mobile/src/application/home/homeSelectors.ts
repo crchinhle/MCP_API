@@ -32,19 +32,24 @@ export function isLicenseActive(license: LicenseLike, now: Date): boolean {
   return true;
 }
 
+export const EXPIRING_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
+
+export function isLicenseExpiringWithin30Days(license: LicenseLike, now: Date): boolean {
+  if (!isLicenseActive(license, now)) return false;
+  const start = now.getTime();
+  const expiresAt = new Date(license.expiresAt).getTime();
+  return Number.isFinite(expiresAt) && expiresAt > start && expiresAt <= start + EXPIRING_WINDOW_MS;
+}
+
 export function selectBuyerHomeMetrics(
   orders: readonly Pick<MobileOrderSummary, 'id'>[],
   licenses: readonly (LicenseLike & Pick<MobileLicense, 'activeDeviceCount'>)[],
   now: Date,
 ): BuyerHomeMetrics {
-  const start = now.getTime();
-  const end = start + 30 * 24 * 60 * 60 * 1000;
-
   const activeLicenses = licenses.filter((license) => isLicenseActive(license, now));
-  const expiringLicenses = activeLicenses.filter((license) => {
-    const expiresAt = new Date(license.expiresAt).getTime();
-    return Number.isFinite(expiresAt) && expiresAt > start && expiresAt <= end;
-  });
+  const expiringLicenses = activeLicenses.filter((license) =>
+    isLicenseExpiringWithin30Days(license, now),
+  );
 
   return {
     activeLicenses: activeLicenses.length,
@@ -65,13 +70,7 @@ export function selectExpiringLicenses<T extends LicenseLike>(
   licenses: readonly T[],
   now: Date,
 ): T[] {
-  const start = now.getTime();
-  const end = start + 30 * 24 * 60 * 60 * 1000;
   return licenses
-    .filter((license) => {
-      if (!isLicenseActive(license, now)) return false;
-      const expiresAt = new Date(license.expiresAt).getTime();
-      return Number.isFinite(expiresAt) && expiresAt > start && expiresAt <= end;
-    })
+    .filter((license) => isLicenseExpiringWithin30Days(license, now))
     .sort((a, b) => new Date(a.expiresAt).getTime() - new Date(b.expiresAt).getTime());
 }

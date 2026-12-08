@@ -11,7 +11,7 @@ describe('knowledge public response', () => {
       return Promise.resolve({ rows: [] });
     });
     const storage = { put: vi.fn().mockResolvedValue(undefined), delete: vi.fn(), get: vi.fn() };
-    const repository = new KnowledgeRepository({ connect: vi.fn().mockResolvedValue({ query, release: vi.fn() }) } as unknown as Pool, storage);
+    const repository = new KnowledgeRepository({ query, connect: vi.fn().mockResolvedValue({ query, release: vi.fn() }) } as unknown as Pool, storage);
     for (const productId of ['product-a', 'product-b']) {
       await repository.create({ sub: 'provider', role: 'PROVIDER_ADMIN', sessionVersion: 1 }, {
         productId, logicalDocumentKey: 'guide', title: 'Guide', sourceType: 'TXT',

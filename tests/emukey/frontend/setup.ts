@@ -198,6 +198,16 @@ vi.stubGlobal(
     if (method === 'GET' && path === '/notifications') return jsonResponse({ items: [], nextCursor: null, unreadCount: 0 });
     if (method === 'GET' && path === '/knowledge/capabilities') return jsonResponse({ maxFileBytes: 10_485_760, allowedMimeTypes: ['application/pdf', 'text/plain'] });
     if (method === 'GET' && path === '/knowledge/documents') return jsonResponse([]);
+    if (method === 'GET' && path === '/admin/overview-counts') {
+      return jsonResponse({
+        totalUsers: 0,
+        activeProviderAdmins: 0,
+        publishedDocuments: 0,
+        pendingDocuments: 0,
+        openPaymentReviews: 0,
+        invitations: { PENDING: 0, EXPIRED: 0, ACCEPTED: 0 },
+      });
+    }
     if (method === 'GET' && path === '/payments/review') return jsonResponse([]);
     if (method === 'GET' && path === '/health/ready') return jsonResponse({ status: 'ok', dependencies: { postgres: 'up', redis: 'up', blockchain: 'up' } });
     if (method === 'GET' && path === '/operations/health/assistance') return jsonResponse({ conversations: { supportActive: 0, waitingSupport: 0 }, notifications: { deadLetter: 0, pending: 0, retryableFailed: 0 } });

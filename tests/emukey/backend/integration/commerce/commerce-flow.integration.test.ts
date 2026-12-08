@@ -9,6 +9,7 @@ import type { Server } from 'node:http';
 import { CommerceController, PaymentController } from '../../../../../EmuKey/backend/src/modules/commerce-payment/presentation/commerce.controller.js';
 import { IdentityService } from '../../../../../EmuKey/backend/src/modules/identity-access/identity.service.js';
 import type { AuthPrincipal } from '../../../../../EmuKey/backend/src/modules/identity-access/identity.types.js';
+import { parsePagination } from '../../../../../EmuKey/backend/src/platform/http/cursor-pagination.js';
 import { ApiExceptionFilter } from '../../../../../EmuKey/backend/src/platform/http/api-exception.filter.js';
 import {
   PostgreSqlContainer,
@@ -33,6 +34,8 @@ import { ChainEventRepository } from '../../../../../EmuKey/backend/src/modules/
 import { ChainIndexerCheckpointRepository } from '../../../../../EmuKey/backend/src/modules/blockchain/infrastructure/chain-indexer-checkpoint.repository.js';
 import { providerNamespaceDigest } from '../../../../../EmuKey/backend/src/platform/crypto/license-crypto.js';
 import { randomUUID } from 'node:crypto';
+import { PromotionsService } from '../../../../../EmuKey/backend/src/modules/promotions/application/promotions.service.js';
+import { PromotionsRepository } from '../../../../../EmuKey/backend/src/modules/promotions/infrastructure/promotions.repository.js';
 
 describe('customer commerce and payment flow', () => {
   it('keeps test checkout pending until the authenticated bank webhook and fulfills exactly once', async () => {
@@ -225,6 +228,172 @@ describe('customer commerce and payment flow', () => {
     );
   }, 120_000);
 
+  const providerUserId = '00000000-0000-4000-8000-000000000002';
+  const productId = '00000000-0000-4000-8000-000000000200';
+
+  it('quotes customized pricing and accepts exactly the discounted amount through SePay', async () => {
+    const promotions = new PromotionsService(new PromotionsRepository(pool));
+    const offer = await promotions.create(providerUserId, {
+      code: 'sepay_25', name: 'Giảm 25%', discountType: 'PERCENT', discountValue: 25,
+      productId, planId, appliesTo: 'NEW_PURCHASE', isPublic: true,
+    });
+    expect(offer).toMatchObject({ code: 'SEPAY_25', usedCount: 0 });
+    expect(await promotions.listForProduct(productId)).toContainEqual({
+      code: 'SEPAY_25', name: 'Giảm 25%', description: null, discountType: 'PERCENT', discountValue: 25,
+      maxDiscountVnd: null, minOrderVnd: 0, planId, appliesTo: 'NEW_PURCHASE', endsAt: null,
+    });
+    const checkoutService = sandboxService(true);
+    const selection = { planId, deviceQuantity: 2, durationMonths: 3 };
+    const quote = await checkoutService.quotePromotion(customer, { ...selection, code: 'sepay_25' });
+    expect(quote).toEqual({ code: 'SEPAY_25', listPriceVnd: 1_800_000, discountVnd: 450_000, payableVnd: 1_350_000,
+      promotion: { name: 'Giảm 25%', discountType: 'PERCENT', discountValue: 25 } });
+    await expect(checkoutService.quotePromotion(customer, { ...selection, code: 'ABSENT' }))
+      .rejects.toMatchObject({ status: 422, response: { code: 'PROMOTION_NOT_FOUND', message: 'Không tìm thấy mã khuyến mãi.' } });
+
+    const undiscounted = await checkoutService.createOrder(customer, randomUUID(), undefined, selection);
+    const order = await checkoutService.createOrder(customer, randomUUID(), undefined, { ...selection, promotionCode: 'sepay_25' });
+    expect(order).toMatchObject({ priceVndSnapshot: quote.payableVnd, listPriceVnd: quote.listPriceVnd,
+      discountVnd: quote.discountVnd, promotionCode: quote.code, planCommitmentSnapshot: undiscounted.planCommitmentSnapshot,
+      purchaseSnapshot: undiscounted.purchaseSnapshot });
+    await acceptTerms(order.id);
+    const checkout = await checkoutService.checkout(customer, order.id);
+    expect(checkout.amountVnd).toBe(quote.payableVnd);
+    await expect(checkoutService.ingestIpn(sandboxPayload(checkout.checkoutReference, quote.listPriceVnd, randomUUID()), webhookSecret))
+      .resolves.toMatchObject({ classification: 'AMOUNT_MISMATCH' });
+    await expect(checkoutService.ingestIpn(sandboxPayload(checkout.checkoutReference, quote.payableVnd, randomUUID()), webhookSecret))
+      .resolves.toMatchObject({ classification: 'MATCHED' });
+    await expect(checkoutService.findOrder(customer, order.id)).resolves.toMatchObject({
+      orderStatus: 'PAYMENT_ACCEPTED', priceVndSnapshot: quote.payableVnd, listPriceVnd: quote.listPriceVnd,
+      discountVnd: quote.discountVnd, promotionCode: quote.code,
+    });
+    expect((await pool.query("SELECT payload->>'planCommitment' AS commitment FROM chain_commands WHERE order_id = $1", [order.id])).rows)
+      .toEqual([{ commitment: order.planCommitmentSnapshot }]);
+    expect(await promotions.listForProvider(providerUserId)).toContainEqual(expect.objectContaining({
+      id: offer.id, usedCount: 1, discountTotalVnd: quote.discountVnd,
+    }));
+  });
+
+  it('serializes the last promotion use, returns cancelled uses and counts idempotent retries once', async () => {
+    const buyer = { ...customer, sub: randomUUID() };
+    await pool.query(`INSERT INTO users (id, email, password_hash, display_name, role, status, customer_type, email_verified_at)
+      VALUES ($1,$2,'hash','Promotion buyer','CUSTOMER','ACTIVE','INDIVIDUAL',now())`,
+    [buyer.sub, `promotion-${buyer.sub}@example.test`]);
+    const promotions = new PromotionsService(new PromotionsRepository(pool));
+    const offer = await promotions.create(providerUserId, {
+      code: 'one-use', name: 'Một lượt', discountType: 'FIXED', discountValue: 10_000, usageLimit: 1,
+    });
+    const attempts = [customer, buyer].map((actor) => ({ actor, key: randomUUID() }));
+    const create = ({ actor, key }: typeof attempts[number], promotionCode = offer.code) =>
+      service.createOrder(actor, key, undefined, { planId, promotionCode });
+    const results = await Promise.allSettled(attempts.map((attempt) => create(attempt)));
+    const winner = results.findIndex((result) => result.status === 'fulfilled');
+    const loser = results.findIndex((result) => result.status === 'rejected');
+    expect(winner).toBeGreaterThanOrEqual(0);
+    expect(loser).toBeGreaterThanOrEqual(0);
+    expect(results[loser]).toMatchObject({ reason: { status: 422, response: { code: 'PROMOTION_USAGE_EXHAUSTED' } } });
+    const success = results[winner] as PromiseFulfilledResult<Awaited<ReturnType<typeof create>>>;
+    const order = await create(attempts[winner]!, 'one-use');
+    expect(order.id).toBe(success.value.id);
+    expect((await pool.query('SELECT count(*)::int AS used FROM orders WHERE promotion_id = $1', [offer.id])).rows).toEqual([{ used: 1 }]);
+    await service.cancelOrder(attempts[winner]!.actor, order.id);
+    await expect(create(attempts[loser]!)).resolves.toMatchObject({ discountVnd: 10_000, promotionCode: offer.code });
+  });
+
+  it('enforces per-customer limits and provider ownership on promotion writes', async () => {
+    const promotions = new PromotionsService(new PromotionsRepository(pool));
+    const foreignProvider = randomUUID();
+    await pool.query(`INSERT INTO users (id,email,password_hash,display_name,role,status,organization_name,provider_chain_namespace)
+      VALUES ($1,$2,'hash','Other provider','PROVIDER_ADMIN','ACTIVE','Other provider',$3)`,
+    [foreignProvider, `provider-${foreignProvider}@example.test`, `promo-${foreignProvider}`]);
+    const offer = await promotions.create(providerUserId, {
+      code: 'per-customer', name: 'Một lượt mỗi khách', discountType: 'FIXED', discountValue: 5_000, perCustomerLimit: 1,
+    });
+    await expect(promotions.update(offer.id, foreignProvider, { status: 'PAUSED' })).rejects.toMatchObject({ status: 404 });
+    await expect(promotions.create(foreignProvider, {
+      code: offer.code, name: offer.name, discountType: 'FIXED', discountValue: 5_000, productId,
+    })).rejects.toMatchObject({ status: 422, response: { code: 'PROMOTION_NOT_APPLICABLE' } });
+    await expect(promotions.update(offer.id, providerUserId, { discountType: 'PERCENT', discountValue: 101 }))
+      .rejects.toMatchObject({ status: 422, response: { code: 'PROMOTION_INVALID_CONFIGURATION' } });
+    await service.createOrder(customer, randomUUID(), undefined, { planId, promotionCode: offer.code });
+    await expect(service.createOrder(customer, randomUUID(), undefined, { planId, promotionCode: offer.code }))
+      .rejects.toMatchObject({ status: 422, response: { code: 'PROMOTION_CUSTOMER_LIMIT' } });
+    await expect(promotions.updateStatus(offer.id, 'PAUSED')).resolves.toMatchObject({ status: 'PAUSED' });
+    await expect(service.quotePromotion(customer, { planId, code: offer.code }))
+      .rejects.toMatchObject({ status: 422, response: { code: 'PROMOTION_INACTIVE' } });
+  });
+
+  it('pages equally timestamped orders and payments, with owner-scoped order filtering', async () => {
+    const buyer = { ...customer, sub: randomUUID() };
+    const outsider = { ...customer, sub: randomUUID() };
+    await pool.query(`INSERT INTO users (id, email, password_hash, display_name, role, status, email_verified_at)
+      SELECT id, id::text || '@example.test', 'hash', 'Pagination buyer', 'CUSTOMER', 'ACTIVE', now()
+      FROM unnest($1::uuid[]) AS buyers(id)`, [[buyer.sub, outsider.sub]]);
+    const template = await service.createOrder(outsider, randomUUID(), undefined, { planId });
+    const { rows: orders } = await pool.query<{ id: string }>(`
+      WITH inserted AS (
+        INSERT INTO orders (order_number, idempotency_key, customer_user_id, provider_user_id,
+          product_id, plan_id, order_type, provider_name_snapshot, product_name_snapshot, plan_name_snapshot,
+          plan_version_snapshot, price_vnd_snapshot, duration_months_snapshot, max_active_devices_snapshot,
+          entitlements_snapshot, plan_commitment_snapshot, purchase_snapshot, payment_due_at, ipn_accept_until,
+          service_terms_version_snapshot, service_terms_hash_snapshot, service_terms_content_snapshot)
+        SELECT 'CURSOR-' || gen_random_uuid(), gen_random_uuid(), $2, o.provider_user_id,
+          o.product_id, o.plan_id, o.order_type, o.provider_name_snapshot, o.product_name_snapshot, o.plan_name_snapshot,
+          o.plan_version_snapshot, o.price_vnd_snapshot, o.duration_months_snapshot, o.max_active_devices_snapshot,
+          o.entitlements_snapshot, o.plan_commitment_snapshot, o.purchase_snapshot, o.payment_due_at, o.ipn_accept_until,
+          o.service_terms_version_snapshot, o.service_terms_hash_snapshot, o.service_terms_content_snapshot
+        FROM orders o CROSS JOIN generate_series(1, 4) WHERE o.id = $1
+        RETURNING id, created_at
+      ) SELECT id FROM inserted ORDER BY created_at DESC, id DESC`, [template.id, buyer.sub]);
+
+    const { rows: payments } = await pool.query<{ id: string; order_id: string }>(`
+      WITH inserted AS (
+        INSERT INTO payment_transactions (provider_event_id, order_id, amount_minor, classification,
+          review_status, review_reason, provider_occurred_at, raw_payload)
+        SELECT gen_random_uuid()::text, id, 100, 'UNMATCHED', 'OPEN', 'Pagination fixture', statement_timestamp(), '{}'::jsonb
+        FROM unnest($1::uuid[]) AS orders(id)
+        RETURNING id, order_id, received_at
+      ) SELECT id, order_id FROM inserted ORDER BY received_at DESC, id DESC`,
+    [[...orders.map(({ id }) => id), template.id]]);
+
+    // Both insert statements stamp all their rows with one statement_timestamp().
+    const module = await Test.createTestingModule({
+      controllers: [CommerceController, PaymentController],
+      providers: [
+        { provide: CommerceService, useValue: service },
+        { provide: IdentityService, useValue: { authenticate: () => buyer } },
+      ],
+    }).compile();
+    const app = module.createNestApplication();
+    app.setGlobalPrefix('api/v1');
+    app.useGlobalFilters(new ApiExceptionFilter());
+    await app.init();
+    try {
+      const http = request(app.getHttpServer() as Server);
+      async function checkPages(path: string, key: string, ids: string[]) {
+        const get = (query: Record<string, unknown>) => http.get(`/api/v1/${path}`)
+          .auth('owner', { type: 'bearer' }).query({ limit: 2, ...query }).expect(200);
+        const first = await get({});
+        expect(first.headers['x-next-cursor']).toEqual(expect.any(String));
+        const next = await get({ cursor: first.headers['x-next-cursor'] });
+        expect(first.body.map((row: Record<string, string>) => row[key])).toEqual(ids.slice(0, 2));
+        expect(next.body.map((row: Record<string, string>) => row[key])).toEqual(ids.slice(2));
+        expect(next.headers['x-next-cursor']).toBeUndefined();
+      }
+      await checkPages('orders', 'id', orders.map(({ id }) => id));
+      const ownedPayments = payments.filter(({ order_id }) => order_id !== template.id);
+      await checkPages('payments/history', 'transactionId', ownedPayments.map(({ id }) => id));
+      const own = ownedPayments[0]!;
+      const history = (orderId: string) => http.get('/api/v1/payments/history')
+        .auth('owner', { type: 'bearer' }).query({ orderId }).expect(200);
+      expect((await history(own.order_id)).body).toEqual([
+        expect.objectContaining({ transactionId: own.id, orderId: own.order_id }),
+      ]);
+      expect((await history(template.id)).body).toEqual([]);
+    } finally {
+      await app.close();
+    }
+  });
+
   it('enforces payment review roles, validation, fulfillment gates and concurrent replay through HTTP', async () => {
     const secondAdmin = { ...admin, sub: randomUUID() };
     await pool.query("INSERT INTO users(id,email,password_hash,display_name,role,status) VALUES ($1,$2,'hash','Review admin','SYSTEM_ADMIN','ACTIVE')", [secondAdmin.sub, `review-${secondAdmin.sub}@example.test`]);
@@ -384,7 +553,7 @@ describe('customer commerce and payment flow', () => {
     const second = await sandbox.ingestIpn(sandboxPayload(checkout.checkoutReference, order.priceVndSnapshot, 'extra-bank-two'), webhookSecret);
     expect(first.classification).toBe('MATCHED');
     expect(second.classification).toBe('UNMATCHED');
-    expect(await service.listPaymentReview(admin)).toEqual(expect.arrayContaining([expect.objectContaining({ id: second.transactionId, reviewStatus: 'OPEN' })]));
+    expect((await service.listPaymentReview(admin, parsePagination({}))).items).toEqual(expect.arrayContaining([expect.objectContaining({ id: second.transactionId, reviewStatus: 'OPEN' })]));
     const repeated = sandboxPayload(checkout.checkoutReference, order.priceVndSnapshot, 'extra-bank-replay');
     repeated.transaction.transaction_id = 'bank-extra-bank-one';
     expect((await sandbox.ingestIpn(repeated, webhookSecret)).classification).toBe('DUPLICATE');
@@ -423,8 +592,8 @@ describe('customer commerce and payment flow', () => {
     await expect(service.checkout(customer, order.id)).rejects.toThrow();
     const provider = { ...customer, role: 'PROVIDER_ADMIN' as const, sub: order.providerUserId };
     const repository = new CommerceRepository(pool, 86_400, new NotificationRepository(pool));
-    expect((await repository.listPaymentHistory(provider)).some((row) => row.orderId === order.id && row.classification === 'AMOUNT_MISMATCH')).toBe(true);
-    expect((await repository.listPaymentHistory({ ...provider, sub: otherCustomer.sub })).some((row) => row.orderId === order.id)).toBe(false);
+    expect((await repository.listPaymentHistory(provider, parsePagination({}))).items.some((row) => row.orderId === order.id && row.classification === 'AMOUNT_MISMATCH')).toBe(true);
+    expect((await repository.listPaymentHistory({ ...provider, sub: otherCustomer.sub }, parsePagination({}))).items.some((row) => row.orderId === order.id)).toBe(false);
   });
 
   it('permits a definitive failed checkout but rechecks payment accepted after eligibility was read', async () => {

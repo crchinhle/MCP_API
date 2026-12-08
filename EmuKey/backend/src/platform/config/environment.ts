@@ -49,10 +49,18 @@ export interface PlatformEnvironment {
   NODE_ENV: NodeEnvironment;
   PORT: number;
   DATABASE_URL: string;
+  DATABASE_API_POOL_MAX: number;
+  DATABASE_WORKER_POOL_MAX: number;
+  DATABASE_STATEMENT_TIMEOUT_MS: number;
+  DATABASE_IDLE_TRANSACTION_TIMEOUT_MS: number;
+  DATABASE_POOL_IDLE_TIMEOUT_MS: number;
   AI_RETRIEVAL_DATABASE_URL?: string;
   GEMINI_EMBEDDING_MODEL?: string;
   GEMINI_EMBEDDING_DIMENSIONS?: number;
   REDIS_URL: string;
+  GLOBAL_RATE_LIMIT_PER_IP_PER_MINUTE: number;
+  STATISTICS_CACHE_TTL_SECONDS: number;
+  GLOBAL_RATE_LIMIT_PER_USER_PER_MINUTE: number;
   CORS_ORIGINS: string[];
   TRUST_PROXY_CIDRS: string[];
   LOG_LEVEL: LogLevel;
@@ -111,6 +119,8 @@ export interface PlatformEnvironment {
   PUBLIC_VERIFY_RATE_LIMIT_PER_MINUTE: number;
   PUBLIC_ACTIVATION_RATE_LIMIT_PER_MINUTE: number;
   PUBLIC_VERIFY_ID_MIN_LENGTH: number;
+  ARGON2_MAX_CONCURRENCY: number;
+  ARGON2_MAX_QUEUE: number;
   ACTIVATION_ENVELOPE_ADAPTER: string;
   ACTIVATION_ENVELOPE_KEY: string;
   PROVIDER_HANDOFF_ENABLED: boolean;
@@ -156,12 +166,39 @@ function parsePositiveInteger(value: string, name: string): number {
   return parsed;
 }
 
+function databaseSetting(environment: Record<string, unknown>, name: string, fallback: number): number {
+  const value = environment[name];
+  if (value === undefined || value === '') return fallback;
+  const parsed = parsePositiveInteger(requiredString(environment, name), name);
+  if (parsed > 2_147_483_647) throw new Error(`${name} must be at most 2147483647`);
+  return parsed;
+}
+
 function parseNonNegativeInteger(value: string, name: string): number {
   const parsed = Number(value);
   if (!Number.isSafeInteger(parsed) || parsed < 0) {
     throw new Error(`${name} must be a non-negative safe integer`);
   }
   return parsed;
+}
+
+function rateLimitSetting(environment: Record<string, unknown>, name: string, fallback: number): number {
+  const value = environment[name];
+  return value === undefined || value === '' ? fallback :
+    parseNonNegativeInteger(requiredString(environment, name), name);
+}
+
+export function readArgon2Settings(
+  environment: Record<string, unknown>,
+): Pick<PlatformEnvironment, 'ARGON2_MAX_CONCURRENCY' | 'ARGON2_MAX_QUEUE'> {
+  const concurrency = environment.ARGON2_MAX_CONCURRENCY;
+  const queue = environment.ARGON2_MAX_QUEUE;
+  return {
+    ARGON2_MAX_CONCURRENCY: concurrency === undefined || concurrency === '' ? 4 :
+      parsePositiveInteger(requiredString(environment, 'ARGON2_MAX_CONCURRENCY'), 'ARGON2_MAX_CONCURRENCY'),
+    ARGON2_MAX_QUEUE: queue === undefined || queue === '' ? 64 :
+      parseNonNegativeInteger(requiredString(environment, 'ARGON2_MAX_QUEUE'), 'ARGON2_MAX_QUEUE'),
+  };
 }
 
 function parseBoolean(value: string, name: string): boolean {
@@ -260,7 +297,20 @@ export function validateEnvironment(
     NODE_ENV: nodeEnvironment,
     PORT: parsePort(requiredString(environment, 'PORT')),
     DATABASE_URL: requiredString(environment, 'DATABASE_URL'),
+    DATABASE_API_POOL_MAX: databaseSetting(environment, 'DATABASE_API_POOL_MAX', 10),
+    DATABASE_WORKER_POOL_MAX: databaseSetting(environment, 'DATABASE_WORKER_POOL_MAX', 5),
+    DATABASE_STATEMENT_TIMEOUT_MS: databaseSetting(environment, 'DATABASE_STATEMENT_TIMEOUT_MS', 15_000),
+    DATABASE_IDLE_TRANSACTION_TIMEOUT_MS: databaseSetting(environment, 'DATABASE_IDLE_TRANSACTION_TIMEOUT_MS', 30_000),
+    DATABASE_POOL_IDLE_TIMEOUT_MS: databaseSetting(environment, 'DATABASE_POOL_IDLE_TIMEOUT_MS', 10_000),
+    ...readArgon2Settings(environment),
     REDIS_URL: requiredString(environment, 'REDIS_URL'),
+    GLOBAL_RATE_LIMIT_PER_IP_PER_MINUTE: rateLimitSetting(
+      environment, 'GLOBAL_RATE_LIMIT_PER_IP_PER_MINUTE', nodeEnvironment === 'test' ? 0 : 600,
+    ),
+    GLOBAL_RATE_LIMIT_PER_USER_PER_MINUTE: rateLimitSetting(
+      environment, 'GLOBAL_RATE_LIMIT_PER_USER_PER_MINUTE', nodeEnvironment === 'test' ? 0 : 300,
+    ),
+    STATISTICS_CACHE_TTL_SECONDS: rateLimitSetting(environment, 'STATISTICS_CACHE_TTL_SECONDS', 60),
     CORS_ORIGINS: parseOrigins(requiredString(environment, 'CORS_ORIGINS')),
     TRUST_PROXY_CIDRS: (typeof environment.TRUST_PROXY_CIDRS === 'string' ? environment.TRUST_PROXY_CIDRS : '').split(',').map((value) => value.trim()).filter(Boolean),
     LOG_LEVEL: oneOf(

@@ -50,7 +50,15 @@ export class NotificationProcessor extends WorkerHost {
       this.logger.warn({ event: 'notification.delivery.failed', notificationId: notification.notificationId,
         deliveryId: notification.id, attempt: notification.attemptCount, code, providerAcknowledged, deadLetter });
       if (invalidToken && notification.pushToken) await this.repository.invalidatePushToken(notification.pushToken, notification.tokenGeneration);
-      await this.repository.markDeliveryFailure(notification.id, code, deadLetter, leaseOwner, this.config.get<number>('NOTIFICATION_RETRY_BASE_SECONDS') ?? 30);
+      const retryBase = this.config.get<number>('NOTIFICATION_RETRY_BASE_SECONDS') ?? 30;
+      const retryAfter = !providerAcknowledged && notification.channel === 'EMAIL' &&
+        error instanceof Error && 'retryAfterSeconds' in error && typeof error.retryAfterSeconds === 'number'
+        ? error.retryAfterSeconds : undefined;
+      if (retryAfter !== undefined) {
+        await this.repository.markDeliveryFailure(notification.id, code, deadLetter, leaseOwner, retryBase, retryAfter);
+      } else {
+        await this.repository.markDeliveryFailure(notification.id, code, deadLetter, leaseOwner, retryBase);
+      }
     }
   }
 }

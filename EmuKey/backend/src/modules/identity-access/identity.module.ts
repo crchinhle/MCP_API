@@ -7,6 +7,7 @@ import { IdentityRepository } from './identity.repository.js';
 import { IdentityService } from './identity.service.js';
 import { AuthGuard, OptionalAuthGuard, RolesGuard } from './security.guards.js';
 import { Reflector } from '@nestjs/core';
+import { Argon2Admission } from '../../platform/security/argon2-admission.js';
 import {
   EMAIL_DELIVERY,
   type EmailDeliveryPort,
@@ -26,18 +27,29 @@ import { IdentityEmailDelivery } from './infrastructure/identity-email-delivery.
     },
     {
       provide: IdentityService,
-      inject: [IdentityRepository, Redis, ConfigService, EMAIL_DELIVERY],
+      inject: [IdentityRepository, Redis, ConfigService, EMAIL_DELIVERY, Argon2Admission],
       useFactory: (
         repo: IdentityRepository,
         redis: Redis,
         c: ConfigService,
         email: EmailDeliveryPort,
+        argon2Admission: Argon2Admission,
       ) => {
         return new IdentityService(
           repo,
           redis,
           new TextEncoder().encode(c.getOrThrow('JWT_SECRET')),
-          new IdentityEmailDelivery(email),
+          c.getOrThrow<string>('EMAIL_ADAPTER') === 'brevo'
+            ? IdentityEmailDelivery.forBrevo(c.getOrThrow<string>('BREVO_API_KEY'), {
+              publicWebUrl: c.getOrThrow<string>('WEB_APP_URL'),
+              sender: {
+                email: c.getOrThrow<string>('BREVO_SENDER_EMAIL'),
+                name: c.getOrThrow<string>('BREVO_SENDER_NAME'),
+              },
+            })
+            : new IdentityEmailDelivery(email),
+          undefined,
+          argon2Admission,
         );
       },
     },

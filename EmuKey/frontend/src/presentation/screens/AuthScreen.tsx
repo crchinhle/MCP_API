@@ -103,13 +103,36 @@ export function AuthScreen() {
     }
   }, [mode, navigate, safeRedirect, user]);
 
+  const mountedRef = useRef(true);
+  const verifiedTokenRef = useRef<string | null>(null);
+  const activeVerificationTokenRef = useRef<string | null>(null);
+
   useEffect(() => {
-    if (mode !== 'verify' || !verificationToken || verification) return;
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    activeVerificationTokenRef.current = mode === 'verify' ? verificationToken : null;
+    if (mode !== 'verify' || !verificationToken) return;
+    if (verifiedTokenRef.current === verificationToken) return;
+    verifiedTokenRef.current = verificationToken;
+    const submittedToken = verificationToken;
     setVerification('pending');
-    void verifyEmail(verificationToken)
-      .then(() => setVerification('verified'))
-      .catch(() => setVerification('failed'));
-  }, [mode, verification, verificationToken, verifyEmail]);
+    void verifyEmail(submittedToken)
+      .then(() => {
+        if (mountedRef.current && activeVerificationTokenRef.current === submittedToken) {
+          setVerification('verified');
+        }
+      })
+      .catch(() => {
+        if (mountedRef.current && activeVerificationTokenRef.current === submittedToken) {
+          setVerification('failed');
+        }
+      });
+  }, [mode, verificationToken, verifyEmail]);
 
   useEffect(() => {
     if (mode === 'licensing-action' && verificationToken && user?.role === 'CUSTOMER') {

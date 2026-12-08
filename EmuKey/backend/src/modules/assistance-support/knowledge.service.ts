@@ -6,6 +6,7 @@ import {
   PayloadTooLargeException,
   ServiceUnavailableException,
 } from '@nestjs/common';
+import type { Pagination } from '../../platform/http/cursor-pagination.js';
 import type { AuthPrincipal } from '../identity-access/identity.types.js';
 import type { PublicKnowledgeQueryDto } from './knowledge.dto.js';
 
@@ -30,6 +31,7 @@ export class KnowledgeService {
         },
       ): Promise<unknown>;
       list(actor: AuthPrincipal): Promise<unknown[]>;
+      listPage(actor: AuthPrincipal, pagination: Pagination): Promise<{ items: unknown[]; nextCursor: string | null }>;
       publish(actor: AuthPrincipal, id: string, expectedCurrentVersion?: number): Promise<unknown>;
       detail(actor: AuthPrincipal, id: string): Promise<unknown>;
       search(actor: AuthPrincipal, question: string): Promise<Array<{ content: string; id: string }>>;
@@ -91,6 +93,11 @@ export class KnowledgeService {
   list(actor: AuthPrincipal) {
     this.requireReader(actor);
     return this.repository.list(actor);
+  }
+
+  listPage(actor: AuthPrincipal, pagination: Pagination) {
+    this.requireReader(actor);
+    return this.repository.listPage(actor, pagination);
   }
 
   async publish(actor: AuthPrincipal, id: string, expectedCurrentVersion?: number) {

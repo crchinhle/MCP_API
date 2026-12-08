@@ -13,6 +13,9 @@ import { NotificationRepository } from '../infrastructure/notification.repositor
 
 @Injectable()
 export class NotificationScheduler implements OnModuleInit, OnModuleDestroy {
+  private repairTimer?: ReturnType<typeof setInterval>;
+  private repairCursor: Awaited<ReturnType<NotificationRepository['sweepStaleDeliveries']>>;
+  private repairing = false;
   private timer?: ReturnType<typeof setInterval>;
   private readonly logger = new Logger(NotificationScheduler.name);
   private readonly recoverPoller = () => {
@@ -32,7 +35,22 @@ export class NotificationScheduler implements OnModuleInit, OnModuleDestroy {
     this.remindExpiry();
     this.timer = setInterval(() => this.remindExpiry(), 3_600_000);
     this.timer.unref();
+    void this.repairDeliveries();
+    this.repairTimer = setInterval(() => void this.repairDeliveries(), 30_000);
+    this.repairTimer.unref();
     await this.registerPoller();
+  }
+
+  private async repairDeliveries(): Promise<void> {
+    if (this.repairing) return;
+    this.repairing = true;
+    try {
+      this.repairCursor = await this.repository.sweepStaleDeliveries(this.repairCursor);
+    } catch {
+      this.logger.error({ event: 'notification.stale_delivery.poll.failed' });
+    } finally {
+      this.repairing = false;
+    }
   }
 
   private remindExpiry(): void {
@@ -56,5 +74,6 @@ export class NotificationScheduler implements OnModuleInit, OnModuleDestroy {
   onModuleDestroy() {
     this.redis.off('ready', this.recoverPoller);
     if (this.timer) clearInterval(this.timer);
+    if (this.repairTimer) clearInterval(this.repairTimer);
   }
 }

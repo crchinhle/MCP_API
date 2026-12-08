@@ -1,13 +1,13 @@
 import { LoadingOverlay } from '../components/WorkspacePrimitives';
 import { Alert, Button } from 'antd';
 import { DownOutlined, UpOutlined } from '@ant-design/icons';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { requestJson } from '../../application/auth/authContext';
 import { useSearchParams } from 'react-router-dom';
 import { useOptionalAuth } from '../../application/auth/authContext';
 
 import { useAppendSupportMessage, useClaimConversation, useCloseSupportConversation, useReleaseSupportConversation, useSupportConversationMessages, useSupportQueue } from '../../application/assistance/supportQueries';
-import { conversationContextLabels, conversationStatusLabels } from '../../application/assistance/assistanceQueries';
+import { conversationContextLabels, conversationStatusLabels, mergeMessagePages, mergeUniqueById } from '../../application/assistance/assistanceQueries';
 import { ConversationPanel } from '../components/ConversationPanel';
 import { ProviderDeliveryPanel } from '../components/ProviderDeliveryPanel';
 import {
@@ -49,7 +49,11 @@ export function SupportConsoleScreen() {
   const release = useReleaseSupportConversation();
   const view = searchParams.get('view') ?? 'all';
   const queueTitle = view === 'active' ? 'Đang xử lý' : view === 'resolved' ? 'Đã giải quyết' : 'Hội thoại';
-  const queueData = (queue.data ?? []).filter((conversation) =>
+  const queueItems = useMemo(
+    () => mergeUniqueById(queue.data?.pages),
+    [queue.data?.pages],
+  );
+  const queueData = queueItems.filter((conversation) =>
     view === 'active'
       ? conversation.status === 'SUPPORT_ACTIVE'
       : view === 'resolved'
@@ -61,7 +65,11 @@ export function SupportConsoleScreen() {
   const leaseKey = `${selected?.id}:${selected?.claimVersion}`;
   const mayHandle = selected?.status === 'SUPPORT_ACTIVE' && assignedToMe && lease?.key === leaseKey && lease.state === 'ACTIVE';
   const refetchQueue = queue.refetch;
-  const messages = useSupportConversationMessages(selected?.id, Boolean(selected && !assignedToMe && selected.status === 'WAITING_SUPPORT'));
+  const messages = useSupportConversationMessages(selected?.id, Boolean(selected && !assignedToMe && selected.status === 'WAITING_SUPPORT'), selected?.status);
+  const messageItems = useMemo(
+    () => mergeMessagePages(messages.data?.pages),
+    [messages.data?.pages],
+  );
   useEffect(() => {
     if (!selected || !assignedToMe || selected.status!=='SUPPORT_ACTIVE' || !selected.claimVersion) return;
     let active = true;
@@ -90,7 +98,7 @@ export function SupportConsoleScreen() {
       void refetchQueue().then((result) => {
         if (!active || request !== generation) return;
         resuming = false;
-        const current = result.data?.find((item) => item.id === selected.id);
+        const current = mergeUniqueById(result.data?.pages).find((item) => item.id === selected.id);
         if (result.isError || current?.status !== 'SUPPORT_ACTIVE' || current.assignedSupportUserId !== selected.assignedSupportUserId || current.claimVersion !== selected.claimVersion) {
           setLease({ key: leaseKey, state: 'LOST' }); return;
         }
@@ -138,6 +146,17 @@ export function SupportConsoleScreen() {
               </li>
             ))}
           </ul>
+          {queue.hasNextPage ? (
+            <div className="support-queue-load-more">
+              <Button
+                block
+                loading={queue.isFetchingNextPage}
+                onClick={() => void queue.fetchNextPage()}
+              >
+                Tải thêm
+              </Button>
+            </div>
+          ) : null}
           </nav>
         </Section>
         <Section className="conversation-card" ariaLabel={selected.title ?? 'Hội thoại hỗ trợ'} key={selected.id}>
@@ -184,7 +203,10 @@ export function SupportConsoleScreen() {
             loading={messages.isLoading}
             loadError={messages.isError}
             onRetryLoad={() => void messages.refetch()}
-            initialMessages={(messages.data ?? []).map((message) => ({
+            hasOlderMessages={Boolean(messages.hasNextPage)}
+            loadingOlderMessages={messages.isFetchingNextPage}
+            onLoadOlderMessages={() => void messages.fetchNextPage()}
+            initialMessages={messageItems.map((message) => ({
               author: message.senderType === 'CUSTOMER' ? ('Buyer' as const) : message.senderType === 'AI' ? ('AI' as const) : message.senderType === 'SYSTEM' ? ('System' as const) : ('Support' as const),
               body: message.content,
               id: message.id,

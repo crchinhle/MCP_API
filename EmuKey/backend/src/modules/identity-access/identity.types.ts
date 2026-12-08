@@ -14,6 +14,9 @@ export interface IdentityUser {
 
 export interface AuthPrincipal { sub: string; role: Role; sessionVersion: number; }
 
+export type PrincipalState = Pick<IdentityUser, 'id' | 'role' | 'status' | 'sessionVersion'>;
+export type PublicIdentityUser = Omit<IdentityUser, 'passwordHash' | 'failedLoginCount' | 'lockedUntil'>;
+
 export interface ProviderInvitationInput {
   email: string;
 }

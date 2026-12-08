@@ -8,7 +8,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 import { ApiRequestError, describeApiError, useAuth } from '../../application/auth/authContext';
-import { formatVnd } from '../../application/catalog/catalogQueries';
+import { formatVnd } from '../formatters';
 import {
   clearCheckoutIntent,
   readCheckoutIntent,
@@ -22,9 +22,11 @@ import {
   useOrderTerms,
   usePaymentRetryDecision,
 } from '../../application/orders/orderQueries';
+import type { PromotionQuoteResult } from '../../application/promotions/promotionQueries';
 import { resolvePurchasableOffer, type DevicePlan, type Product } from '../../domain/product';
 import type { CheckoutSessionDto } from '../../infrastructure/api/generated';
 import { OrderEntitlements, OrderSummary } from './OrderSummary';
+import { PromotionCodeBox } from './PromotionCodeBox';
 import { ServiceTermsAcceptance } from './ServiceTermsAcceptance';
 import {
   EmptyState,
@@ -120,6 +122,7 @@ export function PurchaseFlowModal({
   const [selectedPlanId, setSelectedPlanId] = useState('');
   const [deviceQuantity, setDeviceQuantity] = useState<number>();
   const [durationMonths, setDurationMonths] = useState<number>();
+  const [appliedQuote, setAppliedQuote] = useState<PromotionQuoteResult | null>(null);
   const [order, setOrder] = useState<OrderDetail>();
   const [accepted, setAccepted] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -137,8 +140,8 @@ export function PurchaseFlowModal({
     : intentRef.current?.productSlug === product.slug
       ? intentRef.current
       : null;
-  const resumedOrder = useOrder(resumableOrderId);
-  const terms = useOrderTerms(order?.id ?? '');
+  const resumedOrder = useOrder(open ? resumableOrderId : '');
+  const terms = useOrderTerms(open ? (order?.id ?? '') : '');
   const [preparingPayment, setPreparingPayment] = useState(false);
   const pending =
     preparingPayment ||
@@ -180,6 +183,7 @@ export function PurchaseFlowModal({
     setStage('configuration');
     setDeviceQuantity(undefined);
     setDurationMonths(undefined);
+    setAppliedQuote(null);
     setSelectedPlanId(
       resolvePurchasableOffer(product.plans, initialPlanId ?? intentRef.current?.planId)?.id ?? '',
     );
@@ -240,6 +244,7 @@ export function PurchaseFlowModal({
     intentRef.current = null;
     setIntentOrderId('');
     setOrder(undefined);
+    setAppliedQuote(null);
     setStage('configuration');
     setAccepted(false);
     setError(null);
@@ -256,6 +261,7 @@ export function PurchaseFlowModal({
     setSelectedPlanId(planId);
     setDeviceQuantity(undefined);
     setDurationMonths(undefined);
+    setAppliedQuote(null);
     setError(null);
   }
 
@@ -263,7 +269,8 @@ export function PurchaseFlowModal({
     if (!selectedOffer || pending || actionInFlight.current || !validConfiguration) return;
     const sameConfiguration =
       (!order?.maxActiveDevicesSnapshot || order.maxActiveDevicesSnapshot === chosenDevices) &&
-      (!order?.durationMonthsSnapshot || order.durationMonthsSnapshot === chosenMonths);
+      (!order?.durationMonthsSnapshot || order.durationMonthsSnapshot === chosenMonths) &&
+      (order?.promotionCode ?? null) === (appliedQuote?.code ?? null);
     if (order?.planId === selectedOffer.id && !conflict && sameConfiguration) {
       setStage(
         order.orderStatus === 'WAITING_SERVICE_TERMS_ACCEPTANCE' ||
@@ -286,6 +293,7 @@ export function PurchaseFlowModal({
         ...(customized
           ? { deviceQuantity: chosenDevices, durationMonths: chosenMonths as 1 | 2 | 3 | 6 | 12 }
           : {}),
+        ...(appliedQuote ? { promotionCode: appliedQuote.code } : {}),
       });
       setIgnoredResumeOrderId(resumeOrderId);
       setOrder(created);
@@ -592,6 +600,7 @@ export function PurchaseFlowModal({
                         setDeviceQuantity(
                           event.target.value === '' ? NaN : Number(event.target.value),
                         );
+                        setAppliedQuote(null);
                         setError(null);
                       }}
                     />
@@ -603,6 +612,7 @@ export function PurchaseFlowModal({
                       disabled={pending}
                       onChange={(event) => {
                         setDurationMonths(Number(event.target.value));
+                        setAppliedQuote(null);
                         setError(null);
                       }}
                     >
@@ -625,6 +635,21 @@ export function PurchaseFlowModal({
                   </p>
                 ) : null}
               </section>
+            ) : null}
+
+            {selectedOffer ? (
+              <div className="purchase-flow-modal__block">
+                <PromotionCodeBox
+                  planId={selectedOffer.id}
+                  {...(chosenDevices !== selectedOffer.devices ||
+                  chosenMonths !== (selectedOffer.durationMonths ?? 1)
+                    ? { deviceQuantity: chosenDevices, durationMonths: chosenMonths }
+                    : {})}
+                  disabled={pending || !validConfiguration}
+                  appliedQuote={appliedQuote}
+                  onQuoteChange={setAppliedQuote}
+                />
+              </div>
             ) : null}
 
             {resumedOrder.isPending && resumableOrderId ? (
@@ -748,6 +773,9 @@ function orderSummaryOf(
   if (!order) return null;
   return {
     total: order.priceVndSnapshot,
+    ...(order.listPriceVnd !== undefined ? { listPriceVnd: order.listPriceVnd } : {}),
+    ...(order.discountVnd !== undefined ? { discountVnd: order.discountVnd } : {}),
+    ...(order.promotionCode !== undefined ? { promotionCode: order.promotionCode } : {}),
     orderStatus: order.orderStatus,
     orderType: order.orderType,
     providerName: order.providerNameSnapshot,

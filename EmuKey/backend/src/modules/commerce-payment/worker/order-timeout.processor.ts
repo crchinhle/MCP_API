@@ -1,20 +1,35 @@
 import { InjectQueue, Processor, WorkerHost } from '@nestjs/bullmq';
-import { type OnModuleInit } from '@nestjs/common';
+import { Logger, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import type { Queue } from 'bullmq';
+import { Redis } from 'ioredis';
 
 import { CommerceService } from '../application/commerce.service.js';
 
 export const ORDER_TIMEOUT_QUEUE = 'order-timeout';
 
 @Processor(ORDER_TIMEOUT_QUEUE, { concurrency: 1 })
-export class OrderTimeoutProcessor extends WorkerHost implements OnModuleInit {
+export class OrderTimeoutProcessor extends WorkerHost implements OnModuleInit, OnModuleDestroy {
+  private readonly logger = new Logger(OrderTimeoutProcessor.name);
+  private readonly recoverScheduler = () => {
+    void this.registerScheduler().catch(() => this.logger.error({ event: 'order.timeout.scheduler.restore.failed' }));
+  };
 
   constructor(
     @InjectQueue(ORDER_TIMEOUT_QUEUE) private readonly queue: Queue,
     private readonly commerce: CommerceService,
+    private readonly redis: Redis,
   ) { super(); }
 
   async onModuleInit(): Promise<void> {
+    this.redis.on('ready', this.recoverScheduler);
+    await this.registerScheduler();
+  }
+
+  onModuleDestroy(): void {
+    this.redis.off('ready', this.recoverScheduler);
+  }
+
+  private async registerScheduler(): Promise<void> {
     // https://docs.bullmq.io/guide/job-schedulers
     await this.queue.upsertJobScheduler('overdue-orders', { every: 15_000 }, {
       name: 'cancel-overdue-orders', data: {},

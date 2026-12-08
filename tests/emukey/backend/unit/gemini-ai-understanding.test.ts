@@ -111,18 +111,23 @@ describe('Gemini semantic understanding', () => {
 
   it('recovers after two 503 responses with exponential backoff and jitter', async () => {
     vi.useFakeTimers();
-    const started = Date.now();
+    vi.spyOn(Math, 'random').mockReturnValueOnce(0.25).mockReturnValueOnce(0.75);
     try {
       generateContent.mockRejectedValueOnce(Object.assign(new Error('busy'), { status: 503 }))
         .mockRejectedValueOnce(Object.assign(new Error('busy'), { status: 503 }))
         .mockResolvedValueOnce({ text: JSON.stringify(understanding) });
       const result = expect(new GeminiAiGateway({ apiKey: 'test', model: 'test', timeoutMs: 20000, maxOutputTokens: 1024 })
         .understandQuestion({ question: 'test' })).resolves.toEqual(understanding);
-      await vi.runAllTimersAsync();
-      await result;
-      expect(Date.now() - started).toBeGreaterThanOrEqual(2400);
-      expect(Date.now() - started).toBeLessThanOrEqual(3600);
+      await vi.advanceTimersByTimeAsync(899);
+      expect(generateContent).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(generateContent).toHaveBeenCalledTimes(2);
+
+      await vi.advanceTimersByTimeAsync(2199);
+      expect(generateContent).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1);
       expect(generateContent).toHaveBeenCalledTimes(3);
+      await result;
     } finally { vi.useRealTimers(); }
   });
 

@@ -9,8 +9,11 @@ import { EvmReadinessProbe } from './platform/health/evm-readiness.probe.js';
 import { NotFoundController } from './platform/http/not-found.controller.js';
 import { PlatformCoreModule } from './platform/platform-core.module.js';
 import { IdentityModule } from './modules/identity-access/identity.module.js';
+import { AdminOverviewModule } from './modules/admin-overview/admin-overview.module.js';
+import { StatisticsModule } from './modules/statistics/statistics.module.js';
 import { CatalogModule } from './modules/catalog/catalog.module.js';
 import { CommerceModule } from './modules/commerce-payment/commerce.module.js';
+import { PromotionsModule } from './modules/promotions/promotions.module.js';
 import { BlockchainModule } from './modules/blockchain/blockchain.module.js';
 import { AssistanceSupportModule } from './modules/assistance-support/assistance-support.module.js';
 import { OperationsModule } from './modules/operations/operations.module.js';
@@ -22,9 +25,12 @@ import { LicensingModule } from './modules/licensing/licensing.module.js';
     AssistanceSupportModule,
     OperationsModule,
     IdentityModule,
+    AdminOverviewModule,
+    StatisticsModule,
     CatalogModule,
     BlockchainModule,
     CommerceModule,
+    PromotionsModule,
     LicensingModule,
   ],
   controllers: [HealthController, NotFoundController],

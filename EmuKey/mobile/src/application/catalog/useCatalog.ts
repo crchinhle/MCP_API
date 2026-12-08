@@ -9,33 +9,69 @@ import {
 
 export type CatalogSort = 'default' | 'price-asc';
 
+export const CATALOG_PRODUCTS_CACHE_TTL_MS = 30_000;
+
+let cachedProducts: { data: MobileProduct[]; fetchedAt: number } | null = null;
+let inFlightProductsPromise: Promise<MobileProduct[]> | null = null;
+
+export function clearCatalogProductsCache(): void {
+  cachedProducts = null;
+  inFlightProductsPromise = null;
+}
+
+export function resetProductCatalogCacheForTests(): void {
+  clearCatalogProductsCache();
+}
+
+export async function fetchCatalogProducts(options?: {
+  force?: boolean;
+}): Promise<MobileProduct[]> {
+  const force = Boolean(options?.force);
+  if (
+    !force &&
+    cachedProducts &&
+    Date.now() - cachedProducts.fetchedAt < CATALOG_PRODUCTS_CACHE_TTL_MS
+  ) {
+    return cachedProducts.data;
+  }
+  if (!force && inFlightProductsPromise) {
+    return inFlightProductsPromise;
+  }
+  const requestPromise = listProducts().then((result) => {
+    cachedProducts = { data: result, fetchedAt: Date.now() };
+    return result;
+  });
+  inFlightProductsPromise = requestPromise;
+  try {
+    return await requestPromise;
+  } finally {
+    if (inFlightProductsPromise === requestPromise) {
+      inFlightProductsPromise = null;
+    }
+  }
+}
+
 export function useCatalogProducts() {
   const [products, setProducts] = useState<MobileProduct[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const mountedRef = useRef(true);
+  const generationRef = useRef(0);
 
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
-
-  const load = useCallback(async (isRefresh = false) => {
-    if (isRefresh) setRefreshing(true);
+  const load = useCallback(async (mode: 'initial' | 'reload' | 'refresh' = 'initial') => {
+    const gen = ++generationRef.current;
+    if (mode === 'refresh') setRefreshing(true);
     else setLoading(true);
     setError(null);
     try {
-      const result = await listProducts();
-      if (!mountedRef.current) return;
+      const result = await fetchCatalogProducts({ force: mode !== 'initial' });
+      if (gen !== generationRef.current) return;
       setProducts(result);
     } catch {
-      if (!mountedRef.current) return;
+      if (gen !== generationRef.current) return;
       setError('Không thể tải danh mục sản phẩm.');
     } finally {
-      if (mountedRef.current) {
+      if (gen === generationRef.current) {
         setLoading(false);
         setRefreshing(false);
       }
@@ -43,7 +79,10 @@ export function useCatalogProducts() {
   }, []);
 
   useEffect(() => {
-    void load();
+    void load('initial');
+    return () => {
+      generationRef.current += 1;
+    };
   }, [load]);
 
   return {
@@ -51,8 +90,8 @@ export function useCatalogProducts() {
     loading,
     refreshing,
     error,
-    reload: () => load(false),
-    refresh: () => load(true),
+    reload: () => load('reload'),
+    refresh: () => load('refresh'),
   };
 }
 
@@ -100,6 +139,9 @@ export function useComparePlans(ids: readonly string[]) {
 
   useEffect(() => {
     void load();
+    return () => {
+      generationRef.current += 1;
+    };
   }, [load]);
 
   return {

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   FlatList,
   Pressable,
@@ -9,8 +9,13 @@ import {
   View,
 } from 'react-native';
 
+import {
+  isLicenseActive,
+  isLicenseExpiringWithin30Days,
+} from '../../../application/home/homeSelectors';
 import { useLicensesList } from '../../../application/licenses/useLicenses';
 import { useSafeFocusRefresh } from '../../../application/navigation/useSafeFocusRefresh';
+import type { MobileLicense } from '../../../infrastructure/api/client';
 import { FilterSheet, type FilterOption } from '../../components/FilterSheet';
 import { LicenseCard } from '../../components/LicenseCard';
 import { AppHeader } from '../../components/layout/AppHeader';
@@ -93,23 +98,16 @@ export function LicensesScreen({
   );
 
   const visibleLicenses = useMemo(() => {
-    const nowMs = Date.now();
-    const in30DaysMs = nowMs + 30 * 24 * 60 * 60 * 1000;
+    const now = new Date();
     const needle = query.trim().toLocaleLowerCase('vi-VN');
 
     return licenses.filter((license) => {
       if (targetLicenseId && license.id !== targetLicenseId) return false;
 
       if (filter === 'ACTIVE') {
-        if (license.status !== 'ACTIVE') return false;
-        const expiresAt = Date.parse(license.expiresAt);
-        if (Number.isFinite(expiresAt) && expiresAt <= nowMs) return false;
+        if (!isLicenseActive(license, now)) return false;
       } else if (filter === 'expiring') {
-        if (license.status !== 'ACTIVE') return false;
-        const expiresAt = Date.parse(license.expiresAt);
-        if (!Number.isFinite(expiresAt) || expiresAt <= nowMs || expiresAt > in30DaysMs) {
-          return false;
-        }
+        if (!isLicenseExpiringWithin30Days(license, now)) return false;
       } else if (filter !== 'all') {
         if (license.status !== filter) return false;
       }
@@ -120,6 +118,13 @@ export function LicensesScreen({
         .includes(needle);
     });
   }, [filter, licenses, query, targetLicenseId]);
+
+  const renderLicenseItem = useCallback(
+    ({ item }: { item: MobileLicense }) => (
+      <LicenseCard license={item} onOpen={onOpenLicenseDetail} />
+    ),
+    [onOpenLicenseDetail],
+  );
 
   return (
     <Screen
@@ -290,9 +295,7 @@ export function LicensesScreen({
               tintColor={colors.primary}
             />
           }
-          renderItem={({ item }) => (
-            <LicenseCard license={item} onOpen={onOpenLicenseDetail} />
-          )}
+          renderItem={renderLicenseItem}
         />
       )}
 

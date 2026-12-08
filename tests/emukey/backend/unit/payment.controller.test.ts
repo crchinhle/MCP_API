@@ -15,6 +15,8 @@ import type { PaymentGatewayPort } from '../../../../EmuKey/backend/src/modules/
 import type { ActivationEnvelopePort } from '../../../../EmuKey/backend/src/modules/blockchain/application/ports/activation-envelope.port.js';
 import type { ActivationEnvelopeRecoveryService } from '../../../../EmuKey/backend/src/modules/blockchain/application/activation-envelope-recovery.service.js';
 import { ServiceTermsContent } from '../../../../EmuKey/backend/src/platform/terms/service-terms-content.js';
+import { ApiExceptionFilter } from '../../../../EmuKey/backend/src/platform/http/api-exception.filter.js';
+import { encodeCursor, parsePagination } from '../../../../EmuKey/backend/src/platform/http/cursor-pagination.js';
 import { createHash } from 'node:crypto';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -129,12 +131,14 @@ describe('CommerceService service terms snapshot', () => {
 
 describe('CommerceService payment review visibility', () => {
   it('keeps the reconciliation queue limited to reviewers', async () => {
-    const listPaymentReview = vi.fn().mockResolvedValue([]);
+    const page = { items: [], nextCursor: null };
+    const pagination = parsePagination({});
+    const listPaymentReview = vi.fn().mockResolvedValue(page);
     const target = service({ listPaymentReview });
 
-    await expect(target.listPaymentReview(admin)).resolves.toEqual([]);
-    expect(listPaymentReview).toHaveBeenCalledWith(true);
-    await expect(target.listPaymentReview(customer)).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(target.listPaymentReview(admin, pagination)).resolves.toEqual(page);
+    expect(listPaymentReview).toHaveBeenCalledWith(pagination);
+    await expect(target.listPaymentReview(customer, pagination)).rejects.toBeInstanceOf(ForbiddenException);
   });
 });
 
@@ -167,6 +171,32 @@ describe('PaymentController', () => {
     await request(http).get(`/orders/${orderId}/payment-retry`).expect(404);
     actor = admin as typeof customer;
     await request(http).get(`/orders/${orderId}/payment-retry`).expect(403);
+  });
+
+  it('sends array pages and rejects malformed timestamps and order filters', async () => {
+    const history = vi.fn().mockResolvedValue({ items: [{ orderId }], nextCursor: 'next' });
+    const module = await Test.createTestingModule({
+      controllers: [PaymentController],
+      providers: [{ provide: CommerceService, useValue: { listPaymentHistory: history } }],
+    }).overrideGuard(AuthGuard).useValue({ canActivate: (context: ExecutionContext) => {
+      context.switchToHttp().getRequest<{ user: typeof customer }>().user = customer;
+      return true;
+    } }).compile();
+    app = module.createNestApplication();
+    app.useGlobalFilters(new ApiExceptionFilter());
+    await app.init();
+    const get = () => request(app!.getHttpServer() as Server).get('/payments/history');
+    await get().query({ orderId, limit: 1 }).expect('X-Next-Cursor', 'next').expect(200, [{ orderId }]);
+    expect(history).toHaveBeenCalledWith(customer, { mode: 'page', limit: 1, cursor: null }, orderId);
+    for (const query of [{ orderId: 'bad' }, { orderId: [orderId, orderId] }]) {
+      const invalid = await get().query(query).expect(400);
+      expect(invalid.body.error.code).toBe('VALIDATION');
+    }
+    for (const k of [100, '2026-02-30T12:00:00.123456Z', 'not-a-timestamp']) {
+      const invalid = await get().query({ cursor: encodeCursor({ k, id: orderId }) }).expect(400);
+      expect(invalid.body.error.code).toBe('INVALID_PAGINATION');
+    }
+    expect(history).toHaveBeenCalledTimes(1);
   });
 
   it('passes the official SePay X-Secret-Key header to IPN verification', async () => {

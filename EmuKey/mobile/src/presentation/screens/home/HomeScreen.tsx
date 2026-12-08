@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, TextInput, View } from 'react-native';
 
 import { useCustomerSession } from '../../../application/auth/useCustomerSession';
+import { fetchCatalogProducts } from '../../../application/catalog/useCatalog';
 import {
   selectBuyerHomeMetrics,
   selectExpiringLicenses,
@@ -10,7 +11,6 @@ import { useSafeFocusRefresh } from '../../../application/navigation/useSafeFocu
 import {
   listLicenses,
   listOrders,
-  listProducts,
   type MobileLicense,
   type MobileOrderSummary,
   type MobileProduct,
@@ -77,7 +77,12 @@ export function HomeScreen({
     error: null,
   });
 
+  const licensesGenRef = useRef(0);
+  const ordersGenRef = useRef(0);
+  const productsGenRef = useRef(0);
+
   const loadLicenses = useCallback(async (silent = false) => {
+    const gen = ++licensesGenRef.current;
     if (!isAuthenticated) {
       setLicensesState({ data: [], loading: false, error: null });
       return;
@@ -89,8 +94,10 @@ export function HomeScreen({
     }));
     try {
       const items = await listLicenses();
+      if (gen !== licensesGenRef.current) return;
       setLicensesState({ data: items, loading: false, error: null });
     } catch {
+      if (gen !== licensesGenRef.current) return;
       setLicensesState((prev) => ({
         ...prev,
         loading: false,
@@ -100,6 +107,7 @@ export function HomeScreen({
   }, [isAuthenticated]);
 
   const loadOrders = useCallback(async (silent = false) => {
+    const gen = ++ordersGenRef.current;
     if (!isAuthenticated) {
       setOrdersState({ data: [], loading: false, error: null });
       return;
@@ -111,8 +119,10 @@ export function HomeScreen({
     }));
     try {
       const items = await listOrders();
+      if (gen !== ordersGenRef.current) return;
       setOrdersState({ data: items, loading: false, error: null });
     } catch {
+      if (gen !== ordersGenRef.current) return;
       setOrdersState((prev) => ({
         ...prev,
         loading: false,
@@ -121,16 +131,19 @@ export function HomeScreen({
     }
   }, [isAuthenticated]);
 
-  const loadProducts = useCallback(async (silent = false) => {
+  const loadProducts = useCallback(async (silent = false, force = false) => {
+    const gen = ++productsGenRef.current;
     setProductsState((prev) => ({
       ...prev,
       loading: silent ? prev.loading : true,
       error: silent ? prev.error : null,
     }));
     try {
-      const items = await listProducts();
+      const items = await fetchCatalogProducts({ force });
+      if (gen !== productsGenRef.current) return;
       setProductsState({ data: items, loading: false, error: null });
     } catch {
+      if (gen !== productsGenRef.current) return;
       setProductsState((prev) => ({
         ...prev,
         loading: false,
@@ -143,34 +156,58 @@ export function HomeScreen({
     void loadLicenses();
     void loadOrders();
     void loadProducts();
+    return () => {
+      licensesGenRef.current += 1;
+      ordersGenRef.current += 1;
+      productsGenRef.current += 1;
+    };
   }, [loadLicenses, loadOrders, loadProducts]);
 
   useSafeFocusRefresh(() => {
     void loadLicenses(true);
     void loadOrders(true);
-    void loadProducts(true);
+    void loadProducts(true, false);
   });
 
   const onRefresh = async () => {
     setRefreshing(true);
-    await Promise.all([loadLicenses(), loadOrders(), loadProducts()]);
+    await Promise.all([loadLicenses(), loadOrders(), loadProducts(false, true)]);
     setRefreshing(false);
   };
 
   // Match the Web Home A-Z preview; do not imply popularity without data.
-  const featuredProducts = [...productsState.data]
-    .sort((left, right) => left.name.localeCompare(right.name, 'vi') || left.slug.localeCompare(right.slug))
-    .slice(0, 6);
-
-  const now = new Date();
-  const metrics = selectBuyerHomeMetrics(ordersState.data, licensesState.data, now);
-  const expiring = selectExpiringLicenses(licensesState.data, now);
-  const pendingOrders = ordersState.data.filter((order) =>
-    ['WAITING_SERVICE_TERMS_ACCEPTANCE', 'WAITING_PAYMENT'].includes(order.orderStatus),
+  const featuredProducts = useMemo(
+    () =>
+      [...productsState.data]
+        .sort(
+          (left, right) =>
+            left.name.localeCompare(right.name, 'vi') || left.slug.localeCompare(right.slug),
+        )
+        .slice(0, 6),
+    [productsState.data],
   );
-  const recentOrders = ordersState.data.slice(0, 2);
-  const recentLicense =
-    licensesState.data.find((item) => item.status === 'ACTIVE') ?? licensesState.data[0];
+
+  const { metrics, expiring } = useMemo(() => {
+    const now = new Date();
+    return {
+      metrics: selectBuyerHomeMetrics(ordersState.data, licensesState.data, now),
+      expiring: selectExpiringLicenses(licensesState.data, now),
+    };
+  }, [licensesState.data, ordersState.data]);
+
+  const pendingOrders = useMemo(
+    () =>
+      ordersState.data.filter((order) =>
+        ['WAITING_SERVICE_TERMS_ACCEPTANCE', 'WAITING_PAYMENT'].includes(order.orderStatus),
+      ),
+    [ordersState.data],
+  );
+  const recentOrders = useMemo(() => ordersState.data.slice(0, 2), [ordersState.data]);
+  const recentLicense = useMemo(
+    () =>
+      licensesState.data.find((item) => item.status === 'ACTIVE') ?? licensesState.data[0],
+    [licensesState.data],
+  );
 
   const priorityAction = pendingOrders[0]
     ? {
@@ -294,7 +331,7 @@ export function HomeScreen({
           <InlineNotice
             actionLabel="Thử lại"
             message={productsState.error}
-            onAction={() => void loadProducts()}
+            onAction={() => void loadProducts(false, true)}
             tone="error"
           />
         ) : productsState.loading ? (

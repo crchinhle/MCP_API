@@ -182,8 +182,21 @@ describe('LicensingService Phase 6 boundaries', () => {
       expect.any(String),
       1,
       expect.objectContaining({ chainId: 11_155_111 }),
+      { commitment: activationCommitment(secret), keyVersion: 1 },
     );
     expect(repository.findActivationLicense).toHaveBeenCalledWith(activationCommitment(secret));
+  });
+
+  it('returns the invalid-version conflict when the key changes after proof verification', async () => {
+    const { challenge, repository, service } = fixture();
+    repository.createDeviceCommand.mockRejectedValueOnce(new Error('INVALID_KEY_VERSION'));
+    const proof = await privateKeyToAccount(devicePrivateKey).signMessage({ message: challenge });
+
+    await expect(service.activate(null, {
+      activationKey: secret, challenge, devicePublicKey: deviceAddress,
+      deviceRef: 'rotated-key-device', proof,
+    })).rejects.toMatchObject({ status: 409, response: { code: 'INVALID_KEY_VERSION' } });
+    expect(repository.findDeviceById).not.toHaveBeenCalled();
   });
 
   it('does not reveal or mutate a license outside the authenticated customer scope', async () => {

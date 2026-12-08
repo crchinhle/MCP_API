@@ -1,10 +1,14 @@
+import { priceWithPromotion } from '../../promotions/application/promotion-redemption.js';
+import { normalizePromotionCode } from '../../promotions/domain/promotion-pricing.js';
 import type { ReviewPaymentDto } from '../presentation/commerce.dto.js';
 import { randomUUID } from 'node:crypto';
 import type { ProviderHandoffService } from '../../licensing/application/provider-handoff.service.js';
 
 import { Pool, type PoolClient } from 'pg';
 import { keccak256, stringToHex, type Hex } from 'viem';
-import type { NotificationWriter } from '../../operations/application/notification-writer.js';
+import type { InboxNotificationWriter } from '../../operations/application/notification.service.js';
+import { withTransaction } from '../../../platform/database/with-transaction.js';
+import { cursorTimestampKey, paginate, type Pagination } from '../../../platform/http/cursor-pagination.js';
 import { canonicalizeEntitlements, planCommitment, planCommitmentForProvider, providerNamespaceDigest } from '../../../platform/crypto/license-crypto.js';
 import { calculatePurchase, type PurchaseSelection, type PurchaseSnapshot } from '../domain/purchase-pricing.js';
 import type { AuthPrincipal } from '../../identity-access/identity.types.js';
@@ -33,6 +37,9 @@ export interface OrderRecord {
   planNameSnapshot: string;
   planVersionSnapshot: number;
   priceVndSnapshot: number;
+  listPriceVnd: number;
+  discountVnd: number;
+  promotionCode: string | null;
   productId: string;
   productNameSnapshot: string;
   providerNameSnapshot: string;
@@ -60,6 +67,16 @@ export interface CheckoutPreparation {
   existing: boolean;
   expiresAt: Date;
   orderId: string;
+  paymentDueAt: Date;
+}
+
+interface CheckoutOrder {
+  provider_user_id: string;
+  provider_chain_address: string | null;
+  fulfillment_mode: string;
+  order_status: string;
+  payment_due_at: Date;
+  price_vnd_snapshot: string;
 }
 
 export interface PaymentHistoryRecord {
@@ -71,6 +88,7 @@ export interface PaymentHistoryRecord {
   planNameSnapshot: string | null;
   productNameSnapshot: string | null;
   providerEventId: string;
+  providerOccurredAt: Date;
   providerTransactionReference: string | null;
   receivedAt: Date;
   reviewStatus: string | null;
@@ -144,7 +162,7 @@ function optionalDate(value: unknown): Date | null {
   return value === null || value === undefined ? null : date(value);
 }
 
-function mapOrder(row: Record<string, unknown>): OrderRecord {
+function mapOrderSummary(row: Record<string, unknown>): Omit<OrderRecord, 'serviceTermsContentSnapshot'> {
   return {
     purchaseSnapshot: row.purchase_snapshot && Object.keys(row.purchase_snapshot).length ? row.purchase_snapshot as PurchaseSnapshot : null,
     renewalStatus: typeof row.renewal_status === 'string' ? row.renewal_status : null,
@@ -167,6 +185,9 @@ function mapOrder(row: Record<string, unknown>): OrderRecord {
     planNameSnapshot: String(row.plan_name_snapshot),
     planVersionSnapshot: Number(row.plan_version_snapshot),
     priceVndSnapshot: Number(row.price_vnd_snapshot),
+    listPriceVnd: Number(row.list_price_vnd_snapshot ?? row.price_vnd_snapshot),
+    discountVnd: Number(row.discount_vnd ?? 0),
+    promotionCode: typeof row.promotion_code_snapshot === 'string' ? row.promotion_code_snapshot : null,
     productId: String(row.product_id),
     productNameSnapshot: String(row.product_name_snapshot),
     providerNameSnapshot: String(row.provider_name_snapshot),
@@ -176,10 +197,16 @@ function mapOrder(row: Record<string, unknown>): OrderRecord {
     targetLicenseId:
       typeof row.target_license_id === 'string' ? row.target_license_id : null,
      serviceTermsAcceptedAt: optionalDate(row.service_terms_accepted_at),
-     serviceTermsContentSnapshot: typeof row.service_terms_content_snapshot === 'string' ? row.service_terms_content_snapshot : null,
      serviceTermsHashSnapshot: typeof row.service_terms_hash_snapshot === 'string' ? row.service_terms_hash_snapshot : null,
      serviceTermsVersionSnapshot: typeof row.service_terms_version_snapshot === 'string' ? row.service_terms_version_snapshot : null,
    };
+}
+
+function mapOrder(row: Record<string, unknown>): OrderRecord {
+  return {
+    ...mapOrderSummary(row),
+    serviceTermsContentSnapshot: typeof row.service_terms_content_snapshot === 'string' ? row.service_terms_content_snapshot : null,
+  };
 }
 
 function mapPaymentReview(row: Record<string, unknown>): PaymentReviewRecord {
@@ -204,29 +231,73 @@ function mapPaymentReview(row: Record<string, unknown>): PaymentReviewRecord {
   };
 }
 
-const ORDER_READ = `SELECT o.*, l.id AS license_id, l.public_license_id,
-  renewal.status AS renewal_status, renewal.expires_at AS renewal_expires_at
-  FROM orders o
-  LEFT JOIN licenses l ON l.origin_order_id = o.id OR l.id = o.target_license_id
+const ORDER_ENRICHMENT = `LEFT JOIN licenses l ON l.origin_order_id = o.id OR l.id = o.target_license_id
   LEFT JOIN LATERAL (
     SELECT status, payload->>'expiresAt' AS expires_at FROM chain_commands
-    WHERE order_id = o.id AND command_type = 'RENEW_LICENSE'
+    WHERE o.order_type = 'RENEWAL' AND order_id = o.id AND command_type = 'RENEW_LICENSE'
     ORDER BY license_command_sequence DESC LIMIT 1
   ) renewal ON true`;
+
+const ORDER_ENRICHMENT_COLUMNS = `l.id AS license_id, l.public_license_id,
+  renewal.status AS renewal_status, renewal.expires_at AS renewal_expires_at`;
+
+const ORDER_SUMMARY_COLUMNS = `o.id, o.customer_user_id, o.provider_user_id, o.product_id, o.plan_id,
+  o.target_license_id, o.order_type, o.order_status, o.order_number, o.created_at, o.currency,
+  o.payment_due_at, o.duration_months_snapshot, o.max_active_devices_snapshot, o.entitlements_snapshot,
+  o.purchase_snapshot, o.plan_commitment_snapshot, o.plan_name_snapshot, o.plan_version_snapshot,
+  o.price_vnd_snapshot, o.list_price_vnd_snapshot, o.discount_vnd, o.promotion_code_snapshot,
+  o.product_name_snapshot, o.provider_name_snapshot, o.service_terms_accepted_at,
+  o.service_terms_hash_snapshot, o.service_terms_version_snapshot`;
+
+const ORDER_READ = `SELECT o.*, ${ORDER_ENRICHMENT_COLUMNS} FROM orders o ${ORDER_ENRICHMENT}`;
 
 const PENDING_RENEWAL = `${ORDER_READ}
   WHERE o.customer_user_id = $1 AND o.target_license_id = $2
     AND o.order_type = 'RENEWAL'
+    AND o.order_status IN ('WAITING_SERVICE_TERMS_ACCEPTANCE', 'WAITING_PAYMENT', 'PAYMENT_ACCEPTED')
     AND ((o.order_status IN ('WAITING_SERVICE_TERMS_ACCEPTANCE', 'WAITING_PAYMENT')
           AND o.payment_due_at > clock_timestamp())
       OR (o.order_status = 'PAYMENT_ACCEPTED' AND renewal.status IS DISTINCT FROM 'CONFIRMED'))
-  ORDER BY o.created_at DESC LIMIT 1`;
+  ORDER BY o.created_at DESC, o.id DESC LIMIT 1`;
+
+const PAYMENT_REVIEW_COLUMNS = `pt.id, pt.provider_event_id, pt.provider_transaction_ref,
+  pt.amount_minor AS amount_vnd, pt.classification,
+  pt.review_status, pt.review_reason, pt.review_resolution, pt.review_evidence, pt.provider_occurred_at,
+  pt.received_at, pt.reviewed_at, o.id AS order_id, o.order_number`;
+const PAYMENT_REVIEW_FROM = `FROM payment_transactions pt
+  LEFT JOIN orders o ON o.id = pt.order_id`;
+
+function timestampCursor(column: 'created_at' | 'received_at', alias: 'o' | 'pt') {
+  return `to_char(${alias}.${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_key`;
+}
+
+function beforeCursor(
+  pagination: Pagination,
+  parameters: (string | number)[],
+  key: 'o.created_at' | 'pt.received_at',
+  id: 'o.id' | 'pt.id',
+): string {
+  if (pagination.cursor === null) return '';
+  const keyParameter = parameters.push(cursorTimestampKey(pagination.cursor));
+  const idParameter = parameters.push(pagination.cursor.id);
+  return `AND (${key}, ${id}) < ($${keyParameter}::timestamptz, $${idParameter}::uuid)`;
+}
+
+function paymentWindow(receivedAt: string, providerOccurredAt: string, timingBasis: string): string {
+  const effectiveAt = `(CASE WHEN ${timingBasis} = 'SANDBOX_RECEIPT' THEN ${receivedAt} ELSE ${providerOccurredAt} END)`;
+  return `${receivedAt} < o.ipn_accept_until
+    AND ${effectiveAt} >= o.service_terms_accepted_at
+    AND ${effectiveAt} >= pa.created_at
+    AND ${effectiveAt} < pa.expires_at
+    AND ${effectiveAt} < o.payment_due_at
+    AND (pa.status <> 'SUPERSEDED' OR ${effectiveAt} < pa.superseded_at)`;
+}
 
 export class CommerceRepository {
   constructor(
     private readonly pool: Pool,
     private readonly ipnDeliveryGraceSeconds = 86_400,
-    private readonly notifications: NotificationWriter,
+    private readonly notifications: InboxNotificationWriter,
     private readonly handoff?: ProviderHandoffService,
   ) {
     if (
@@ -245,11 +316,13 @@ export class CommerceRepository {
     terms: ServiceTermsSnapshot,
     chain?: ChainConfiguration,
     selection: PurchaseSelection = {},
+    promotionCode?: string,
   ): Promise<OrderRecord> {
-    return this.withTransaction(async (client) => {
+    const code = promotionCode === undefined ? null : normalizePromotionCode(promotionCode);
+    return withTransaction(this.pool, async (client) => {
       await client.query(
         'SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))',
-        [`${customerUserId}:${idempotencyKey}`],
+        [`${customerUserId.toLowerCase()}:${idempotencyKey.toLowerCase()}`],
       );
       const previous = await client.query<Record<string, unknown>>(
         `${ORDER_READ}
@@ -260,8 +333,9 @@ export class CommerceRepository {
       if (previous.rows[0]) {
         const order = mapOrder(previous.rows[0]);
         if (
-          order.planId !== planId ||
-          order.targetLicenseId !== (targetLicenseId ?? null) ||
+          order.planId !== planId.toLowerCase() ||
+          order.promotionCode !== code ||
+          order.targetLicenseId !== (targetLicenseId?.toLowerCase() ?? null) ||
           (order.purchaseSnapshot?.requestedDeviceQuantity ?? null) !== (selection.deviceQuantity ?? null) ||
           (order.purchaseSnapshot?.requestedDurationMonths ?? null) !== (selection.durationMonths ?? null)
         ) {
@@ -274,55 +348,18 @@ export class CommerceRepository {
         // Serialize distinct browser intents too, without locking license before payment's order lock.
         // https://www.postgresql.org/docs/15/explicit-locking.html#ADVISORY-LOCKS
         await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))',
-          [`renewal:${customerUserId}:${targetLicenseId}`]);
+          [`renewal:${customerUserId.toLowerCase()}:${targetLicenseId.toLowerCase()}`]);
         const pending = await client.query<Record<string, unknown>>(PENDING_RENEWAL, [customerUserId, targetLicenseId]);
         if (pending.rows[0]) {
           const order = mapOrder(pending.rows[0]);
-          if (order.planId !== planId) throw new Error('RENEWAL_LICENSE_NOT_FOUND');
+          if (order.planId !== planId.toLowerCase()) throw new Error('RENEWAL_LICENSE_NOT_FOUND');
+          if (order.promotionCode !== code) throw new Error('PROMOTION_RENEWAL_PENDING');
           return order;
         }
       }
 
-      const selected = await client.query<Record<string, unknown>>(
-        `SELECT pl.*, p.provider_user_id, p.name AS product_name,
-                COALESCE(u.organization_name, u.display_name) AS provider_name, u.provider_chain_address, u.provider_chain_namespace
-         FROM plans pl
-         JOIN products p
-           ON p.id = pl.product_id
-         JOIN users u ON u.id = p.provider_user_id
-         WHERE pl.id = $1 AND u.status='ACTIVE'
-           AND (($2::uuid IS NULL AND pl.status='PUBLISHED' AND p.status='PUBLISHED')
-             OR ($2::uuid IS NOT NULL AND pl.status IN ('PUBLISHED','ARCHIVED') AND p.status IN ('PUBLISHED','ARCHIVED')))
-         FOR SHARE OF pl, p, u`,
-        [planId, targetLicenseId ?? null],
-      );
-      const plan = selected.rows[0];
-      if (!plan) throw new Error('PLAN_NOT_FOUND');
+      const { plan, base, purchase, renewalConfiguration } = await this.priceOrder(client, customerUserId, planId, targetLicenseId, selection);
       if (plan.provider_chain_address === null && !chain?.namespaceContractAddress) throw new Error('PROVIDER_NAMESPACE_CAPABILITY_NOT_CONFIGURED');
-      let renewalConfiguration: { deviceQuantity: number; durationMonths: number; commitment: Hex } | undefined;
-      if (targetLicenseId) {
-        const target = await client.query<Record<string, unknown>>(
-          `SELECT l.id, l.max_active_devices, l.plan_commitment, o.duration_months_snapshot
-           FROM licenses l JOIN orders o ON o.id=l.origin_order_id
-           WHERE l.id = $1 AND l.plan_id = $2
-             AND l.provider_user_id = $3 AND l.product_id = $4
-             AND l.customer_user_id = $5
-             AND l.status IN ('ACTIVE', 'SUSPENDED', 'EXPIRED')
-           FOR SHARE OF l`,
-          [
-            targetLicenseId,
-            planId,
-            plan.provider_user_id,
-            plan.product_id,
-            customerUserId,
-          ],
-        );
-        if (!target.rows[0]) throw new Error('RENEWAL_LICENSE_NOT_FOUND');
-        renewalConfiguration = { deviceQuantity: Number(target.rows[0].max_active_devices), durationMonths: Number(target.rows[0].duration_months_snapshot), commitment: hex(target.rows[0].plan_commitment) };
-      }
-
-      const base = { priceVnd: Number(plan.price_vnd), deviceQuantity: Number(plan.max_active_devices), durationMonths: Number(plan.duration_months) };
-      const purchase = calculatePurchase(base, renewalConfiguration ?? selection);
       const customer = (await client.query<{display_name: string; email: string}>('SELECT display_name,email FROM users WHERE id=$1 FOR SHARE', [customerUserId])).rows[0]!;
       const purchaseSnapshot: PurchaseSnapshot = { buyerName: customer.display_name, buyerEmail: customer.email,
         basePriceVnd: base.priceVnd, baseDeviceQuantity: base.deviceQuantity, baseDurationMonths: base.durationMonths,
@@ -340,6 +377,10 @@ export class CommerceRepository {
         ? (await client.query<{fulfillment_mode:string}>('SELECT fulfillment_mode FROM licenses WHERE id=$1',[targetLicenseId])).rows[0]!.fulfillment_mode
         : this.handoff ? 'PROVIDER_HANDOFF' : 'LEGACY_DEVICE';
       if (fulfillmentMode==='PROVIDER_HANDOFF') await this.handoff!.requireReady(client,String(plan.provider_user_id));
+      const promotion = code === null ? null : await priceWithPromotion(client, {
+        providerUserId: String(plan.provider_user_id), productId: String(plan.product_id), planId: String(plan.id),
+        customerUserId, code, listPriceVnd: purchase.priceVnd, orderType: targetLicenseId ? 'RENEWAL' : 'NEW_PURCHASE',
+      }, true);
       const orderNumber = `EMU-${id.replaceAll('-', '').slice(0, 20).toUpperCase()}`;
       const result = await client.query<Record<string, unknown>>(
         `INSERT INTO orders
@@ -351,14 +392,15 @@ export class CommerceRepository {
             max_active_devices_snapshot, entitlements_snapshot,
             plan_commitment_snapshot, payment_due_at, ipn_accept_until,
             service_terms_version_snapshot, service_terms_hash_snapshot,
-            service_terms_content_snapshot, fulfillment_mode, purchase_snapshot)
+            service_terms_content_snapshot, fulfillment_mode, purchase_snapshot,
+            list_price_vnd_snapshot, discount_vnd, promotion_id, promotion_code_snapshot)
          VALUES
           ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
             $13, $14, $15, $16, $17, decode($18, 'hex'),
             statement_timestamp() + interval '30 minutes',
             statement_timestamp() + interval '30 minutes' +
               ($19::integer * interval '1 second'),
-            $20, $21, $22, $23, $24)
+            $20, $21, $22, $23, $24, $25, $26, $27, $28)
          RETURNING *`,
         [
           id,
@@ -374,7 +416,7 @@ export class CommerceRepository {
           plan.product_name,
           plan.name,
           plan.version,
-          purchase.priceVnd,
+          promotion?.payableVnd ?? purchase.priceVnd,
           purchase.durationMonths,
           purchase.deviceQuantity,
             JSON.stringify(plan.entitlements),
@@ -385,11 +427,83 @@ export class CommerceRepository {
           terms.content,
           fulfillmentMode,
           JSON.stringify(purchaseSnapshot),
+          purchase.priceVnd,
+          promotion?.discountVnd ?? 0,
+          promotion?.promotionId ?? null,
+          promotion?.code ?? null,
         ],
       );
       const order = mapOrder(result.rows[0] ?? {});
       return order;
     });
+  }
+
+  async quotePromotion(
+    customerUserId: string,
+    planId: string,
+    code: string,
+    targetLicenseId: string | undefined,
+    selection: PurchaseSelection,
+  ) {
+    return withTransaction(this.pool, async (client) => {
+      const { plan, purchase } = await this.priceOrder(client, customerUserId, planId, targetLicenseId, selection);
+      const quote = await priceWithPromotion(client, {
+        providerUserId: String(plan.provider_user_id), productId: String(plan.product_id), planId: String(plan.id),
+        customerUserId, code: normalizePromotionCode(code), listPriceVnd: purchase.priceVnd,
+        orderType: targetLicenseId ? 'RENEWAL' : 'NEW_PURCHASE',
+      }, false);
+      return { code: quote.code, listPriceVnd: quote.listPriceVnd, discountVnd: quote.discountVnd,
+        payableVnd: quote.payableVnd, promotion: quote.promotion };
+    });
+  }
+
+  private async priceOrder(
+    client: PoolClient,
+    customerUserId: string,
+    planId: string,
+    targetLicenseId: string | undefined,
+    selection: PurchaseSelection,
+  ) {
+    const selected = await client.query<Record<string, unknown>>(
+      `SELECT pl.*, p.provider_user_id, p.name AS product_name,
+              COALESCE(u.organization_name, u.display_name) AS provider_name, u.provider_chain_address, u.provider_chain_namespace
+       FROM plans pl
+       JOIN products p
+         ON p.id = pl.product_id
+       JOIN users u ON u.id = p.provider_user_id
+       WHERE pl.id = $1 AND u.status='ACTIVE'
+         AND (($2::uuid IS NULL AND pl.status='PUBLISHED' AND p.status='PUBLISHED')
+           OR ($2::uuid IS NOT NULL AND pl.status IN ('PUBLISHED','ARCHIVED') AND p.status IN ('PUBLISHED','ARCHIVED')))
+       FOR SHARE OF pl, p, u`,
+      [planId, targetLicenseId ?? null],
+    );
+    const plan = selected.rows[0];
+    if (!plan) throw new Error('PLAN_NOT_FOUND');
+    let renewalConfiguration: { deviceQuantity: number; durationMonths: number; commitment: Hex } | undefined;
+    if (targetLicenseId) {
+      const target = await client.query<Record<string, unknown>>(
+        `SELECT l.id, l.max_active_devices, l.plan_commitment, o.duration_months_snapshot
+         FROM licenses l JOIN orders o ON o.id=l.origin_order_id
+         WHERE l.id = $1 AND l.plan_id = $2
+           AND l.provider_user_id = $3 AND l.product_id = $4
+           AND l.customer_user_id = $5
+           AND l.status IN ('ACTIVE', 'SUSPENDED', 'EXPIRED')
+         FOR SHARE OF l`,
+        [
+          targetLicenseId,
+          planId,
+          plan.provider_user_id,
+          plan.product_id,
+          customerUserId,
+        ],
+      );
+      if (!target.rows[0]) throw new Error('RENEWAL_LICENSE_NOT_FOUND');
+      renewalConfiguration = { deviceQuantity: Number(target.rows[0].max_active_devices), durationMonths: Number(target.rows[0].duration_months_snapshot), commitment: hex(target.rows[0].plan_commitment) };
+    }
+
+    const base = { priceVnd: Number(plan.price_vnd), deviceQuantity: Number(plan.max_active_devices), durationMonths: Number(plan.duration_months) };
+    const purchase = calculatePurchase(base, renewalConfiguration ?? selection);
+    return { plan, base, purchase, renewalConfiguration };
   }
 
   async findPendingRenewal(customerUserId: string, licenseId: string): Promise<OrderRecord | null> {
@@ -420,12 +534,13 @@ export class CommerceRepository {
 
   async cancelOverdueOrders(customerUserId?: string): Promise<number> {
     // Release the batch's order locks without per-order database round trips.
+    const scope = customerUserId === undefined ? '' : 'AND customer_user_id = $1';
     const result = await this.pool.query<{ count: number }>(`WITH due AS (
       SELECT id FROM orders
       WHERE order_status IN ('WAITING_SERVICE_TERMS_ACCEPTANCE', 'WAITING_PAYMENT')
         AND payment_due_at <= statement_timestamp()
-        AND ($1::uuid IS NULL OR customer_user_id = $1)
-      ORDER BY payment_due_at LIMIT 100 FOR NO KEY UPDATE SKIP LOCKED
+        ${scope}
+      ORDER BY payment_due_at, id LIMIT 100 FOR NO KEY UPDATE SKIP LOCKED
     ), cancelled AS (
       UPDATE orders o SET order_status='CANCELLED', auto_cancelled=true
       FROM due WHERE o.id=due.id
@@ -435,7 +550,7 @@ export class CommerceRepository {
       FROM cancelled WHERE pa.order_id=cancelled.id AND pa.status='PENDING'
         AND pa.expires_at <= statement_timestamp()
     )
-    SELECT count(*)::int AS count FROM cancelled`, [customerUserId ?? null]);
+    SELECT count(*)::int AS count FROM cancelled`, customerUserId === undefined ? [] : [customerUserId]);
     return result.rows[0]?.count ?? 0;
   }
 
@@ -451,14 +566,26 @@ export class CommerceRepository {
     return result.rows[0] ? mapOrder(result.rows[0]) : null;
   }
 
-  async listCustomerOrders(customerUserId: string): Promise<OrderRecord[]> {
+  async listCustomerOrders(customerUserId: string, pagination: Pagination) {
+    const parameters: (string | number)[] = [customerUserId];
+    const cursor = beforeCursor(pagination, parameters, 'o.created_at', 'o.id');
+    const limit = parameters.push(pagination.limit + 1);
     const result = await this.pool.query<Record<string, unknown>>(
-      `${ORDER_READ}
-       WHERE o.customer_user_id = $1
-       ORDER BY o.created_at DESC`,
-      [customerUserId],
+      `WITH page AS (
+         SELECT ${ORDER_SUMMARY_COLUMNS}
+         FROM orders o
+         WHERE o.customer_user_id = $1 ${cursor}
+         ORDER BY o.created_at DESC, o.id DESC
+         LIMIT $${limit}
+       )
+       SELECT ${ORDER_SUMMARY_COLUMNS}, ${ORDER_ENRICHMENT_COLUMNS}, ${timestampCursor('created_at', 'o')}
+       FROM page o
+       ${ORDER_ENRICHMENT}
+       ORDER BY o.created_at DESC, o.id DESC`,
+      parameters,
     );
-    return result.rows.map(mapOrder);
+    const page = paginate(result.rows, pagination.limit, (row) => ({ k: String(row.cursor_key), id: String(row.id) }));
+    return { items: page.items.map(mapOrderSummary), nextCursor: page.nextCursor };
   }
 
   async acceptServiceTerms(
@@ -466,7 +593,7 @@ export class CommerceRepository {
     id: string,
     terms: { hash: string; version: string },
   ): Promise<OrderRecord> {
-    return this.withTransaction(async (client) => {
+    return withTransaction(this.pool, async (client) => {
       const current = await client.query<Record<string, unknown>>(
         'SELECT * FROM orders WHERE id = $1 AND customer_user_id = $2 FOR UPDATE',
         [id, customerUserId],
@@ -494,7 +621,7 @@ export class CommerceRepository {
   }
 
   async cancelOrder(customerUserId: string, id: string): Promise<OrderRecord> {
-    return this.withTransaction(async (client) => {
+    return withTransaction(this.pool, async (client) => {
       await client.query("SET LOCAL lock_timeout = '1s'");
       // Cancellation changes lifecycle columns only. Allow concurrent foreign-key checks.
       const current = await client.query<Record<string, unknown>>(
@@ -522,8 +649,23 @@ export class CommerceRepository {
     });
   }
 
-  async paymentRetryDecision(customerUserId: string, id: string, connection: Pick<Pool, 'query'> = this.pool): Promise<PaymentRetryDecision> {
-    const result = await connection.query<Record<string, unknown>>(
+  async paymentRetryDecision(customerUserId: string, id: string): Promise<PaymentRetryDecision> {
+    return (await this.readPaymentRetry(customerUserId, id, this.pool)).decision;
+  }
+
+  private async readPaymentRetry(customerUserId: string, id: string, connection: Pick<Pool, 'query'>) {
+    const result = await connection.query<{
+      order_status: string;
+      payment_due_at: Date;
+      checked_at: Date;
+      has_open_review: boolean;
+      has_uncertain_transaction: boolean;
+      has_blocking_attempt: boolean;
+      pending_attempt_id: string | null;
+      pending_reference: string | null;
+      pending_amount_vnd: string | null;
+      pending_expires_at: Date | null;
+    }>(
       `SELECT o.order_status, o.payment_due_at, statement_timestamp() AS checked_at,
               EXISTS (SELECT 1 FROM payment_transactions pt WHERE pt.order_id=o.id AND pt.review_status='OPEN') AS has_open_review,
               EXISTS (
@@ -533,24 +675,33 @@ export class CommerceRepository {
                   pt.fulfillment_order_id IS NULL
                 )
               ) AS has_uncertain_transaction,
-              COALESCE((
-                SELECT json_agg(json_build_object('status', pa.status, 'expiresAt', pa.expires_at))
-                FROM payment_attempts pa WHERE pa.order_id = o.id
-              ), '[]'::json) AS attempts
-       FROM orders o WHERE o.id = $1 AND o.customer_user_id = $2`,
+              EXISTS (
+                SELECT 1 FROM payment_attempts pa WHERE pa.order_id = o.id
+                  AND pa.status NOT IN ('PENDING', 'FAILED', 'EXPIRED')
+              ) AS has_blocking_attempt,
+              pending.id AS pending_attempt_id, pending.provider_reference AS pending_reference,
+              pending.amount_vnd AS pending_amount_vnd, pending.expires_at AS pending_expires_at
+       FROM orders o
+       LEFT JOIN payment_attempts pending ON pending.order_id = o.id AND pending.status = 'PENDING'
+       WHERE o.id = $1 AND o.customer_user_id = $2`,
       [id, customerUserId],
     );
     const row = result.rows[0];
     if (!row) throw new Error('ORDER_NOT_FOUND');
-    const attempts = Array.isArray(row.attempts) ? row.attempts as { status: string; expiresAt: string | Date }[] : [];
-    return evaluatePaymentRetry({
-      orderStatus: String(row.order_status),
+    const pending = row.pending_attempt_id ? {
+      attemptId: row.pending_attempt_id, checkoutReference: String(row.pending_reference),
+      amountVnd: Number(row.pending_amount_vnd), expiresAt: date(row.pending_expires_at),
+    } : null;
+    const decision = evaluatePaymentRetry({
+      orderStatus: row.order_status,
       paymentDueAt: date(row.payment_due_at),
       now: date(row.checked_at),
-      attempts: attempts.map((attempt) => ({ status: attempt.status, expiresAt: date(attempt.expiresAt) })),
+      attempts: pending ? [{ status: 'PENDING', expiresAt: pending.expiresAt }] : [],
+      hasBlockingAttempt: row.has_blocking_attempt === true,
       hasUncertainTransaction: row.has_uncertain_transaction === true,
       hasOpenReview: row.has_open_review === true,
     });
+    return { decision, pending };
   }
 
   async prepareCheckout(
@@ -559,78 +710,71 @@ export class CommerceRepository {
     chain?: ChainConfiguration,
     newReference?: string,
   ): Promise<CheckoutPreparation> {
-    return this.withTransaction(async (client) => {
-      const orderResult = await client.query<Record<string, unknown>>(
-        `SELECT o.*, u.provider_chain_address, o.payment_due_at <= statement_timestamp() AS payment_expired
-         FROM orders o JOIN users u ON u.id=o.provider_user_id
-         WHERE o.id = $1 AND o.customer_user_id = $2 FOR UPDATE OF o`,
-        [id, customerUserId],
-      );
-      const row = orderResult.rows[0];
-      if (!row) throw new Error('ORDER_NOT_FOUND');
-      if (row.provider_chain_address === null && !chain?.namespaceContractAddress) throw new Error('PROVIDER_NAMESPACE_CAPABILITY_NOT_CONFIGURED');
-      if (row.order_status !== 'WAITING_PAYMENT') {
-        throw new Error('ORDER_NOT_WAITING_PAYMENT');
+    const candidate = await this.readCheckoutOrder(id, customerUserId, this.pool, chain);
+    const providerId = candidate.fulfillment_mode === 'PROVIDER_HANDOFF' ? candidate.provider_user_id : null;
+    // Retry a changing configuration outside the transaction, with a finite probe budget.
+    for (let retry = 0; retry < 3; retry += 1) {
+      let probedVersion: number | undefined;
+      if (providerId) {
+        const { decision } = await this.readPaymentRetry(customerUserId, id, this.pool);
+        this.requireCheckoutEligibility(decision);
+        probedVersion = await this.handoff!.probeCheckout(providerId);
       }
-      if (row.payment_expired === true) {
-        throw new Error('ORDER_PAYMENT_EXPIRED');
-      }
-      // Recheck under the order lock shared with IPN ingestion. Never use the
-      // earlier browser eligibility response as authorization to insert an attempt.
-      const decision = await this.paymentRetryDecision(customerUserId, id, client);
-      if (decision.reason === 'PAYMENT_REVIEW') throw new Error('PAYMENT_REQUIRES_REVIEW');
-      if (decision.reason === 'ORDER_NOT_PAYABLE') throw new Error('ORDER_PAYMENT_EXPIRED');
-      if (!decision.allowed && !decision.canResume) throw new Error('PAYMENT_ATTEMPT_NOT_RETRYABLE');
-      if (row.fulfillment_mode==='PROVIDER_HANDOFF') {
-        await this.handoff!.requireReady(client,String(row.provider_user_id),true);
-        const deadline = await client.query<{expired: boolean}>(
-          'SELECT $1::timestamptz <= clock_timestamp() AS expired', [row.payment_due_at],
+      const preparation = await withTransaction(this.pool, async (client) => {
+        // Owner and eligibility are authoritative only under the order lock shared with ingestion.
+        const order = await this.readCheckoutOrder(id, customerUserId, client, chain, true);
+        if (order.fulfillment_mode === 'PROVIDER_HANDOFF') {
+          if (order.provider_user_id !== providerId || probedVersion === undefined) throw new Error('PROVIDER_INTEGRATION_NOT_READY');
+          if (!(await this.handoff!.checkoutVersionIsCurrent(client, providerId, probedVersion))) return null;
+        }
+        // Sample the database clock after both locks, including on resume.
+        const { decision, pending } = await this.readPaymentRetry(customerUserId, id, client);
+        this.requireCheckoutEligibility(decision);
+        const paymentDueAt = date(order.payment_due_at);
+        if (decision.canResume && pending) return { ...pending, existing: true, orderId: id, paymentDueAt };
+
+        const attemptId = randomUUID();
+        const checkoutReference = newReference ?? attemptId;
+        const { rows: [created] } = await client.query<{ amount_vnd: string; expires_at: Date }>(
+          `INSERT INTO payment_attempts
+            (id, order_id, attempt_no, provider_reference, amount_vnd, expires_at)
+           SELECT $1, $2, COALESCE(MAX(attempt_no), 0) + 1,
+                  $3, $4, LEAST($5::timestamptz, statement_timestamp() + interval '15 minutes')
+           FROM payment_attempts WHERE order_id = $2
+           HAVING $5::timestamptz > statement_timestamp()
+           RETURNING amount_vnd, expires_at`,
+          [attemptId, id, checkoutReference, order.price_vnd_snapshot, order.payment_due_at],
         );
-        if (deadline.rows[0]?.expired) throw new Error('ORDER_PAYMENT_EXPIRED');
-      }
-      const existing = await client.query<Record<string, unknown>>(
-        `SELECT * FROM payment_attempts
-         WHERE order_id = $1 AND status = 'PENDING' AND expires_at > statement_timestamp()
-         ORDER BY attempt_no DESC LIMIT 1`,
-        [id],
-      );
-      if (existing.rows[0]) {
+        if (!created) throw new Error('ORDER_PAYMENT_EXPIRED');
         return {
-          amountVnd: Number(existing.rows[0].amount_vnd),
-          attemptId: String(existing.rows[0].id),
-          checkoutReference: String(existing.rows[0].provider_reference),
-          existing: true,
-          expiresAt: date(existing.rows[0].expires_at),
-          orderId: id,
+          amountVnd: Number(created.amount_vnd), attemptId, checkoutReference,
+          existing: false, expiresAt: date(created.expires_at), orderId: id, paymentDueAt,
         };
-      }
-      if (!decision.allowed) throw new Error('PAYMENT_ATTEMPT_NOT_RETRYABLE');
-      const attemptId = randomUUID();
-      const checkoutReference = newReference ?? attemptId;
-      const created = await client.query<Record<string, unknown>>(
-        `INSERT INTO payment_attempts
-          (id, order_id, attempt_no, provider_reference, amount_vnd, expires_at)
-         SELECT $1, $2, COALESCE(MAX(attempt_no), 0) + 1,
-                $3, $4, LEAST($5::timestamptz, now() + interval '15 minutes')
-         FROM payment_attempts WHERE order_id = $2
-         RETURNING *`,
-        [
-          attemptId,
-          id,
-          checkoutReference,
-          row.price_vnd_snapshot,
-          row.payment_due_at,
-        ],
-      );
-      return {
-        amountVnd: Number(created.rows[0]?.amount_vnd),
-        attemptId,
-        checkoutReference,
-        existing: false,
-        expiresAt: date(created.rows[0]?.expires_at),
-        orderId: id,
-      };
-    });
+      });
+      if (preparation) return preparation;
+    }
+    throw new Error('PROVIDER_INTEGRATION_NOT_READY');
+  }
+
+  private async readCheckoutOrder(id: string, customerId: string, connection: Pick<Pool, 'query'>,
+    chain: ChainConfiguration | undefined, lock = false): Promise<CheckoutOrder> {
+    const { rows: [order] } = await connection.query<CheckoutOrder>(
+      `SELECT o.provider_user_id, u.provider_chain_address, o.fulfillment_mode,
+              o.order_status, o.payment_due_at, o.price_vnd_snapshot
+       FROM orders o JOIN users u ON u.id = o.provider_user_id
+       WHERE o.id = $1 AND o.customer_user_id = $2${lock ? ' FOR UPDATE OF o' : ''}`,
+      [id, customerId],
+    );
+    if (!order) throw new Error('ORDER_NOT_FOUND');
+    if (order.provider_chain_address === null && !chain?.namespaceContractAddress) throw new Error('PROVIDER_NAMESPACE_CAPABILITY_NOT_CONFIGURED');
+    if (order.order_status !== 'WAITING_PAYMENT') throw new Error('ORDER_NOT_WAITING_PAYMENT');
+    return order;
+  }
+
+  private requireCheckoutEligibility(decision: PaymentRetryDecision): void {
+    if (decision.reason === 'PAYMENT_REVIEW') throw new Error('PAYMENT_REQUIRES_REVIEW');
+    if (decision.reason === 'ORDER_NOT_PAYABLE') throw new Error('ORDER_PAYMENT_EXPIRED');
+    if (!decision.allowed && !decision.canResume) throw new Error('PAYMENT_ATTEMPT_NOT_RETRYABLE');
   }
 
   async findActivePaymentAttempt(customerId: string, orderId: string, attemptId: string) {
@@ -683,7 +827,7 @@ export class CommerceRepository {
     reconciliation?: { transactionId: string; actor: AuthPrincipal; reason: string; manual?: ReviewPaymentDto },
     secret?: string,
   ): Promise<PaymentIngestResult> {
-    return this.withTransaction(async (client) => {
+    return withTransaction(this.pool, async (client) => {
       const transactionId = reconciliation?.transactionId ?? randomUUID();
       const timingBasis = event.timingBasis ?? 'PROVIDER';
       const evidencePayload = JSON.stringify({
@@ -715,37 +859,32 @@ export class CommerceRepository {
         throw new Error('SANDBOX_PAYMENT_NOT_RECONCILABLE');
       }
 
-      const attemptResult = await client.query<Record<string, unknown>>(
-        `SELECT pa.*, o.*, provider.provider_chain_address, provider.provider_chain_namespace,
-                effective.occurred_at AS effective_payment_at,
-                (payment_clock.received_at < o.ipn_accept_until
-                  AND effective.occurred_at >= o.service_terms_accepted_at
-                  AND effective.occurred_at >= pa.created_at
-                  AND effective.occurred_at < pa.expires_at
-                  AND effective.occurred_at < o.payment_due_at
-                  AND (pa.status <> 'SUPERSEDED' OR effective.occurred_at < pa.superseded_at))
-                  AS within_payment_window,
-                pa.id AS payment_attempt_id,
-                pa.amount_vnd AS payment_attempt_amount_vnd,
-                pa.status AS payment_attempt_status,
-                o.id AS matched_order_id
-         FROM payment_attempts pa
-         JOIN orders o ON o.id = pa.order_id
-         JOIN users provider ON provider.id = o.provider_user_id
-         LEFT JOIN payment_transactions prior ON prior.id = $4::uuid
-         CROSS JOIN LATERAL (
-           SELECT COALESCE(prior.received_at, statement_timestamp()) AS received_at
-         ) payment_clock
-         CROSS JOIN LATERAL (
-           SELECT CASE WHEN $3::boolean THEN payment_clock.received_at
-                       ELSE COALESCE(prior.provider_occurred_at, $2::timestamptz)
-                  END AS occurred_at
-         ) effective
-         WHERE pa.provider_reference = $1
-         FOR UPDATE OF pa, o`,
-        [event.providerReference, event.occurredAt, timingBasis === 'SANDBOX_RECEIPT', reconciliation?.transactionId ?? null],
+      const { rows: [attempt] } = await client.query<{ attempt_id: string; order_id: string }>(
+        `SELECT pa.id AS attempt_id, pa.order_id FROM payment_attempts pa WHERE pa.provider_reference = $1`,
+        [event.providerReference],
       );
-      const row = attemptResult.rows[0];
+      let row: Record<string, unknown> | undefined;
+      if (attempt) {
+        // Cancellation and expiry also acquire the order before changing attempts.
+        const order = await client.query('SELECT id FROM orders WHERE id = $1 FOR UPDATE', [attempt.order_id]);
+        if (order.rowCount) {
+          const attemptResult = await client.query<Record<string, unknown>>(
+            `WITH locked_attempt AS MATERIALIZED (
+               SELECT * FROM payment_attempts WHERE id = $1 AND order_id = $2 AND provider_reference = $3 FOR UPDATE
+             )
+             SELECT o.*, provider.provider_chain_address, provider.provider_chain_namespace,
+                    pa.id AS payment_attempt_id,
+                    pa.amount_vnd AS payment_attempt_amount_vnd,
+                    pa.status AS payment_attempt_status,
+                    o.id AS matched_order_id
+             FROM locked_attempt pa
+             JOIN orders o ON o.id = pa.order_id
+             JOIN users provider ON provider.id = o.provider_user_id`,
+            [attempt.attempt_id, attempt.order_id, event.providerReference],
+          );
+          row = attemptResult.rows[0];
+        }
+      }
       if (reconciliation && (!row || (reconciliation.manual ? (reconciliation.manual.orderId !== row.matched_order_id || reconciliation.manual.paymentAttemptId !== row.payment_attempt_id) : (stored?.order_id !== row.matched_order_id || stored?.payment_attempt_id !== row.payment_attempt_id)))) {
         throw new Error('SANDBOX_PAYMENT_NOT_RECONCILABLE');
       }
@@ -842,63 +981,54 @@ export class CommerceRepository {
         );
         return { classification: 'DUPLICATE', transactionId };
       }
-      const eligible =
+      const eligibleStatus =
         (row.order_status === 'WAITING_PAYMENT' || (!reconciliation?.manual && row.order_status === 'CANCELLED' && row.auto_cancelled === true)) &&
-        ['PENDING', 'EXPIRED', 'SUPERSEDED'].includes(
-          String(row.payment_attempt_status),
-        ) &&
-        row.within_payment_window === true;
-      if (!eligible) {
-        if (reconciliation) throw new Error('SANDBOX_PAYMENT_OUTSIDE_ACCEPTED_WINDOW');
-        await client.query(
-          `INSERT INTO payment_transactions
+        ['PENDING', 'EXPIRED', 'SUPERSEDED'].includes(String(row.payment_attempt_status));
+
+      let effectivePaymentAt: Date;
+      if (reconciliation) {
+        if (!eligibleStatus) throw new Error('SANDBOX_PAYMENT_OUTSIDE_ACCEPTED_WINDOW');
+        const { rows: [updated] } = await client.query<{ effective_payment_at: Date }>(
+          `UPDATE payment_transactions pt SET timing_basis = $7,
+             review_status = 'RESOLVED', review_resolution = $4,
+             review_reason = $2, reviewed_by_user_id = $3, order_id=$5, payment_attempt_id=$6
+           FROM orders o JOIN payment_attempts pa ON pa.order_id = o.id
+           WHERE pt.id = $1 AND o.id = $5 AND pa.id = $6
+             AND ${paymentWindow('pt.received_at', 'pt.provider_occurred_at', '$7')}
+           RETURNING payment_effective_time(pt) AS effective_payment_at`,
+          [transactionId, reconciliation.reason, reconciliation.actor.sub, reconciliation.manual?.resolution ?? 'ACCEPT_AND_FULFILL', orderId, attemptId, timingBasis],
+        );
+        if (!updated) throw new Error('SANDBOX_PAYMENT_OUTSIDE_ACCEPTED_WINDOW');
+        effectivePaymentAt = updated.effective_payment_at;
+      } else {
+        // The ingest trigger stamps received_at with this INSERT's statement_timestamp().
+        const { rows: [inserted] } = await client.query<{ classification: 'MATCHED' | 'UNMATCHED'; effective_payment_at: Date }>(
+          `WITH eligibility AS (
+             SELECT $10::boolean AND (${paymentWindow('statement_timestamp()', '$8::timestamptz', '$9')}) IS TRUE AS eligible
+             FROM orders o JOIN payment_attempts pa ON pa.order_id = o.id
+             WHERE o.id = $4 AND pa.id = $5
+           )
+           INSERT INTO payment_transactions
             (id, provider_event_id, provider_transaction_ref, order_id,
              payment_attempt_id, amount_minor, currency, classification,
              review_status, review_reason, raw_payload, provider_occurred_at, timing_basis)
-           VALUES ($1, $2, $3, $4, $5, $6, 'VND', 'UNMATCHED', 'OPEN',
-                   'PAYMENT_OUTSIDE_ACCEPTED_WINDOW', $7, $8, $9)`,
-          [
-            transactionId,
-            event.eventId,
-            event.transactionReference ?? null,
-            orderId,
-            attemptId,
-            event.amountVnd,
-            evidencePayload,
-            event.occurredAt,
-            timingBasis,
-          ],
+           SELECT $1, $2, $3, $4, $5, $6, 'VND',
+                  CASE WHEN eligible THEN 'MATCHED' ELSE 'UNMATCHED' END,
+                  CASE WHEN NOT eligible THEN 'OPEN' END,
+                  CASE WHEN NOT eligible THEN 'PAYMENT_OUTSIDE_ACCEPTED_WINDOW' END,
+                  $7, $8, $9
+           FROM eligibility
+           RETURNING classification, payment_effective_time(payment_transactions) AS effective_payment_at`,
+          [transactionId, event.eventId, event.transactionReference ?? null, orderId, attemptId,
+            event.amountVnd, evidencePayload, event.occurredAt, timingBasis, eligibleStatus],
         );
-        await this.notifyPaymentReview(client, transactionId, 'REQUIRED');
-        return { classification: 'UNMATCHED', transactionId };
+        if (!inserted) throw new Error('PAYMENT_ATTEMPT_NOT_FOUND');
+        if (inserted.classification === 'UNMATCHED') {
+          await this.notifyPaymentReview(client, transactionId, 'REQUIRED');
+          return { classification: inserted.classification, transactionId };
+        }
+        effectivePaymentAt = inserted.effective_payment_at;
       }
-
-      if (reconciliation) {
-        await client.query(
-          `UPDATE payment_transactions SET timing_basis = $7,
-             review_status = 'RESOLVED', review_resolution = $4,
-             review_reason = $2, reviewed_by_user_id = $3, order_id=$5, payment_attempt_id=$6
-           WHERE id = $1`,
-          [transactionId, reconciliation.reason, reconciliation.actor.sub, reconciliation.manual?.resolution ?? 'ACCEPT_AND_FULFILL', orderId, attemptId, timingBasis],
-        );
-      } else await client.query(
-        `INSERT INTO payment_transactions
-          (id, provider_event_id, provider_transaction_ref, order_id,
-           payment_attempt_id, amount_minor, currency, classification,
-           raw_payload, provider_occurred_at, timing_basis)
-         VALUES ($1, $2, $3, $4, $5, $6, 'VND', 'MATCHED', $7, $8, $9)`,
-        [
-          transactionId,
-          event.eventId,
-          event.transactionReference ?? null,
-          orderId,
-          attemptId,
-          event.amountVnd,
-          evidencePayload,
-          event.occurredAt,
-          timingBasis,
-        ],
-      );
       await client.query(
         `UPDATE payment_attempts
          SET status = 'SUCCEEDED'
@@ -965,7 +1095,7 @@ export class CommerceRepository {
            FROM licenses WHERE id = $1 FOR UPDATE`,
           [licenseId],
         );
-        expiresAt = renewalExpiry(renewed.rows[0]!.expires_at, date(row.effective_payment_at), Number(row.duration_months_snapshot));
+        expiresAt = renewalExpiry(renewed.rows[0]!.expires_at, effectivePaymentAt, Number(row.duration_months_snapshot));
       }
 
       const issueCommand = row.order_type === 'NEW_PURCHASE'
@@ -1088,29 +1218,38 @@ export class CommerceRepository {
     });
   }
 
-  async listPaymentHistory(actor: AuthPrincipal): Promise<PaymentHistoryRecord[]> {
+  async listPaymentHistory(actor: AuthPrincipal, pagination: Pagination, orderId?: string) {
     const scope =
       actor.role === 'PROVIDER_ADMIN'
         ? 'o.provider_user_id = $1'
         : actor.role === 'CUSTOMER'
           ? 'o.customer_user_id = $1'
           : 'TRUE';
-    const parameters = scope === 'TRUE' ? [] : [actor.sub];
+    const parameters: (string | number)[] = scope === 'TRUE' ? [] : [actor.sub];
+    const orderFilter = orderId === undefined ? '' : `AND pt.order_id = $${parameters.push(orderId)}`;
+    const cursor = beforeCursor(pagination, parameters, 'pt.received_at', 'pt.id');
+    const limit = parameters.push(pagination.limit + 1);
     const result = await this.pool.query<Record<string, unknown>>(
       `SELECT pt.id AS transaction_id, pt.provider_event_id,
               pt.provider_transaction_ref, pt.amount_minor AS amount_vnd,
               pt.classification,
                pt.review_status, pt.received_at, pt.provider_occurred_at, o.id AS order_id,
                o.order_number, o.order_type, o.product_name_snapshot,
-               o.plan_name_snapshot
+               o.plan_name_snapshot, ${timestampCursor('received_at', 'pt')}
         FROM payment_transactions pt
         LEFT JOIN orders o ON o.id = pt.order_id
         WHERE ${scope}
-          AND (pt.fulfillment_order_id IS NOT NULL OR pt.order_id IS NOT NULL)
-        ORDER BY pt.received_at DESC`,
+          AND pt.order_id IS NOT NULL
+          ${orderFilter}
+          ${cursor}
+        ORDER BY pt.received_at DESC, pt.id DESC
+        LIMIT $${limit}`,
       parameters,
     );
-    return result.rows.map((row) => ({
+    const page = paginate(result.rows, pagination.limit, (row) => ({
+      k: String(row.cursor_key), id: String(row.transaction_id),
+    }));
+    const items: PaymentHistoryRecord[] = page.items.map((row) => ({
       amountVnd: Number(row.amount_vnd),
       classification: String(row.classification),
       orderId: typeof row.order_id === 'string' ? row.order_id : null,
@@ -1123,12 +1262,13 @@ export class CommerceRepository {
         typeof row.provider_transaction_ref === 'string'
           ? row.provider_transaction_ref
           : null,
-       receivedAt: date(row.received_at),
-       providerOccurredAt: date(row.provider_occurred_at),
-       reviewStatus:
+      receivedAt: date(row.received_at),
+      providerOccurredAt: date(row.provider_occurred_at),
+      reviewStatus:
         typeof row.review_status === 'string' ? row.review_status : null,
       transactionId: String(row.transaction_id),
     }));
+    return { items, nextCursor: page.nextCursor };
   }
 
   async getPaymentReceipt(
@@ -1179,19 +1319,29 @@ export class CommerceRepository {
     };
   }
 
-  async listPaymentReview(includeClosed = false): Promise<PaymentReviewRecord[]> {
+  async listPaymentReview(pagination: Pagination) {
+    const parameters: (string | number)[] = [];
+    const cursor = beforeCursor(pagination, parameters, 'pt.received_at', 'pt.id');
+    const limit = parameters.push(pagination.limit + 1);
     const result = await this.pool.query<Record<string, unknown>>(
-      `SELECT pt.id, pt.provider_event_id, pt.provider_transaction_ref,
-              pt.amount_minor AS amount_vnd, pt.classification,
-              pt.review_status, pt.review_reason, pt.review_resolution, pt.review_evidence, pt.provider_occurred_at,
-              pt.received_at, pt.reviewed_at, o.id AS order_id,
-              o.order_number
-       FROM payment_transactions pt
-       LEFT JOIN orders o ON o.id = pt.order_id
-       WHERE ${includeClosed ? "pt.review_status IN ('OPEN', 'RESOLVED', 'CLOSED_NO_ACTION')" : "pt.review_status = 'OPEN'"}
-       ORDER BY pt.received_at DESC`,
+      `SELECT ${PAYMENT_REVIEW_COLUMNS}, ${timestampCursor('received_at', 'pt')}
+       ${PAYMENT_REVIEW_FROM}
+       WHERE pt.review_status IN ('OPEN', 'RESOLVED', 'CLOSED_NO_ACTION')
+       ${cursor}
+       ORDER BY pt.received_at DESC, pt.id DESC
+       LIMIT $${limit}`,
+      parameters,
     );
-    return result.rows.map(mapPaymentReview);
+    const page = paginate(result.rows, pagination.limit, (row) => ({ k: String(row.cursor_key), id: String(row.id) }));
+    return { items: page.items.map(mapPaymentReview), nextCursor: page.nextCursor };
+  }
+
+  async getPaymentReview(id: string, connection: Pick<Pool, 'query'> = this.pool): Promise<PaymentReviewRecord> {
+    const { rows: [row] } = await connection.query<Record<string, unknown>>(
+      `SELECT ${PAYMENT_REVIEW_COLUMNS} ${PAYMENT_REVIEW_FROM} WHERE pt.id = $1`, [id],
+    );
+    if (!row) throw new Error('PAYMENT_REVIEW_NOT_FOUND');
+    return mapPaymentReview(row);
   }
 
   async paymentReviewEvidence(id: string, attemptId: string) {
@@ -1207,7 +1357,7 @@ export class CommerceRepository {
   }
 
   async reviewPayment(actor: AuthPrincipal, id: string, input: ReviewPaymentDto): Promise<PaymentReviewRecord> {
-    return this.withTransaction(async (client) => {
+    return withTransaction(this.pool, async (client) => {
       const locked = await client.query<Record<string, unknown>>('SELECT * FROM payment_transactions WHERE id=$1 FOR UPDATE',[id]);
       const current=locked.rows[0];
       if (!current) throw new Error('PAYMENT_REVIEW_NOT_FOUND');
@@ -1217,20 +1367,15 @@ export class CommerceRepository {
             (input.resolution === 'REFUND_CONFIRMED' && (current.review_evidence as { refundReference?: string })?.refundReference !== input.refundReference)) {
           throw new Error('PAYMENT_REVIEW_ALREADY_CLOSED');
         }
-        return mapPaymentReview({ ...current, amount_vnd: current.amount_minor });
+      } else {
+        await client.query(`UPDATE payment_transactions
+          SET review_status=$2,review_reason=$3,review_resolution=$4,review_evidence=$5,
+              reviewed_by_user_id=$6,reviewed_at=statement_timestamp() WHERE id=$1`,
+        [id, input.resolution === 'NO_ACTION' ? 'CLOSED_NO_ACTION' : 'RESOLVED', input.reason,
+          input.resolution, JSON.stringify(input.resolution === 'REFUND_CONFIRMED' ? { refundReference: input.refundReference } : {}), actor.sub]);
+        await this.notifyPaymentReview(client, id, 'RESOLVED');
       }
-      const result = await client.query<Record<string,unknown>>(`UPDATE payment_transactions
-        SET review_status=$2,review_reason=$3,review_resolution=$4,review_evidence=$5,
-            reviewed_by_user_id=$6,reviewed_at=statement_timestamp() WHERE id=$1
-        RETURNING *,amount_minor AS amount_vnd`, [id,input.resolution==='NO_ACTION'?'CLOSED_NO_ACTION':'RESOLVED',
-        input.reason,input.resolution,JSON.stringify(input.resolution==='REFUND_CONFIRMED'?{refundReference:input.refundReference}:{}),actor.sub]);
-      const row=result.rows[0]!;
-      await this.notifyPaymentReview(client, id, 'RESOLVED');
-      if (row.order_id) {
-        const order=await client.query<{order_number:string}>('SELECT order_number FROM orders WHERE id=$1',[row.order_id]);
-        row.order_number=order.rows[0]?.order_number ?? null;
-      }
-      return mapPaymentReview(row);
+      return this.getPaymentReview(id, client);
     });
   }
 
@@ -1240,30 +1385,14 @@ export class CommerceRepository {
       WHERE pt.id=$1 AND u.role='SYSTEM_ADMIN' AND u.status='ACTIVE'
       UNION ALL SELECT o.customer_user_id,pt.order_id,true
       FROM payment_transactions pt JOIN orders o ON o.id=pt.order_id WHERE pt.id=$1`, [transactionId]);
-    for (const target of targets.rows) await this.notifications.enqueueInTransaction(client, {
-      channel: 'IN_APP', userId: target.user_id,
+    if (targets.rows.length === 0) return;
+    await this.notifications.enqueueInboxBatchInTransaction(client, targets.rows.map((target) => ({
+      userId: target.user_id,
       eventKey: `payment-review:${transactionId}:${state}:${target.user_id}`,
       type: `${target.customer ? 'ORDER_PAYMENT_REVIEW' : 'PAYMENT_REVIEW'}_${state}`,
       title: state === 'REQUIRED' ? 'Thanh toán cần được kiểm tra' : 'Đã có kết quả kiểm tra thanh toán',
       content: target.customer ? 'Mở đơn hàng để xem trạng thái và bước tiếp theo.' : 'Mở danh sách kiểm tra thanh toán để xem bằng chứng.',
       data: { transactionId, orderId: target.order_id },
-    });
-  }
-
-  private async withTransaction<T>(
-    work: (client: PoolClient) => Promise<T>,
-  ): Promise<T> {
-    const client = await this.pool.connect();
-    try {
-      await client.query('BEGIN');
-      const value = await work(client);
-      await client.query('COMMIT');
-      return value;
-    } catch (error) {
-      await client.query('ROLLBACK');
-      throw error;
-    } finally {
-      client.release();
-    }
+    })));
   }
 }

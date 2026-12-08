@@ -10,7 +10,9 @@ import {
 } from './ports/chain-relayer.port.js';
 import {
   ChainCommandBusyError,
+  ChainCommandClaimLostError,
   UnverifiedNonceReservationError,
+  type ChainCommandClaim,
   type ChainCommandRepository,
   type ChainCommandRecord,
 } from '../infrastructure/chain-command.repository.js';
@@ -36,27 +38,27 @@ export class ChainCommandService {
 
   async reconcileCommandReceipt<T>(
     commandId: string,
-    resolveRegistry: (command: ChainCommandRecord, client: PoolClient) => Promise<T>,
+    resolveRegistry: (command: Pick<ChainCommandRecord, 'network' | 'chainId' | 'contractAddress'>) => Promise<T>,
   ) {
     try {
+      const target = await this.repository.readReceiptTarget(commandId);
+      if (!target) throw this.commandNotFound();
+      if (target.leaseActive) throw new ChainCommandBusyError();
+      if (!this.isReceiptTarget(target.status, target.transactionHash, target.hasHistoricalNonce, target.receiptStatus)) {
+        throw this.notReconciliable(target.status);
+      }
+      const registry = await resolveRegistry(target);
+      const transactionHash = target.transactionHash!;
+      const receipt = await this.relayer.receipt(transactionHash);
       return await this.repository.withReconciliationClaim(commandId, async (command, client) => {
-        if (!command) {
-          throw new NotFoundException({ code: 'CHAIN_COMMAND_NOT_FOUND', message: 'Chain command was not found.' });
+        if (!command) throw this.commandNotFound();
+        if (!this.isReceiptTarget(command.status, command.transactionHash, command.verifiedHistoricalNonce !== undefined, command.receiptStatus)) {
+          throw this.notReconciliable(command.status);
         }
-        if (!['SUBMITTED', 'SUBMITTED_UNKNOWN'].includes(command.status) || !command.transactionHash ||
-            command.verifiedHistoricalNonce !== undefined || command.receiptStatus === 'REVERTED') {
-          throw new ConflictException({
-            code: 'CHAIN_COMMAND_NOT_RECONCILABLE',
-            message: 'Receipt reconciliation requires a submitted command with a transaction hash.',
-            details: { status: command.status },
-          });
-        }
-        const registry = await resolveRegistry(command, client);
-        const transactionHash = command.transactionHash;
-        const receipt = await this.relayer.receipt(transactionHash);
+        if (command.status !== target.status || command.transactionHash !== transactionHash) throw new ChainCommandBusyError();
         if (receipt && command.receiptStatus !== 'SUCCESS') {
           await this.recordReceipt(commandId, receipt, client);
-          if (receipt.status === 'SUCCESS' && command.status === 'SUBMITTED_UNKNOWN') {
+          if (receipt.status === 'SUCCESS' && command.status === 'SUBMITTED_UNKNOWN' && !command.basisReorged) {
             await this.repository.markSubmitted(commandId, client);
           }
         }
@@ -70,12 +72,30 @@ export class ChainCommandService {
     }
   }
 
+  private isReceiptTarget(status: string, hash: string | null, historical: boolean, receipt: string | null) {
+    return (status === 'SUBMITTED' || status === 'SUBMITTED_UNKNOWN') && Boolean(hash) && !historical && receipt !== 'REVERTED';
+  }
+
+  private commandNotFound() {
+    return new NotFoundException({ code: 'CHAIN_COMMAND_NOT_FOUND', message: 'Chain command was not found.' });
+  }
+
+  private notReconciliable(status: string) {
+    return new ConflictException({
+      code: 'CHAIN_COMMAND_NOT_RECONCILABLE',
+      message: 'Receipt reconciliation requires a submitted command with a transaction hash.',
+      details: { status },
+    });
+  }
+
   async processNext(workerId: string): Promise<string | null> {
-    let command = await this.repository.claimNext(workerId);
-    if (!command) return null;
+    const claimed = await this.repository.claimNext(workerId);
+    if (!claimed) return null;
+    let command = claimed;
     try {
       if (command.status === 'RETRYABLE_FAILED') {
-        await this.repository.markPending(command.commandId, workerId);
+        await this.repository.markPending(command.commandId, workerId, ...this.claimArgs(command.claim));
+        command = { ...command, status: 'PENDING', ...(command.claim ? { claim: { ...command.claim, status: 'PENDING' } } : {}) };
       }
       if (command.commandType === 'ISSUE_LICENSE' || command.commandType === 'ROTATE_KEY') {
         const hasDurableKey = await this.handoff?.hasDurableCommandKey(command) ?? false;
@@ -101,49 +121,53 @@ export class ChainCommandService {
         }
       }
       const transaction = await this.prepareTransaction(command);
-      await this.relayer.broadcast(transaction);
-      await this.repository.markSubmitted(command.commandId);
+      if (command.claim) {
+        // Persist possible submission before RPC. A crash after sending leaves
+        // a hash to reconcile, and reorg invalidation can still revoke this lease.
+        await this.repository.beginBroadcast(command.commandId, transaction, command.claim);
+        command = { ...command, status: 'SUBMITTED', claim: { ...command.claim, status: 'SUBMITTED' } };
+      }
+      await this.broadcast(command, transaction);
+      await this.repository.markSubmitted(command.commandId, ...this.claimArgs(command.claim));
       return command.commandId;
     } catch (error) {
-      if (error instanceof ChainSubmissionUnknownError) {
-        await this.repository.markUnknown(
-          command.commandId,
-          error.transactionHash ?? command.transactionHash ?? undefined,
-        );
-      } else {
-        await this.repository.markFailure(
-          command.commandId,
-          command.attemptCount,
-          error instanceof Error ? error.message : 'CHAIN_SUBMIT_FAILED',
-        );
-      }
+      await this.onWorkerFailure(error, () => command.status === 'SUBMITTED' || error instanceof ChainSubmissionUnknownError
+        ? this.repository.markUnknown(command.commandId,
+          error instanceof ChainSubmissionUnknownError ? error.transactionHash : undefined, ...this.claimArgs(command.claim))
+        : this.repository.markFailure(command.commandId, command.attemptCount,
+          error instanceof Error ? error.message : 'CHAIN_SUBMIT_FAILED', ...this.claimArgs(command.claim)));
       return command.commandId;
     }
   }
 
-  async reconcileUnknown(workerId: string): Promise<string | null> {
+  async reconcileUnknown(
+    workerId: string,
+    indexReceipt?: (command: ChainCommandRecord, receipt: ChainReceipt) => Promise<void>,
+  ): Promise<string | null> {
     const command = await this.repository.claimUnknown(workerId);
     if (!command) return null;
     try {
       const transaction = this.requirePrepared(command);
       const receipt = await this.relayer.receipt(transaction.transactionHash);
-      if (receipt) {
-        await this.recordReceipt(command.commandId, receipt);
-        if (receipt.status !== 'REVERTED') await this.repository.markSubmitted(command.commandId);
+      if (command.receiptStatus === 'SUCCESS') {
+        // A prior receipt is immutable. Confirm against canonical logs from
+        // the current receipt, or replay the same bytes if the hash was dropped.
+        if (receipt?.status === 'SUCCESS') await indexReceipt?.(command, receipt);
+        if (!receipt) await this.broadcast(command, transaction);
+        await this.repository.releaseUnknown(command.commandId, ...this.claimArgs(command.claim));
+      } else if (receipt) {
+        await this.recordReceipt(command.commandId, receipt, command.claim);
       } else {
-        await this.relayer.broadcast(transaction);
-        await this.repository.markSubmitted(command.commandId);
+        await this.broadcast(command, transaction);
+        if (command.basisReorged) await this.repository.releaseUnknown(command.commandId, ...this.claimArgs(command.claim));
+        else await this.repository.markSubmitted(command.commandId, ...this.claimArgs(command.claim));
       }
       return command.commandId;
     } catch (error) {
-      if (error instanceof ChainSubmissionUnknownError) {
-        await this.repository.markUnknown(
-          command.commandId,
-          error.transactionHash ?? command.transactionHash ?? undefined,
-        );
-        return command.commandId;
-      }
-      await this.repository.releaseUnknown(command.commandId);
+      await this.onWorkerFailure(error, () => error instanceof ChainSubmissionUnknownError &&
+          command.receiptStatus !== 'SUCCESS' && !command.basisReorged
+        ? this.repository.markUnknown(command.commandId, error.transactionHash ?? command.transactionHash ?? undefined, ...this.claimArgs(command.claim))
+        : this.repository.releaseUnknown(command.commandId, ...this.claimArgs(command.claim)));
       return command.commandId;
     }
   }
@@ -160,27 +184,47 @@ export class ChainCommandService {
         const context = await this.relayer.getSubmissionContext(this.input(command));
         if (context.pendingNonce === transaction.nonce &&
             context.relayerAddress.toLowerCase() === transaction.relayerAddress.toLowerCase()) {
-          await this.relayer.broadcast(transaction);
+          await this.broadcast(command, transaction);
         }
-        await this.repository.releaseSubmitted(command.commandId);
+        await this.repository.releaseSubmitted(command.commandId, ...this.claimArgs(command.claim));
       } else {
-        await this.recordReceipt(command.commandId, receipt);
+        await this.recordReceipt(command.commandId, receipt, command.claim);
       }
       return command.commandId;
-    } catch {
-      await this.repository.releaseSubmitted(command.commandId);
+    } catch (error) {
+      await this.onWorkerFailure(error, () => this.repository.releaseSubmitted(command.commandId, ...this.claimArgs(command.claim)));
       return command.commandId;
     }
   }
 
-  private recordReceipt(commandId: string, receipt: ChainReceipt, client?: PoolClient) {
+  private async onWorkerFailure(error: unknown, update: () => Promise<void>): Promise<void> {
+    if (error instanceof ChainCommandClaimLostError) return;
+    try {
+      await update();
+    } catch (failure) {
+      if (!(failure instanceof ChainCommandClaimLostError)) throw failure;
+    }
+  }
+
+  private broadcast(command: ChainCommandRecord, transaction: PreparedChainTransaction): Promise<void> {
+    const send = () => this.relayer.broadcast(transaction);
+    return command.claim
+      ? this.repository.withBroadcastClaim(command.commandId, transaction, command.claim, send)
+      : send();
+  }
+
+  private claimArgs(claim?: ChainCommandClaim): [] | [ChainCommandClaim] {
+    return claim ? [claim] : [];
+  }
+
+  private recordReceipt(commandId: string, receipt: ChainReceipt, owner?: PoolClient | ChainCommandClaim) {
     if (receipt.status === 'REVERTED') {
-      return client
-        ? this.repository.markReverted(commandId, receipt, client)
+      return owner
+        ? this.repository.markReverted(commandId, receipt, owner)
         : this.repository.markReverted(commandId, receipt);
     }
-    return client
-      ? this.repository.markReceipt(commandId, receipt, client)
+    return owner
+      ? this.repository.markReceipt(commandId, receipt, owner)
       : this.repository.markReceipt(commandId, receipt);
   }
 
@@ -221,6 +265,7 @@ export class ChainCommandService {
         command.commandId,
         relayerAddress,
         context.pendingNonce,
+        command.claim,
       );
     }
     const transaction = await this.relayer.prepare(input, nonce);
@@ -230,13 +275,15 @@ export class ChainCommandService {
       throw new Error('CHAIN_RELAYER_CHANGED_DURING_PREPARATION');
     }
     return this.toPrepared(
-      await this.repository.markPrepared(command.commandId, transaction),
+      await this.repository.markPrepared(command.commandId, transaction, ...this.claimArgs(command.claim)),
     );
   }
 
-  private async reserveNonce(commandId: string, relayerAddress: string, pendingNonce: number) {
+  private async reserveNonce(commandId: string, relayerAddress: string, pendingNonce: number, claim?: ChainCommandClaim) {
     try {
-      return await this.repository.reserveNonce(commandId, relayerAddress, pendingNonce);
+      return await (claim
+        ? this.repository.reserveNonce(commandId, relayerAddress, pendingNonce, undefined, claim)
+        : this.repository.reserveNonce(commandId, relayerAddress, pendingNonce));
     } catch (error) {
       if (!(error instanceof UnverifiedNonceReservationError) ||
           !error.transactionHash || !this.relayer.confirmedTransactionNonce) throw error;
@@ -244,7 +291,7 @@ export class ChainCommandService {
       if (nonce === null || nonce >= pendingNonce) throw error;
       return this.repository.reserveNonce(commandId, relayerAddress, pendingNonce, {
         transactionHash: error.transactionHash, nonce,
-      });
+      }, ...this.claimArgs(claim));
     }
   }
 

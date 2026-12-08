@@ -14,6 +14,8 @@ import { jwtVerify, SignJWT } from 'jose';
 import type { Redis } from 'ioredis';
 
 import { activationCommitment } from '../../platform/crypto/license-crypto.js';
+import type { Pagination } from '../../platform/http/cursor-pagination.js';
+import { enforceFixedWindowRateLimit } from '../../platform/redis/fixed-window-rate-limit.js';
 import type { AuthPrincipal } from '../identity-access/identity.types.js';
 import type { IdentityService } from '../identity-access/identity.service.js';
 import type { ActivationEnvelopePort } from '../blockchain/application/ports/activation-envelope.port.js';
@@ -65,9 +67,10 @@ export class LicensingService {
 
   async limitPublicActivation(subject: string): Promise<void> {
     const key = `rate:public-activation:${createHash('sha256').update(subject).digest('hex')}`;
-    const count = await this.redis.incr(key);
-    if (count === 1) await this.redis.expire(key, 60);
-    if (count > this.publicActivationRateLimit) {
+    try {
+      await enforceFixedWindowRateLimit(this.redis, key, this.publicActivationRateLimit, 60);
+    } catch (error) {
+      if (!(error instanceof HttpException) || error.getStatus() !== 429) throw error;
       const remaining = await this.redis.ttl(key);
       throw new HttpException({
         code: 'RATE_LIMITED', message: 'Too many requests.',
@@ -180,7 +183,10 @@ export class LicensingService {
     await this.verifyDeviceProof(license.id, opaqueDeviceRef, 'ACTIVATE_DEVICE', bindingGeneration, license.activationKeyVersion, dto.challenge, dto.proof, dto.devicePublicKey);
     const deviceId = randomUUID();
     try {
-      const result = await this.repository.createDeviceCommand(null, license.id, opaqueDeviceRef, dto.devicePublicKey, deviceId, bindingGeneration, this.chain);
+      const result = await this.repository.createDeviceCommand(
+        null, license.id, opaqueDeviceRef, dto.devicePublicKey, deviceId, bindingGeneration, this.chain,
+        { commitment: license.activationCommitment, keyVersion: license.activationKeyVersion },
+      );
       const device = await this.repository.findDeviceById(license.id, result.deviceId ?? deviceId);
        return {
          activatedAt: device?.activatedAt instanceof Date ? device.activatedAt.toISOString() : new Date().toISOString(),
@@ -342,9 +348,9 @@ export class LicensingService {
     }
   }
 
-  async lifecycleHistory(actor: AuthPrincipal, licenseId: string) {
+  async lifecycleHistory(actor: AuthPrincipal, licenseId: string, page: Pagination) {
     if (actor.role !== 'PROVIDER_ADMIN' && actor.role !== 'CUSTOMER') throw new ForbiddenException();
-    const history = await this.repository.lifecycleHistory(licenseId, actor.sub, actor.role);
+    const history = await this.repository.lifecycleHistory(licenseId, actor.sub, actor.role, page);
     if (!history) this.notFound();
     return history;
   }

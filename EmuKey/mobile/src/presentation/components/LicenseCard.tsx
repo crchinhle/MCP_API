@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import {
@@ -19,7 +20,7 @@ export interface LicenseCardProps {
   readonly onOpen: (licenseId: string) => void;
 }
 
-export function LicenseCard({ license, onOpen }: LicenseCardProps) {
+export const LicenseCard = memo(function LicenseCard({ license, onOpen }: LicenseCardProps) {
   const handoff = providerHandoffStatus(license);
   const badgeLabel = handoff ? handoff.label : licenseStatusLabel(license.status);
   const badgeTone = handoff ? handoff.tone : licenseStatusTone(license.status);
@@ -60,7 +61,7 @@ export function LicenseCard({ license, onOpen }: LicenseCardProps) {
       </View>
     </SurfaceCard>
   );
-}
+});
 
 const styles = StyleSheet.create({
   headerRow: {

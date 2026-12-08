@@ -23,7 +23,7 @@ import {
   getConversation,
   getProfile,
   getPublicKnowledgeDocument,
-  listConversationMessages,
+  listConversationMessagesPage,
   listConversations,
   listNotifications,
   listPublicKnowledgeDocuments,
@@ -51,6 +51,7 @@ jest.mock('../../../../EmuKey/mobile/src/infrastructure/api/client', () => ({
   createConversation: jest.fn(),
   getConversation: jest.fn(),
   listConversationMessages: jest.fn(),
+  listConversationMessagesPage: jest.fn(),
   listConversations: jest.fn().mockResolvedValue([]),
   askConversationAi: jest.fn(),
 }));
@@ -344,8 +345,8 @@ describe('mobile account, help knowledge base & assistance workflows', () => {
       contextType: 'GENERAL',
     } as never);
     let answered = false;
-    jest.mocked(listConversationMessages).mockImplementation(async () =>
-      answered
+    jest.mocked(listConversationMessagesPage).mockImplementation(async () => ({
+      items: answered
         ? [
             {
               id: 'm1',
@@ -357,7 +358,8 @@ describe('mobile account, help knowledge base & assistance workflows', () => {
             } as never,
           ]
         : [],
-    );
+      nextCursor: null,
+    }));
     jest.mocked(askConversationAi).mockImplementation(async () => {
       answered = true;
       return {
@@ -424,16 +426,19 @@ describe('mobile account, help knowledge base & assistance workflows', () => {
       contextId: null,
       title: 'Hỏi về gói Pro',
     });
-    jest.mocked(listConversationMessages).mockResolvedValue([
-      {
-        id: 'm-prev-1',
-        conversationId: 'ai-prev-1',
-        senderType: 'AI',
-        content: 'Nội dung trả lời dài để đọc lại',
-        serverSequence: 1,
-        createdAt: '2026-10-01T00:00:00Z',
-      } as never,
-    ]);
+    jest.mocked(listConversationMessagesPage).mockResolvedValue({
+      items: [
+        {
+          id: 'm-prev-1',
+          conversationId: 'ai-prev-1',
+          senderType: 'AI',
+          content: 'Nội dung trả lời dài để đọc lại',
+          serverSequence: 1,
+          createdAt: '2026-10-01T00:00:00Z',
+        } as never,
+      ],
+      nextCursor: null,
+    });
 
     await render(
       <CustomerSessionProvider>
@@ -461,16 +466,19 @@ describe('mobile account, help knowledge base & assistance workflows', () => {
       contextId: 'ord-1',
       title: 'Hỗ trợ đơn hàng',
     });
-    jest.mocked(listConversationMessages).mockResolvedValue([
-      {
-        id: 'm1',
-        conversationId: 'sup-1',
-        senderType: 'SUPPORT',
-        content: 'Nhân viên đang kiểm tra đơn cho bạn.',
-        serverSequence: 1,
-        createdAt: '2026-10-01T00:00:00Z',
-      } as never,
-    ]);
+    jest.mocked(listConversationMessagesPage).mockResolvedValue({
+      items: [
+        {
+          id: 'm1',
+          conversationId: 'sup-1',
+          senderType: 'SUPPORT',
+          content: 'Nhân viên đang kiểm tra đơn cho bạn.',
+          serverSequence: 1,
+          createdAt: '2026-10-01T00:00:00Z',
+        } as never,
+      ],
+      nextCursor: null,
+    });
 
     await render(
       <ConversationThreadScreen
@@ -484,7 +492,7 @@ describe('mobile account, help knowledge base & assistance workflows', () => {
 
     expect(await screen.findByText('Nhân viên đang kiểm tra đơn cho bạn.')).toBeOnTheScreen();
 
-    jest.mocked(listConversationMessages).mockRejectedValueOnce(new Error('Network offline'));
+    jest.mocked(listConversationMessagesPage).mockRejectedValueOnce(new Error('Network offline'));
     await act(async () => {
       jest.advanceTimersByTime(5_100);
     });
@@ -493,7 +501,7 @@ describe('mobile account, help knowledge base & assistance workflows', () => {
     expect(screen.getByText('Nhân viên đang kiểm tra đơn cho bạn.')).toBeOnTheScreen();
 
     // Retrying via the banner keeps existing messages visible even if retry fails again.
-    jest.mocked(listConversationMessages).mockRejectedValueOnce(new Error('Still offline'));
+    jest.mocked(listConversationMessagesPage).mockRejectedValueOnce(new Error('Still offline'));
     await act(async () => fireEvent.press(screen.getByText('Thử lại')));
     expect(await screen.findByText('Nhân viên đang kiểm tra đơn cho bạn.')).toBeOnTheScreen();
     expect(screen.getByText('Mất kết nối tạm thời — đang tự động kết nối lại.')).toBeOnTheScreen();
@@ -511,16 +519,19 @@ describe('mobile account, help knowledge base & assistance workflows', () => {
       contextId: 'ord-2',
       title: 'Hội thoại dài',
     });
-    jest.mocked(listConversationMessages).mockResolvedValue([
-      {
-        id: 'm1',
-        conversationId: 'sup-2',
-        senderType: 'SUPPORT',
-        content: 'Tin nhắn cũ 1',
-        serverSequence: 1,
-        createdAt: '2026-10-01T00:00:00Z',
-      } as never,
-    ]);
+    jest.mocked(listConversationMessagesPage).mockResolvedValue({
+      items: [
+        {
+          id: 'm1',
+          conversationId: 'sup-2',
+          senderType: 'SUPPORT',
+          content: 'Tin nhắn cũ 1',
+          serverSequence: 1,
+          createdAt: '2026-10-01T00:00:00Z',
+        } as never,
+      ],
+      nextCursor: null,
+    });
 
     await render(
       <ConversationThreadScreen
@@ -547,24 +558,27 @@ describe('mobile account, help knowledge base & assistance workflows', () => {
       });
     });
 
-    jest.mocked(listConversationMessages).mockResolvedValue([
-      {
-        id: 'm1',
-        conversationId: 'sup-2',
-        senderType: 'SUPPORT',
-        content: 'Tin nhắn cũ 1',
-        serverSequence: 1,
-        createdAt: '2026-10-01T00:00:00Z',
-      } as never,
-      {
-        id: 'm2',
-        conversationId: 'sup-2',
-        senderType: 'SUPPORT',
-        content: 'Tin nhắn mới đến khi đang đọc phía trên',
-        serverSequence: 2,
-        createdAt: '2026-10-01T00:01:00Z',
-      } as never,
-    ]);
+    jest.mocked(listConversationMessagesPage).mockResolvedValue({
+      items: [
+        {
+          id: 'm1',
+          conversationId: 'sup-2',
+          senderType: 'SUPPORT',
+          content: 'Tin nhắn cũ 1',
+          serverSequence: 1,
+          createdAt: '2026-10-01T00:00:00Z',
+        } as never,
+        {
+          id: 'm2',
+          conversationId: 'sup-2',
+          senderType: 'SUPPORT',
+          content: 'Tin nhắn mới đến khi đang đọc phía trên',
+          serverSequence: 2,
+          createdAt: '2026-10-01T00:01:00Z',
+        } as never,
+      ],
+      nextCursor: null,
+    });
 
     await act(async () => {
       jest.advanceTimersByTime(5_100);
@@ -572,6 +586,113 @@ describe('mobile account, help knowledge base & assistance workflows', () => {
 
     expect(await screen.findByText('Tin nhắn mới ↓')).toBeOnTheScreen();
     jest.useRealTimers();
+  });
+
+  it('loads older messages via "Tải tin cũ hơn" and merges latest poll without duplicates or losing older messages', async () => {
+    jest.useFakeTimers();
+    jest.mocked(getConversation).mockResolvedValue({
+      id: 'sup-paged',
+      customerUserId: 'c1',
+      assignedSupportUserId: 'sup-agent',
+      status: 'SUPPORT_ACTIVE',
+      contextType: 'ORDER',
+      contextId: 'ord-paged',
+      title: 'Hội thoại phân trang',
+    });
+
+    const msgOld = {
+      id: 'm-1',
+      conversationId: 'sup-paged',
+      clientMessageId: 'c-1',
+      senderType: 'CUSTOMER' as const,
+      content: 'Tin cũ nhất',
+      serverSequence: 1,
+      createdAt: '2026-10-01T00:00:00Z',
+    };
+    const msgLatest1 = {
+      id: 'm-31',
+      conversationId: 'sup-paged',
+      clientMessageId: 'c-31',
+      senderType: 'SUPPORT' as const,
+      content: 'Tin trang đầu 31',
+      serverSequence: 31,
+      createdAt: '2026-10-01T00:31:00Z',
+    };
+    const msgLatest2 = {
+      id: 'm-32',
+      conversationId: 'sup-paged',
+      clientMessageId: 'c-32',
+      senderType: 'SUPPORT' as const,
+      content: 'Tin mới đến khi polling',
+      serverSequence: 32,
+      createdAt: '2026-10-01T00:32:00Z',
+    };
+
+    jest
+      .mocked(listConversationMessagesPage)
+      // 1. Initial load: latest page (limit=30) with cursor for older messages
+      .mockResolvedValueOnce({
+        items: [msgLatest1],
+        nextCursor: 'cur-older-30',
+      })
+      // 2. Load older messages: returns older page and no further cursor
+      .mockResolvedValueOnce({
+        items: [msgOld],
+        nextCursor: null,
+      })
+      // 3. Background poll: latest page only (no cursor), overlapping m-31 + new m-32
+      .mockResolvedValueOnce({
+        items: [msgLatest1, msgLatest2],
+        nextCursor: 'cur-poll-ignored',
+      });
+
+    const view = await render(
+      <ConversationThreadScreen
+        conversationId="sup-paged"
+        onBack={jest.fn()}
+        onCreateFollowUp={jest.fn()}
+        onOpenDocument={jest.fn()}
+        onOpenProduct={jest.fn()}
+      />,
+    );
+
+    try {
+      expect(await screen.findByText('Tin trang đầu 31')).toBeOnTheScreen();
+      expect(listConversationMessagesPage).toHaveBeenNthCalledWith(1, 'sup-paged', { limit: 30 });
+
+      // Press "Tải tin cũ hơn"
+      const loadOlderBtn = await screen.findByText('Tải tin cũ hơn');
+      await act(async () => {
+        fireEvent.press(loadOlderBtn);
+      });
+
+      expect(listConversationMessagesPage).toHaveBeenNthCalledWith(2, 'sup-paged', {
+        limit: 30,
+        cursor: 'cur-older-30',
+      });
+      expect(await screen.findByText('Tin cũ nhất')).toBeOnTheScreen();
+      expect(screen.queryByText('Tải tin cũ hơn')).toBeNull();
+      expect(screen.queryByText('Tin nhắn mới ↓')).toBeNull();
+
+      // Advance poll timer: fetches latest page (no cursor) and merges by id
+      await act(async () => {
+        jest.advanceTimersByTime(5_100);
+      });
+
+      expect(listConversationMessagesPage).toHaveBeenNthCalledWith(3, 'sup-paged', { limit: 30 });
+      expect(await screen.findByText('Tin mới đến khi polling')).toBeOnTheScreen();
+      // Older message is still preserved and overlapping message is not duplicated
+      expect(screen.getAllByText('Tin cũ nhất')).toHaveLength(1);
+      expect(screen.getAllByText('Tin trang đầu 31')).toHaveLength(1);
+      expect(screen.getAllByText('Tin mới đến khi polling')).toHaveLength(1);
+
+      const flatList = screen.getByTestId('thread-message-list');
+      const renderedIds = (flatList.props.data as { id: string }[]).map((item) => item.id);
+      expect(renderedIds).toEqual(['m-1', 'm-31', 'm-32']);
+    } finally {
+      await view.unmount();
+      jest.useRealTimers();
+    }
   });
 
   it('retries the exact failed operation on NotificationsScreen (initial, refresh without cursor, and loadMore)', async () => {

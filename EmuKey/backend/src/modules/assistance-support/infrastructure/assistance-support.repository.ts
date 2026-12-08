@@ -17,8 +17,41 @@ import type {
   MessageRecord,
   MessageSenderType,
 } from '../assistance-support.types.js';
-import type { NotificationWriter } from '../../operations/application/notification-writer.js';
+import { withTransaction } from '../../../platform/database/with-transaction.js';
+import { cursorIntegerKey, cursorTimestampKey, paginate, parsePagination, type Pagination } from '../../../platform/http/cursor-pagination.js';
+import type { InboxNotificationWriter } from '../../operations/application/notification.service.js';
 import type { CreateConversationDto } from '../assistance-support.dto.js';
+
+const expiredClaimBatchSize = 50;
+const maxExpiredClaimBatches = 10;
+const expiredClaimDrainBudgetMs = 5_000;
+
+const nextMessageSequence = `COALESCE((
+  SELECT server_sequence FROM messages WHERE conversation_id = $1
+  ORDER BY server_sequence DESC LIMIT 1
+), 0) + 1`;
+
+const messageColumns = `id, conversation_id, client_message_id, sender_type,
+  server_sequence, content, grounded, sources, citation_details, ai_metadata, created_at`;
+
+function seekTimestamp(
+  values: unknown[],
+  pagination: Pagination,
+  column: 'created_at' | 'updated_at',
+  direction: '<' | '>',
+): string {
+  if (!pagination.cursor) return '';
+  values.push(cursorTimestampKey(pagination.cursor), pagination.cursor.id);
+  return ` AND (${column}, id) ${direction} ($${values.length - 1}::timestamptz, $${values.length}::uuid)`;
+}
+
+function cursorTimestamp(column: string) {
+  return `to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_at`;
+}
+
+function rowCursor(row: { id: unknown; cursor_at: string }) {
+  return { k: row.cursor_at, id: String(row.id) };
+}
 
 function mapConversation(row: Record<string, unknown>): ConversationRecord {
   return {
@@ -56,7 +89,7 @@ function mapMessage(row: Record<string, unknown>): MessageRecord {
 export class AssistanceSupportRepository {
   constructor(
     private readonly pool: Pool,
-    private readonly notifications: NotificationWriter,
+    private readonly notifications: InboxNotificationWriter,
   ) {}
 
   async aiContext(input: { conversationId: string; customerUserId: string }) {
@@ -74,7 +107,7 @@ export class AssistanceSupportRepository {
   }
 
   async createConversation(customerUserId: string, input: CreateConversationDto) {
-    return this.transaction(async (client) => {
+    return withTransaction(this.pool, async (client) => {
     const contextType = input.contextType ?? 'GENERAL';
     const id = input.clientRequestId ? stableEventUuid(`conversation:create:${customerUserId}:${input.clientRequestId.toLowerCase()}`) : randomUUID();
     // Serialize creation retries before the row exists. The primary key is the
@@ -116,33 +149,57 @@ export class AssistanceSupportRepository {
       await client.query(`INSERT INTO messages (conversation_id,sender_user_id,sender_type,client_message_id,server_sequence,content)
         VALUES ($1,$2,'CUSTOMER',$3,1,$4)`, [id, customerUserId, initialId, input.initialMessage!.trim()]);
       await this.appendSystemMessageInTransaction(client, id, 'Yêu cầu đã được gửi. Đang chờ nhân viên hỗ trợ.', 'support-requested');
-      await this.notifyWaitingInTransaction(client, id, 1);
+      await this.notifyWaitingInTransaction(client, [{ id, version: 1 }]);
     }
     return mapConversation(result.rows[0]!);
     });
   }
 
   async listForActor(actor: ConversationActor) {
-    const result = await this.pool.query<Record<string, unknown>>(
-      `SELECT * FROM conversations
-       WHERE ($1 = 'CUSTOMER' AND customer_user_id = $2)
-           OR ($1 = 'SUPPORT_STAFF' AND assigned_support_user_id = $2)
-           OR $1 = 'SYSTEM_ADMIN'
-       ORDER BY updated_at DESC`,
-      [actor.role, actor.sub],
-    );
-    return result.rows.map(mapConversation);
+    return (await this.listForActorPage(actor, parsePagination({}))).items;
+  }
+
+  listForActorPage(actor: ConversationActor, pagination: Pagination) {
+    if (actor.role === 'CUSTOMER') {
+      return this.conversationPage('customer_user_id = $1', [actor.sub], pagination, 'updated_at');
+    }
+    if (actor.role === 'SUPPORT_STAFF') {
+      return this.conversationPage('assigned_support_user_id = $1', [actor.sub], pagination, 'updated_at');
+    }
+    return this.conversationPage(actor.role === 'SYSTEM_ADMIN' ? 'TRUE' : 'FALSE', [], pagination, 'updated_at');
   }
 
   async listSupportQueue(actor: ConversationActor) {
-    const result = await this.pool.query<Record<string, unknown>>(
-      `SELECT * FROM conversations
-       WHERE status = 'WAITING_SUPPORT'
-          OR (status = 'SUPPORT_ACTIVE' AND ($1 = 'SYSTEM_ADMIN' OR assigned_support_user_id = $2))
-       ORDER BY created_at ASC`,
-      [actor.role, actor.sub],
+    return (await this.listSupportQueuePage(actor, parsePagination({}))).items;
+  }
+
+  listSupportQueuePage(actor: ConversationActor, pagination: Pagination) {
+    const queue = "status IN ('WAITING_SUPPORT', 'SUPPORT_ACTIVE')";
+    if (actor.role === 'SYSTEM_ADMIN') return this.conversationPage(queue, [], pagination, 'created_at');
+    return this.conversationPage(
+      `${queue} AND (status = 'WAITING_SUPPORT' OR assigned_support_user_id = $1)`,
+      [actor.sub], pagination, 'created_at',
     );
-    return result.rows.map(mapConversation);
+  }
+
+  private async conversationPage(
+    scope: string,
+    values: unknown[],
+    pagination: Pagination,
+    column: 'created_at' | 'updated_at',
+  ) {
+    const direction = column === 'created_at' ? 'ASC' : 'DESC';
+    const seek = seekTimestamp(values, pagination, column, direction === 'ASC' ? '>' : '<');
+    values.push(pagination.limit + 1);
+    const result = await this.pool.query<Record<string, unknown> & { id: string; cursor_at: string }>(
+      `SELECT id, customer_user_id, assigned_support_user_id, claim_version, claim_expires_at,
+              product_id, plan_id, order_id, license_id, title, status, updated_at, ${cursorTimestamp(column)}
+       FROM conversations WHERE ${scope}${seek}
+       ORDER BY ${column} ${direction}, id ${direction} LIMIT $${values.length}`,
+      values,
+    );
+    const page = paginate(result.rows, pagination.limit, rowCursor);
+    return { items: page.items.map(mapConversation), nextCursor: page.nextCursor };
   }
 
   async findConversationForActor(actor: ConversationActor, conversationId: string) {
@@ -159,40 +216,60 @@ export class AssistanceSupportRepository {
   }
 
   async listMessages(actor: ConversationActor, conversationId: string) {
-    return this.transaction(async client => {
-      const permitted = await client.query(`SELECT id FROM conversations WHERE id=$1 AND (
-        ($2='CUSTOMER' AND customer_user_id=$3) OR ($2='SUPPORT_STAFF' AND assigned_support_user_id=$3) OR $2='SYSTEM_ADMIN') FOR SHARE`, [conversationId, actor.role, actor.sub]);
-      if (!permitted.rows[0]) return null;
-      return this.listMessagesForConversation(client, conversationId);
-    });
+    return (await this.listMessagesPage(actor, conversationId, parsePagination({})))?.items ?? null;
+  }
+
+  async listMessagesPage(actor: ConversationActor, conversationId: string, pagination: Pagination) {
+    const values: unknown[] = [conversationId, actor.role, actor.sub];
+    const seek = pagination.cursor
+      ? ` AND server_sequence < $${values.push(cursorIntegerKey(pagination.cursor))}::bigint`
+      : '';
+    values.push(pagination.limit + 1);
+    // The access check and page share one MVCC snapshot. A left join also
+    // distinguishes an allowed empty timeline from an inaccessible conversation.
+    const result = await this.pool.query<Record<string, unknown> & { id: string; server_sequence: string }>(
+      `SELECT page.*
+       FROM conversations c
+       LEFT JOIN LATERAL (
+         SELECT ${messageColumns}
+         FROM messages WHERE conversation_id = c.id${seek}
+         ORDER BY server_sequence DESC LIMIT $${values.length}
+       ) page ON TRUE
+       WHERE c.id = $1 AND (
+         ($2 = 'CUSTOMER' AND c.customer_user_id = $3) OR
+         ($2 = 'SUPPORT_STAFF' AND c.assigned_support_user_id = $3) OR
+         $2 = 'SYSTEM_ADMIN')
+       ORDER BY page.server_sequence DESC`,
+      values,
+    );
+    if (!result.rows.length) return null;
+    const page = paginate(result.rows.filter((row) => row.id !== null), pagination.limit, (row) => ({
+      k: Number(row.server_sequence),
+      id: row.id,
+    }));
+    return { items: page.items.reverse().map(mapMessage), nextCursor: page.nextCursor };
   }
 
   async listQueuePreviewMessages(actor: ConversationActor, conversationId: string) {
     if (actor.role !== 'SUPPORT_STAFF' && actor.role !== 'SYSTEM_ADMIN') return null;
-    return this.transaction(async client => {
-    const result = await client.query<Record<string, unknown>>(
-      `SELECT * FROM conversations WHERE id = $1 AND (
-         $2 = 'SYSTEM_ADMIN' OR
-         (status = 'WAITING_SUPPORT' AND assigned_support_user_id IS NULL)
-       ) FOR SHARE`,
+    const result = await this.pool.query<Record<string, unknown>>(
+      `SELECT page.*
+       FROM conversations c
+       LEFT JOIN LATERAL (
+         SELECT ${messageColumns}
+         FROM messages WHERE conversation_id = c.id ORDER BY server_sequence DESC LIMIT 20
+       ) page ON TRUE
+       WHERE c.id = $1 AND ($2 = 'SYSTEM_ADMIN' OR
+         (c.status = 'WAITING_SUPPORT' AND c.assigned_support_user_id IS NULL))
+       ORDER BY page.server_sequence`,
       [conversationId, actor.role],
     );
-    if (!result.rows[0]) return null;
-    return this.listMessagesForConversation(client, conversationId, true);
-    });
-  }
-
-  private async listMessagesForConversation(client: PoolClient, conversationId: string, preview = false) {
-    const result = await client.query<Record<string, unknown>>(
-      preview ? `SELECT * FROM messages WHERE conversation_id=$1 ORDER BY server_sequence DESC LIMIT 20`
-        : `SELECT * FROM messages WHERE conversation_id = $1 ORDER BY server_sequence`,
-      [conversationId],
-    );
-    return (preview ? result.rows.reverse() : result.rows).map(mapMessage);
+    if (!result.rows.length) return null;
+    return result.rows.filter((row) => row.id !== null).map(mapMessage);
   }
 
   async requestSupport(customerUserId: string, conversationId: string, reason: string) {
-    return this.transaction(async (client) => {
+    return withTransaction(this.pool, async (client) => {
       const locked = await client.query<Record<string, unknown>>('SELECT * FROM conversations WHERE id=$1 AND customer_user_id=$2 FOR UPDATE', [conversationId, customerUserId]);
       if (!locked.rows[0]) throw new Error('CONVERSATION_NOT_FOUND');
       const current = mapConversation(locked.rows[0]);
@@ -208,13 +285,13 @@ export class AssistanceSupportRepository {
       );
       if (!result.rows[0]) throw new Error('CONVERSATION_STATE_INVALID');
       await this.appendSystemMessageInTransaction(client, conversationId, `Yêu cầu nhân viên hỗ trợ: ${reason}`, 'support-requested');
-      await this.notifyWaitingInTransaction(client, conversationId, Number(result.rows[0].version));
+      await this.notifyWaitingInTransaction(client, [{ id: conversationId, version: Number(result.rows[0].version) }]);
       return mapConversation(result.rows[0]);
     });
   }
 
   async claimConversation(supportUserId: string, conversationId: string) {
-    return this.transaction(async (client) => {
+    return withTransaction(this.pool, async (client) => {
       const locked = await this.lockConversation(client, conversationId);
       const current = locked.rows[0] ? mapConversation(locked.rows[0]) : null;
       if (!current) throw new Error('CONVERSATION_NOT_FOUND');
@@ -246,7 +323,7 @@ export class AssistanceSupportRepository {
   }
 
   async heartbeat(supportUserId: string, conversationId: string, claimVersion: number) {
-    return this.transaction(async (client) => {
+    return withTransaction(this.pool, async (client) => {
       await this.lockConversation(client, conversationId);
       const result = await client.query<Record<string,unknown>>(`UPDATE conversations
         SET claim_expires_at=statement_timestamp()+interval '120 seconds'
@@ -258,20 +335,46 @@ export class AssistanceSupportRepository {
   }
 
   async requeueExpiredClaims(): Promise<number> {
-    return this.transaction(async (client) => {
-      const result=await client.query<{id:string;claim_version:string;version:number}>(`UPDATE conversations SET assigned_support_user_id=NULL,
-        claimed_at=NULL,claim_expires_at=NULL,status='WAITING_SUPPORT',version=version+1,updated_at=statement_timestamp()
-        WHERE status='SUPPORT_ACTIVE' AND (claim_expires_at IS NULL OR claim_expires_at<=statement_timestamp()) RETURNING id,claim_version,version`);
+    const deadline = performance.now() + expiredClaimDrainBudgetMs;
+    let total = 0;
+    for (let batch = 0; batch < maxExpiredClaimBatches; batch++) {
+      const count = await this.requeueExpiredClaimBatch();
+      total += count;
+      if (count < expiredClaimBatchSize || performance.now() >= deadline) break;
+    }
+    return total;
+  }
+
+  private async requeueExpiredClaimBatch(): Promise<number> {
+    return withTransaction(this.pool, async (client) => {
+      const result = await client.query<{ id: string; claim_version: string; version: number }>(
+        `WITH expired AS (
+          SELECT id FROM conversations
+          WHERE status='SUPPORT_ACTIVE' AND (claim_expires_at IS NULL OR claim_expires_at<=statement_timestamp())
+          ORDER BY claim_expires_at NULLS FIRST, id
+          LIMIT ${expiredClaimBatchSize} FOR UPDATE SKIP LOCKED
+        )
+        UPDATE conversations c SET assigned_support_user_id=NULL, claimed_at=NULL, claim_expires_at=NULL,
+          status='WAITING_SUPPORT', version=version+1, updated_at=statement_timestamp()
+        FROM expired WHERE c.id=expired.id RETURNING c.id, c.claim_version, c.version`,
+      );
+      if (!result.rows.length) return 0;
+      const users = await this.activeSupportStaff(client);
       for (const row of result.rows) {
-        await this.appendSystemMessageInTransaction(client,row.id,'Phiên hỗ trợ đã hết hạn. Hội thoại được trả về hàng đợi.',`expired:${row.claim_version}`);
-        await this.notifyWaitingInTransaction(client, row.id, row.version);
+        await this.appendSystemMessageInTransaction(
+          client,
+          row.id,
+          'Phiên hỗ trợ đã hết hạn. Hội thoại được trả về hàng đợi.',
+          `expired:${row.claim_version}`,
+        );
       }
+      await this.notifyWaitingInTransaction(client, result.rows, users);
       return result.rows.length;
     });
   }
 
   async releaseConversation(supportUserId: string, conversationId: string, claimVersion?: number) {
-    return this.transaction(async (client) => {
+    return withTransaction(this.pool, async (client) => {
       const locked = await this.lockConversation(client, conversationId);
       const current = locked.rows[0] ? mapConversation(locked.rows[0]) : null;
       if (!current) throw new Error('CONVERSATION_NOT_FOUND');
@@ -294,13 +397,13 @@ export class AssistanceSupportRepository {
       );
       if (!result.rows[0]) throw new Error('CONVERSATION_STATE_INVALID');
       await this.appendSystemMessageInTransaction(client, conversationId, 'Hội thoại được trả về hàng đợi. Đang chờ nhân viên tiếp tục hỗ trợ.', releaseEvent);
-      await this.notifyWaitingInTransaction(client, conversationId, Number(result.rows[0].version));
+      await this.notifyWaitingInTransaction(client, [{ id: conversationId, version: Number(result.rows[0].version) }]);
       return mapConversation(result.rows[0]);
     });
   }
 
   async closeConversation(actor: ConversationActor, conversationId: string, claimVersion?: number) {
-    return this.transaction(async (client) => {
+    return withTransaction(this.pool, async (client) => {
       const locked = await this.lockConversation(client, conversationId);
       if (!locked.rows[0]) throw new Error('CONVERSATION_CLOSE_NOT_ALLOWED');
       const current = mapConversation(locked.rows[0]);
@@ -333,7 +436,7 @@ export class AssistanceSupportRepository {
     conversationId: string;
     senderType: Extract<MessageSenderType, 'CUSTOMER' | 'SUPPORT'>;
   }) {
-    return this.transaction(async (client) => {
+    return withTransaction(this.pool, async (client) => {
       const locked = await this.lockConversation(client, input.conversationId);
       const conversation = locked.rows[0] ? mapConversation(locked.rows[0]) : null;
       if (!conversation) throw new Error('CONVERSATION_NOT_FOUND');
@@ -355,15 +458,11 @@ export class AssistanceSupportRepository {
         return mapMessage(previous);
       }
 
-      const sequence = await client.query<{ next_sequence: string }>(
-        `SELECT COALESCE(MAX(server_sequence), 0) + 1 AS next_sequence
-         FROM messages WHERE conversation_id = $1`,
-        [input.conversationId],
-      );
       const inserted = await client.query<Record<string, unknown>>(
         `INSERT INTO messages (conversation_id, sender_user_id, sender_type, client_message_id, server_sequence, content)
-         VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
-        [input.conversationId, input.actorUserId, input.senderType, input.clientMessageId, Number(sequence.rows[0]!.next_sequence), input.content],
+         SELECT $1, $2, $3, $4, ${nextMessageSequence}, $5
+         RETURNING *`,
+        [input.conversationId, input.actorUserId, input.senderType, input.clientMessageId, input.content],
       );
       await client.query(
         `UPDATE conversations SET last_message_at = now(), updated_at = now(),
@@ -383,15 +482,14 @@ export class AssistanceSupportRepository {
   }
 
   async appendAiMessage(input: { clientMessageId: string; conversationId: string; content: string; citedSourceIds: string[]; grounded: boolean;citationDetails?:CitationDetail[]; aiMetadata?: Partial<AdvisorAnswer> }) {
-    return this.transaction(async (client) => {
+    return withTransaction(this.pool, async (client) => {
       const locked = await client.query<{ status: string }>('SELECT status FROM conversations WHERE id = $1 FOR UPDATE', [input.conversationId]);
       if (!locked.rows[0]) throw new Error('CONVERSATION_NOT_FOUND');
       if (locked.rows[0].status === 'CLOSED') throw new Error('CONVERSATION_CLOSED');
       if (locked.rows[0].status !== 'AI_ACTIVE') throw new Error('CONVERSATION_STATE_INVALID');
       const result = await client.query<Record<string, unknown>>(
         `INSERT INTO messages (conversation_id, sender_type, client_message_id, server_sequence, content, grounded, sources, citation_details, ai_metadata)
-         SELECT $1, 'AI', $2, COALESCE(MAX(server_sequence), 0) + 1, $3, $4, $5::jsonb, $6::jsonb, $7::jsonb
-         FROM messages WHERE conversation_id = $1
+         SELECT $1, 'AI', $2, ${nextMessageSequence}, $3, $4, $5::jsonb, $6::jsonb, $7::jsonb
          ON CONFLICT (conversation_id, client_message_id) DO UPDATE SET content = messages.content
          RETURNING *`,
         [input.conversationId, input.clientMessageId, input.content, input.grounded, JSON.stringify(input.citedSourceIds),JSON.stringify(input.citationDetails??[]), JSON.stringify(input.aiMetadata ?? {})],
@@ -401,7 +499,7 @@ export class AssistanceSupportRepository {
   }
 
   async appendCustomerMessage(input: { clientMessageId: string; conversationId: string; customerUserId: string; content: string }) {
-    return this.transaction(async (client) => {
+    return withTransaction(this.pool, async (client) => {
       const locked = await client.query<Record<string, unknown>>(
         'SELECT * FROM conversations WHERE id = $1 FOR UPDATE',
         [input.conversationId],
@@ -424,15 +522,11 @@ export class AssistanceSupportRepository {
         return mapMessage(previous);
       }
 
-      const sequence = await client.query<{ next_sequence: string }>(
-        `SELECT COALESCE(MAX(server_sequence), 0) + 1 AS next_sequence
-         FROM messages WHERE conversation_id = $1`,
-        [input.conversationId],
-      );
       const inserted = await client.query<Record<string, unknown>>(
         `INSERT INTO messages (conversation_id, sender_user_id, sender_type, client_message_id, server_sequence, content)
-         VALUES ($1, $2, 'CUSTOMER', $3, $4, $5) RETURNING *`,
-        [input.conversationId, input.customerUserId, input.clientMessageId, Number(sequence.rows[0]!.next_sequence), input.content],
+         SELECT $1, $2, 'CUSTOMER', $3, ${nextMessageSequence}, $4
+         RETURNING *`,
+        [input.conversationId, input.customerUserId, input.clientMessageId, input.content],
       );
       await client.query(
         `UPDATE conversations SET last_message_at = now(), updated_at = now(),
@@ -451,37 +545,33 @@ export class AssistanceSupportRepository {
       'SELECT *, claim_expires_at>clock_timestamp() AS claim_valid FROM conversations WHERE id=$1', [conversationId]);
   }
 
-  private async notifyWaitingInTransaction(client: PoolClient, conversationId: string, version: number) {
-    const users = await client.query<{ id: string }>("SELECT id FROM users WHERE role='SUPPORT_STAFF' AND status='ACTIVE'");
-    for (const user of users.rows) await this.notifications.enqueueInTransaction(client, {
-      channel: 'IN_APP', type: 'SUPPORT_REQUESTED', title: 'Hội thoại cần hỗ trợ',
-      content: 'Có một hội thoại đang chờ hỗ trợ.', data: { conversationId },
-      eventKey: `conversation:${conversationId}:waiting-support:${version}`, userId: user.id,
-    });
+  private async activeSupportStaff(client: PoolClient) {
+    const result = await client.query<{ id: string }>("SELECT id FROM users WHERE role='SUPPORT_STAFF' AND status='ACTIVE'");
+    return result.rows;
+  }
+
+  private async notifyWaitingInTransaction(
+    client: PoolClient,
+    conversations: { id: string; version: number }[],
+    staff?: { id: string }[],
+  ) {
+    const users = staff ?? await this.activeSupportStaff(client);
+    await this.notifications.enqueueInboxBatchInTransaction(client, conversations.flatMap(({ id, version }) =>
+      users.map((user) => ({
+        type: 'SUPPORT_REQUESTED', title: 'Hội thoại cần hỗ trợ',
+        content: 'Có một hội thoại đang chờ hỗ trợ.', data: { conversationId: id },
+        eventKey: `conversation:${id}:waiting-support:${version}`, userId: user.id,
+      })),
+    ));
   }
 
   private async appendSystemMessageInTransaction(client: PoolClient, conversationId: string, content: string, eventKey = content): Promise<void> {
     const clientMessageId = stableEventUuid(`${conversationId}:${eventKey}`);
     await client.query(
       `INSERT INTO messages (conversation_id, sender_type, client_message_id, server_sequence, content)
-       VALUES ($1, 'SYSTEM', $2, COALESCE((SELECT MAX(server_sequence) + 1 FROM messages WHERE conversation_id = $1), 1), $3)
+       SELECT $1, 'SYSTEM', $2, ${nextMessageSequence}, $3
        ON CONFLICT (conversation_id, client_message_id) DO NOTHING`,
       [conversationId, clientMessageId, content],
     );
-  }
-
-  private async transaction<T>(work: (client: PoolClient) => Promise<T>): Promise<T> {
-    const client = await this.pool.connect();
-    try {
-      await client.query('BEGIN');
-      const result = await work(client);
-      await client.query('COMMIT');
-      return result;
-    } catch (error) {
-      await client.query('ROLLBACK');
-      throw error;
-    } finally {
-      client.release();
-    }
   }
 }

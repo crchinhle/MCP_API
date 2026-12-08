@@ -428,6 +428,20 @@ export type ProfileDto = {
   organizationName?: string;
 };
 
+export type PublicIdentityUserDto = {
+  id: string;
+  email: string;
+  displayName: string;
+  role: 'SYSTEM_ADMIN' | 'PROVIDER_ADMIN' | 'CUSTOMER' | 'SUPPORT_STAFF';
+  status: 'PENDING_EMAIL_VERIFICATION' | 'ACTIVE' | 'LOCKED' | 'DISABLED';
+  sessionVersion: number;
+  customerType: 'INDIVIDUAL' | 'STUDENT' | 'BUSINESS';
+  emailVerifiedAt: string | null;
+  phone: string | null;
+  address: string | null;
+  organizationName: string | null;
+};
+
 export type NotificationTargetDto = {
   kind: 'LICENSE' | 'ORDER' | 'CONVERSATION' | 'PAYMENT' | 'SYSTEM';
   id: string | null;
@@ -475,6 +489,105 @@ export type OperationsHealthDto = {
   workers: WorkerLivenessDto;
   conversations: AssistanceBacklogDto;
   notifications: NotificationBacklogDto;
+};
+
+export type AdminOverviewInvitationCountsDto = {
+  PENDING: number;
+  EXPIRED: number;
+  ACCEPTED: number;
+};
+
+export type AdminOverviewCountsDto = {
+  totalUsers: number;
+  activeProviderAdmins: number;
+  publishedDocuments: number;
+  pendingDocuments: number;
+  openPaymentReviews: number;
+  invitations: AdminOverviewInvitationCountsDto;
+};
+
+export type ProviderStatisticsSummaryDto = {
+  revenueVnd: number;
+  paidOrders: number;
+  /**
+   * Average rounded to the nearest VND, or zero for an empty period
+   */
+  averageOrderVnd: number;
+  newCustomers: number;
+  activeLicenses: number;
+  discountTotalVnd: number;
+  pendingOrders: number;
+  cancelledOrders: number;
+};
+
+export type DailyStatisticsDto = {
+  date: string;
+  revenueVnd: number;
+  paidOrders: number;
+};
+
+export type TopProductDto = {
+  revenueVnd: number;
+  paidOrders: number;
+  productId: string;
+  productName: string;
+};
+
+export type TopPlanDto = {
+  revenueVnd: number;
+  paidOrders: number;
+  planId: string;
+  planName: string;
+};
+
+export type PromotionStatisticsDto = {
+  promotionId: string;
+  code: string;
+  usedCount: number;
+  discountTotalVnd: number;
+};
+
+export type ProviderStatisticsDto = {
+  summary: ProviderStatisticsSummaryDto;
+  daily: Array<DailyStatisticsDto>;
+  topProducts: Array<TopProductDto>;
+  topPlans: Array<TopPlanDto>;
+  promotions: Array<PromotionStatisticsDto>;
+};
+
+export type AdminStatisticsSummaryDto = {
+  revenueVnd: number;
+  paidOrders: number;
+  /**
+   * Average rounded to the nearest VND, or zero for an empty period
+   */
+  averageOrderVnd: number;
+  newCustomers: number;
+  activeLicenses: number;
+  discountTotalVnd: number;
+  newProviders: number;
+  activeProviders: number;
+};
+
+export type AdminDailyStatisticsDto = {
+  date: string;
+  revenueVnd: number;
+  paidOrders: number;
+  newCustomers: number;
+};
+
+export type TopProviderDto = {
+  revenueVnd: number;
+  paidOrders: number;
+  providerUserId: string;
+  providerName: string;
+};
+
+export type AdminStatisticsDto = {
+  summary: AdminStatisticsSummaryDto;
+  daily: Array<AdminDailyStatisticsDto>;
+  topProviders: Array<TopProviderDto>;
+  topProducts: Array<TopProductDto>;
 };
 
 export type AdminProductDto = {
@@ -920,6 +1033,7 @@ export type CreateOrderDto = {
   durationMonths?: 1 | 2 | 3 | 6 | 12;
   planId: string;
   targetLicenseId?: string;
+  promotionCode?: string;
 };
 
 export type PurchaseSnapshotDto = {
@@ -967,6 +1081,9 @@ export type OrderDto = {
   planNameSnapshot: string;
   planVersionSnapshot: number;
   priceVndSnapshot: number;
+  listPriceVnd: number;
+  discountVnd: number;
+  promotionCode: string | null;
   productId: string;
   productNameSnapshot: string;
   providerNameSnapshot: string;
@@ -1112,6 +1229,152 @@ export type PaymentReceiptDto = {
   providerNameSnapshot: string;
   providerTransactionReference?: string | null;
   transactionId: string;
+};
+
+export type PublicPromotionDto = {
+  code: string;
+  name: string;
+  description?: string | null;
+  discountType: 'PERCENT' | 'FIXED';
+  /**
+   * Percentage from 1 to 100 or VND for a fixed discount.
+   */
+  discountValue: number;
+  maxDiscountVnd?: number | null;
+  minOrderVnd?: number;
+  planId?: string | null;
+  appliesTo?: 'ALL' | 'NEW_PURCHASE' | 'RENEWAL';
+  endsAt?: string | null;
+};
+
+export type QuotePromotionDto = {
+  deviceQuantity?: number;
+  durationMonths?: 1 | 2 | 3 | 6 | 12;
+  planId: string;
+  targetLicenseId?: string;
+  code: string;
+};
+
+export type QuotedPromotionDto = {
+  name: string;
+  discountType: 'PERCENT' | 'FIXED';
+  /**
+   * Percentage from 1 to 100 or VND for a fixed discount.
+   */
+  discountValue: number;
+};
+
+export type PromotionQuoteDto = {
+  code: string;
+  listPriceVnd: number;
+  discountVnd: number;
+  payableVnd: number;
+  promotion: QuotedPromotionDto;
+};
+
+export type PromotionDto = {
+  code: string;
+  name: string;
+  description?: string | null;
+  discountType: 'PERCENT' | 'FIXED';
+  /**
+   * Percentage from 1 to 100 or VND for a fixed discount.
+   */
+  discountValue: number;
+  maxDiscountVnd?: number | null;
+  minOrderVnd?: number;
+  productId?: string | null;
+  planId?: string | null;
+  appliesTo?: 'ALL' | 'NEW_PURCHASE' | 'RENEWAL';
+  startsAt?: string;
+  endsAt?: string | null;
+  usageLimit?: number | null;
+  perCustomerLimit?: number | null;
+  isPublic?: boolean;
+  status?: 'ACTIVE' | 'PAUSED' | 'ARCHIVED';
+  id: string;
+  providerUserId: string;
+  createdAt: string;
+  updatedAt: string;
+  usedCount: number;
+  discountTotalVnd: number;
+};
+
+export type CreatePromotionDto = {
+  code: string;
+  name: string;
+  description?: string | null;
+  discountType: 'PERCENT' | 'FIXED';
+  /**
+   * Percentage from 1 to 100 or VND for a fixed discount.
+   */
+  discountValue: number;
+  maxDiscountVnd?: number | null;
+  minOrderVnd?: number;
+  productId?: string | null;
+  planId?: string | null;
+  appliesTo?: 'ALL' | 'NEW_PURCHASE' | 'RENEWAL';
+  startsAt?: string;
+  endsAt?: string | null;
+  usageLimit?: number | null;
+  perCustomerLimit?: number | null;
+  isPublic?: boolean;
+  status?: 'ACTIVE' | 'PAUSED' | 'ARCHIVED';
+};
+
+export type UpdatePromotionDto = {
+  code?: string;
+  name?: string;
+  description?: string | null;
+  discountType?: 'PERCENT' | 'FIXED';
+  /**
+   * Percentage from 1 to 100 or VND for a fixed discount.
+   */
+  discountValue?: number;
+  maxDiscountVnd?: number | null;
+  minOrderVnd?: number;
+  productId?: string | null;
+  planId?: string | null;
+  appliesTo?: 'ALL' | 'NEW_PURCHASE' | 'RENEWAL';
+  startsAt?: string;
+  endsAt?: string | null;
+  usageLimit?: number | null;
+  perCustomerLimit?: number | null;
+  isPublic?: boolean;
+  status?: 'ACTIVE' | 'PAUSED' | 'ARCHIVED';
+};
+
+export type AdminPromotionDto = {
+  code: string;
+  name: string;
+  description?: string | null;
+  discountType: 'PERCENT' | 'FIXED';
+  /**
+   * Percentage from 1 to 100 or VND for a fixed discount.
+   */
+  discountValue: number;
+  maxDiscountVnd?: number | null;
+  minOrderVnd?: number;
+  productId?: string | null;
+  planId?: string | null;
+  appliesTo?: 'ALL' | 'NEW_PURCHASE' | 'RENEWAL';
+  startsAt?: string;
+  endsAt?: string | null;
+  usageLimit?: number | null;
+  perCustomerLimit?: number | null;
+  isPublic?: boolean;
+  status?: 'ACTIVE' | 'PAUSED' | 'ARCHIVED';
+  id: string;
+  providerUserId: string;
+  createdAt: string;
+  updatedAt: string;
+  usedCount: number;
+  discountTotalVnd: number;
+  providerName: string;
+};
+
+export type UpdatePromotionStatusDto = {
+  status: 'ACTIVE' | 'PAUSED';
 };
 
 export type UpdateDeviceMetadataDto = {
@@ -1373,7 +1636,10 @@ export type HealthControllerReadyResponse =
 export type AssistanceSupportControllerListData = {
   body?: never;
   path?: never;
-  query?: never;
+  query?: {
+    limit?: number;
+    cursor?: string;
+  };
   url: '/api/v1/conversations';
 };
 
@@ -1401,7 +1667,10 @@ export type AssistanceSupportControllerCreateResponse =
 export type AssistanceSupportControllerQueueData = {
   body?: never;
   path?: never;
-  query?: never;
+  query?: {
+    limit?: number;
+    cursor?: string;
+  };
   url: '/api/v1/conversations/queue';
 };
 
@@ -1433,7 +1702,10 @@ export type AssistanceSupportControllerMessagesData = {
   path: {
     conversationId: string;
   };
-  query?: never;
+  query?: {
+    limit?: number;
+    cursor?: string;
+  };
   url: '/api/v1/conversations/{conversationId}/messages';
 };
 
@@ -1606,7 +1878,10 @@ export type KnowledgeControllerChunkResponse =
 export type KnowledgeControllerListData = {
   body?: never;
   path?: never;
-  query?: never;
+  query?: {
+    limit?: number;
+    cursor?: string;
+  };
   url: '/api/v1/knowledge/documents';
 };
 
@@ -1744,7 +2019,10 @@ export type PublicAssistantControllerAskResponse =
 export type IdentityControllerListProviderInvitationsData = {
   body?: never;
   path?: never;
-  query?: never;
+  query?: {
+    limit?: number;
+    cursor?: string;
+  };
   url: '/api/v1/auth/provider-invitations';
 };
 
@@ -2017,15 +2295,20 @@ export type IdentityControllerDisableResponses = {
 export type IdentityControllerListUsersData = {
   body?: never;
   path?: never;
-  query: {
-    q: string;
+  query?: {
+    limit?: number;
+    cursor?: string;
+    q?: string;
   };
   url: '/api/v1/auth/users';
 };
 
 export type IdentityControllerListUsersResponses = {
-  200: unknown;
+  200: Array<PublicIdentityUserDto>;
 };
+
+export type IdentityControllerListUsersResponse =
+  IdentityControllerListUsersResponses[keyof IdentityControllerListUsersResponses];
 
 export type IdentityControllerUserDetailData = {
   body?: never;
@@ -2121,6 +2404,86 @@ export type OperationsHealthControllerAssistanceResponses = {
 
 export type OperationsHealthControllerAssistanceResponse =
   OperationsHealthControllerAssistanceResponses[keyof OperationsHealthControllerAssistanceResponses];
+
+export type AdminOverviewControllerCountsData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: '/api/v1/admin/overview-counts';
+};
+
+export type AdminOverviewControllerCountsErrors = {
+  403: unknown;
+};
+
+export type AdminOverviewControllerCountsResponses = {
+  200: AdminOverviewCountsDto;
+};
+
+export type AdminOverviewControllerCountsResponse =
+  AdminOverviewControllerCountsResponses[keyof AdminOverviewControllerCountsResponses];
+
+export type StatisticsControllerProviderData = {
+  body?: never;
+  path?: never;
+  query?: {
+    /**
+     * Inclusive Vietnam date, defaults to 29 days before to
+     */
+    from?: string;
+    /**
+     * Inclusive Vietnam date, defaults to today
+     */
+    to?: string;
+  };
+  url: '/api/v1/provider/statistics';
+};
+
+export type StatisticsControllerProviderErrors = {
+  /**
+   * INVALID_RANGE. Expected an inclusive range of at most 366 days.
+   */
+  400: unknown;
+  403: unknown;
+};
+
+export type StatisticsControllerProviderResponses = {
+  200: ProviderStatisticsDto;
+};
+
+export type StatisticsControllerProviderResponse =
+  StatisticsControllerProviderResponses[keyof StatisticsControllerProviderResponses];
+
+export type StatisticsControllerAdminData = {
+  body?: never;
+  path?: never;
+  query?: {
+    /**
+     * Inclusive Vietnam date, defaults to 29 days before to
+     */
+    from?: string;
+    /**
+     * Inclusive Vietnam date, defaults to today
+     */
+    to?: string;
+  };
+  url: '/api/v1/admin/statistics';
+};
+
+export type StatisticsControllerAdminErrors = {
+  /**
+   * INVALID_RANGE. Expected an inclusive range of at most 366 days.
+   */
+  400: unknown;
+  403: unknown;
+};
+
+export type StatisticsControllerAdminResponses = {
+  200: AdminStatisticsDto;
+};
+
+export type StatisticsControllerAdminResponse =
+  StatisticsControllerAdminResponses[keyof StatisticsControllerAdminResponses];
 
 export type CatalogControllerListAdminData = {
   body?: never;
@@ -2609,7 +2972,10 @@ export type BlockchainOperationsControllerRecoverDeadLetterResponse =
 export type LicenseControllerListData = {
   body?: never;
   path?: never;
-  query?: never;
+  query?: {
+    limit?: number;
+    cursor?: string;
+  };
   url: '/api/v1/licenses';
 };
 
@@ -2833,9 +3199,13 @@ export type ProviderIntegrationControllerStateResponse =
 export type ProviderIntegrationControllerListData = {
   body?: never;
   path?: never;
-  query: {
-    status: string;
-    page: string;
+  query?: {
+    /**
+     * Zero-based offset page when limit and cursor are omitted.
+     */
+    page?: number;
+    limit?: number;
+    cursor?: string;
   };
   url: '/api/v1/provider/license-deliveries';
 };
@@ -2863,9 +3233,13 @@ export type ProviderIntegrationControllerRetryResponses = {
 export type ProviderDeliveryOperationsControllerListData = {
   body?: never;
   path?: never;
-  query: {
-    status: string;
-    page: string;
+  query?: {
+    /**
+     * Zero-based offset page when limit and cursor are omitted.
+     */
+    page?: number;
+    limit?: number;
+    cursor?: string;
   };
   url: '/api/v1/operations/license-deliveries';
 };
@@ -2893,7 +3267,10 @@ export type ProviderDeliveryOperationsControllerRetryResponses = {
 export type CommerceControllerListData = {
   body?: never;
   path?: never;
-  query?: never;
+  query?: {
+    limit?: number;
+    cursor?: string;
+  };
   url: '/api/v1/orders';
 };
 
@@ -2912,6 +3289,10 @@ export type CommerceControllerCreateData = {
   path?: never;
   query?: never;
   url: '/api/v1/orders';
+};
+
+export type CommerceControllerCreateErrors = {
+  422: unknown;
 };
 
 export type CommerceControllerCreateResponses = {
@@ -3112,7 +3493,11 @@ export type PaymentControllerIngestResponse =
 export type PaymentControllerHistoryData = {
   body?: never;
   path?: never;
-  query?: never;
+  query?: {
+    orderId?: string;
+    limit?: number;
+    cursor?: string;
+  };
   url: '/api/v1/payments/history';
 };
 
@@ -3126,7 +3511,10 @@ export type PaymentControllerHistoryResponse =
 export type PaymentControllerReviewQueueData = {
   body?: never;
   path?: never;
-  query?: never;
+  query?: {
+    limit?: number;
+    cursor?: string;
+  };
   url: '/api/v1/payments/review';
 };
 
@@ -3181,6 +3569,137 @@ export type PaymentControllerGetReceiptResponses = {
 
 export type PaymentControllerGetReceiptResponse =
   PaymentControllerGetReceiptResponses[keyof PaymentControllerGetReceiptResponses];
+
+export type PromotionsControllerListPublicData = {
+  body?: never;
+  path: {
+    productId: string;
+  };
+  query?: never;
+  url: '/api/v1/products/{productId}/promotions';
+};
+
+export type PromotionsControllerListPublicResponses = {
+  200: Array<PublicPromotionDto>;
+};
+
+export type PromotionsControllerListPublicResponse =
+  PromotionsControllerListPublicResponses[keyof PromotionsControllerListPublicResponses];
+
+export type PromotionsControllerQuoteData = {
+  body: QuotePromotionDto;
+  path?: never;
+  query?: never;
+  url: '/api/v1/promotions/quote';
+};
+
+export type PromotionsControllerQuoteErrors = {
+  403: unknown;
+  422: unknown;
+};
+
+export type PromotionsControllerQuoteResponses = {
+  200: PromotionQuoteDto;
+};
+
+export type PromotionsControllerQuoteResponse =
+  PromotionsControllerQuoteResponses[keyof PromotionsControllerQuoteResponses];
+
+export type PromotionsControllerListProviderData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: '/api/v1/provider/promotions';
+};
+
+export type PromotionsControllerListProviderErrors = {
+  403: unknown;
+};
+
+export type PromotionsControllerListProviderResponses = {
+  200: Array<PromotionDto>;
+};
+
+export type PromotionsControllerListProviderResponse =
+  PromotionsControllerListProviderResponses[keyof PromotionsControllerListProviderResponses];
+
+export type PromotionsControllerCreateData = {
+  body: CreatePromotionDto;
+  path?: never;
+  query?: never;
+  url: '/api/v1/provider/promotions';
+};
+
+export type PromotionsControllerCreateErrors = {
+  403: unknown;
+};
+
+export type PromotionsControllerCreateResponses = {
+  201: PromotionDto;
+};
+
+export type PromotionsControllerCreateResponse =
+  PromotionsControllerCreateResponses[keyof PromotionsControllerCreateResponses];
+
+export type PromotionsControllerUpdateData = {
+  body: UpdatePromotionDto;
+  path: {
+    id: string;
+  };
+  query?: never;
+  url: '/api/v1/provider/promotions/{id}';
+};
+
+export type PromotionsControllerUpdateErrors = {
+  403: unknown;
+  404: unknown;
+};
+
+export type PromotionsControllerUpdateResponses = {
+  200: PromotionDto;
+};
+
+export type PromotionsControllerUpdateResponse =
+  PromotionsControllerUpdateResponses[keyof PromotionsControllerUpdateResponses];
+
+export type PromotionsControllerListAdminData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: '/api/v1/admin/promotions';
+};
+
+export type PromotionsControllerListAdminErrors = {
+  403: unknown;
+};
+
+export type PromotionsControllerListAdminResponses = {
+  200: Array<AdminPromotionDto>;
+};
+
+export type PromotionsControllerListAdminResponse =
+  PromotionsControllerListAdminResponses[keyof PromotionsControllerListAdminResponses];
+
+export type PromotionsControllerUpdateStatusData = {
+  body: UpdatePromotionStatusDto;
+  path: {
+    id: string;
+  };
+  query?: never;
+  url: '/api/v1/admin/promotions/{id}/status';
+};
+
+export type PromotionsControllerUpdateStatusErrors = {
+  403: unknown;
+  404: unknown;
+};
+
+export type PromotionsControllerUpdateStatusResponses = {
+  200: PromotionDto;
+};
+
+export type PromotionsControllerUpdateStatusResponse =
+  PromotionsControllerUpdateStatusResponses[keyof PromotionsControllerUpdateStatusResponses];
 
 export type LicensingControllerUpdateDeviceData = {
   body: UpdateDeviceMetadataDto;
@@ -3370,13 +3889,16 @@ export type LicensingControllerLifecycleHistoryData = {
   path: {
     licenseId: string;
   };
-  query?: never;
+  query?: {
+    limit?: number;
+    cursor?: string;
+  };
   url: '/api/v1/licenses/{licenseId}/lifecycle-history';
 };
 
 export type LicensingControllerLifecycleHistoryErrors = {
   /**
-   * The license ID is invalid.
+   * The license ID or pagination is invalid.
    */
   400: ApiErrorEnvelopeDto;
   401: ApiErrorEnvelopeDto;

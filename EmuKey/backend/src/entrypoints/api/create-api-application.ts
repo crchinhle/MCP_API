@@ -1,13 +1,15 @@
 import { ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { NestFactory } from '@nestjs/core';
+import { NestFactory, Reflector } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Logger } from 'nestjs-pino';
+import { Redis } from 'ioredis';
 import type { NextFunction, Request, Response } from 'express';
 import { randomUUID } from 'node:crypto';
 
 import { AppModule } from '../../app.module.js';
 import { ApiExceptionFilter } from '../../platform/http/api-exception.filter.js';
+import { GlobalRateLimit } from '../../platform/http/global-rate-limit.js';
 import { configureOpenApi } from '../../platform/http/openapi.js';
 
 export interface CreateApiApplicationOptions {
@@ -55,7 +57,16 @@ export async function createApiApplication(
   app.enableCors({
     credentials: true,
     origin: config.getOrThrow<string[]>('CORS_ORIGINS'),
+    exposedHeaders: ['X-Next-Cursor', 'Retry-After'],
   });
+  const rateLimit = new GlobalRateLimit(
+    app.get(Redis),
+    app.get(Reflector),
+    config.getOrThrow<number>('GLOBAL_RATE_LIMIT_PER_IP_PER_MINUTE'),
+    config.getOrThrow<number>('GLOBAL_RATE_LIMIT_PER_USER_PER_MINUTE'),
+  );
+  app.useGlobalGuards(rateLimit);
+  app.useGlobalInterceptors(rateLimit);
   app.useGlobalPipes(
     new ValidationPipe({
       forbidNonWhitelisted: true,
@@ -67,6 +78,5 @@ export async function createApiApplication(
 
   configureOpenApi(app);
 
-  app.enableShutdownHooks();
   return app;
 }

@@ -20,6 +20,7 @@ export interface PaymentRetryInput {
     readonly expiresAt: Date;
   }[];
   readonly hasUncertainTransaction: boolean;
+  readonly hasBlockingAttempt?: boolean;
   readonly hasOpenReview?: boolean;
 }
 
@@ -27,7 +28,7 @@ export function evaluatePaymentRetry(input: PaymentRetryInput): PaymentRetryDeci
   if (input.orderStatus !== 'WAITING_PAYMENT' || input.paymentDueAt <= input.now) {
     return { allowed: false, canResume: false, reason: 'ORDER_NOT_PAYABLE', customerNextAction: input.orderStatus === 'PAYMENT_ACCEPTED' ? 'VIEW_LICENSE' : input.orderStatus === 'WAITING_SERVICE_TERMS_ACCEPTANCE' ? 'WAIT' : 'CREATE_NEW_ORDER' };
   }
-  if (input.hasUncertainTransaction || input.attempts.some((attempt) =>
+  if (input.hasUncertainTransaction || input.hasBlockingAttempt || input.attempts.some((attempt) =>
     !['PENDING', 'FAILED', 'EXPIRED'].includes(attempt.status))) {
     return { allowed: false, canResume: false, reason: 'PAYMENT_REVIEW', customerNextAction: input.hasOpenReview ? 'WAIT' : 'CONTACT_SUPPORT' };
   }

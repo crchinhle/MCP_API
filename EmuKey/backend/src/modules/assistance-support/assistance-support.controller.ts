@@ -1,6 +1,8 @@
-import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Query, Res, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiCreatedResponse, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 
+import type { Response } from 'express';
+import { ApiCursorPagination, parsePagination, setNextCursorHeader } from '../../platform/http/cursor-pagination.js';
 import { CurrentUser, Roles } from '../identity-access/security.decorators.js';
 import { AuthGuard, RolesGuard } from '../identity-access/security.guards.js';
 import type { AuthPrincipal } from '../identity-access/identity.types.js';
@@ -17,13 +19,29 @@ export class AssistanceSupportController {
 
   @Get()
   @Roles('CUSTOMER', 'SUPPORT_STAFF', 'SYSTEM_ADMIN')
-  @ApiOkResponse({ type: ConversationDto, isArray: true })
-  list(@CurrentUser() actor: AuthPrincipal) { return this.service.list(actor); }
+  @ApiCursorPagination({ type: ConversationDto, isArray: true })
+  async list(
+    @CurrentUser() actor: AuthPrincipal,
+    @Query() query: { limit?: unknown; cursor?: unknown },
+    @Res({ passthrough: true }) response: Response,
+  ) {
+    const page = await this.service.listPage(actor, parsePagination(query));
+    setNextCursorHeader(response, page.nextCursor);
+    return page.items;
+  }
 
   @Get('queue')
   @Roles('SUPPORT_STAFF', 'SYSTEM_ADMIN')
-  @ApiOkResponse({ type: ConversationDto, isArray: true })
-  queue(@CurrentUser() actor: AuthPrincipal) { return this.service.queue(actor); }
+  @ApiCursorPagination({ type: ConversationDto, isArray: true })
+  async queue(
+    @CurrentUser() actor: AuthPrincipal,
+    @Query() query: { limit?: unknown; cursor?: unknown },
+    @Res({ passthrough: true }) response: Response,
+  ) {
+    const page = await this.service.queuePage(actor, parsePagination(query));
+    setNextCursorHeader(response, page.nextCursor);
+    return page.items;
+  }
 
   @Post()
   @Roles('CUSTOMER')
@@ -42,8 +60,17 @@ export class AssistanceSupportController {
 
   @Get(':conversationId/messages')
   @Roles('CUSTOMER', 'SUPPORT_STAFF', 'SYSTEM_ADMIN')
-  @ApiOkResponse({ type: MessageDto, isArray: true })
-  messages(@CurrentUser() actor: AuthPrincipal, @Param('conversationId', ParseUUIDPipe) conversationId: string) { return this.service.listMessages(actor, conversationId); }
+  @ApiCursorPagination({ type: MessageDto, isArray: true })
+  async messages(
+    @CurrentUser() actor: AuthPrincipal,
+    @Param('conversationId', ParseUUIDPipe) conversationId: string,
+    @Query() query: { limit?: unknown; cursor?: unknown },
+    @Res({ passthrough: true }) response: Response,
+  ) {
+    const page = await this.service.listMessagesPage(actor, conversationId, parsePagination(query));
+    setNextCursorHeader(response, page.nextCursor);
+    return page.items;
+  }
 
   @Post(':conversationId/ai-ask')
   @HttpCode(200)

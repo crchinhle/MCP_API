@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 
 import { useCustomerSession } from '../../../../EmuKey/mobile/src/application/auth/useCustomerSession';
-import { listOrders, listLicenses, listPaymentHistory } from '../../../../EmuKey/mobile/src/infrastructure/api/client';
+import { listOrdersPage, listLicenses, listPaymentHistory } from '../../../../EmuKey/mobile/src/infrastructure/api/client';
 import type { PaymentHistoryDto } from '../../../../EmuKey/mobile/src/infrastructure/api/generated';
 import { OrdersScreen } from '../../../../EmuKey/mobile/src/presentation/screens/orders/OrdersScreen';
 import { PaymentHistoryScreen } from '../../../../EmuKey/mobile/src/presentation/screens/orders/PaymentHistoryScreen';
@@ -17,6 +17,7 @@ jest.mock('../../../../EmuKey/mobile/src/infrastructure/api/client', () => {
   return {
     MobileApiError: actual.MobileApiError,
     listOrders: jest.fn(),
+    listOrdersPage: jest.fn(),
     listLicenses: jest.fn(),
     listPaymentHistory: jest.fn(),
     listNotifications: jest.fn().mockResolvedValue([]),
@@ -62,7 +63,7 @@ describe('Mobile customer payment history', () => {
     jest.mocked(useCustomerSession).mockReturnValue({
       user: { id: 'customer-1', email: 'c1@example.com', displayName: 'C1', role: 'CUSTOMER', status: 'ACTIVE' },
     } as ReturnType<typeof useCustomerSession>);
-    jest.mocked(listOrders).mockResolvedValue([]);
+    jest.mocked(listOrdersPage).mockResolvedValue({ items: [], nextCursor: null });
     jest.mocked(listLicenses).mockResolvedValue([]);
   });
 

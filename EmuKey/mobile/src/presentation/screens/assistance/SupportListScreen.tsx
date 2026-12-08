@@ -1,11 +1,14 @@
+import { memo, useCallback } from 'react';
 import { FlatList, RefreshControl, StyleSheet } from 'react-native';
 
 import {
   conversationContextLabels,
   conversationStatusLabels,
+  conversationStatusTone,
   useSupportRequests,
 } from '../../../application/assistance/useSupportRequests';
 import { useSafeFocusRefresh } from '../../../application/navigation/useSafeFocusRefresh';
+import type { MobileConversation } from '../../../infrastructure/api/client';
 import { AppHeader } from '../../components/layout/AppHeader';
 import { Screen } from '../../components/layout/Screen';
 import { AppButton } from '../../components/ui/AppButton';
@@ -13,14 +16,40 @@ import { AppText } from '../../components/ui/AppText';
 import { FeedbackState } from '../../components/ui/FeedbackState';
 import { StatusBadge } from '../../components/ui/StatusBadge';
 import { SurfaceCard } from '../../components/ui/SurfaceCard';
-import { colors, spacing, type SemanticTone } from '../../theme/tokens';
+import { colors, spacing } from '../../theme/tokens';
 
-function statusTone(status: string): SemanticTone {
-  if (status === 'CLOSED') return 'neutral';
-  if (status === 'SUPPORT_ACTIVE') return 'success';
-  if (status === 'WAITING_SUPPORT') return 'warning';
-  return 'info';
-}
+const SupportConversationCard = memo(function SupportConversationCard({
+  item,
+  onOpenThread,
+}: {
+  readonly item: MobileConversation;
+  readonly onOpenThread: (conversationId: string) => void;
+}) {
+  const title =
+    typeof item.title === 'string' && item.title.trim()
+      ? item.title
+      : 'Hội thoại hỗ trợ';
+  const contextLabel =
+    conversationContextLabels[item.contextType] ?? item.contextType;
+  const statusLabel =
+    conversationStatusLabels[item.status] ?? item.status;
+
+  return (
+    <SurfaceCard
+      accessibilityLabel={`${title} · ${contextLabel} · ${statusLabel}`}
+      onPress={() => onOpenThread(item.id)}
+    >
+      <AppText variant="cardTitle">{title}</AppText>
+      <AppText tone="secondary" variant="secondary">
+        Chủ đề: {contextLabel}
+      </AppText>
+      <StatusBadge
+        label={statusLabel}
+        tone={conversationStatusTone(item.status)}
+      />
+    </SurfaceCard>
+  );
+});
 
 export interface SupportListScreenProps {
   readonly onBack?: () => void;
@@ -38,6 +67,13 @@ export function SupportListScreen({
   useSafeFocusRefresh(() => {
     void refresh();
   });
+
+  const renderConversationItem = useCallback(
+    ({ item }: { item: MobileConversation }) => (
+      <SupportConversationCard item={item} onOpenThread={onOpenThread} />
+    ),
+    [onOpenThread],
+  );
 
   return (
     <Screen
@@ -90,32 +126,7 @@ export function SupportListScreen({
               tintColor={colors.primary}
             />
           }
-          renderItem={({ item }) => {
-            const title =
-              typeof item.title === 'string' && item.title.trim()
-                ? item.title
-                : 'Hội thoại hỗ trợ';
-            const contextLabel =
-              conversationContextLabels[item.contextType] ?? item.contextType;
-            const statusLabel =
-              conversationStatusLabels[item.status] ?? item.status;
-
-            return (
-              <SurfaceCard
-                accessibilityLabel={`${title} · ${contextLabel} · ${statusLabel}`}
-                onPress={() => onOpenThread(item.id)}
-              >
-                <AppText variant="cardTitle">{title}</AppText>
-                <AppText tone="secondary" variant="secondary">
-                  Chủ đề: {contextLabel}
-                </AppText>
-                <StatusBadge
-                  label={statusLabel}
-                  tone={statusTone(item.status)}
-                />
-              </SurfaceCard>
-            );
-          }}
+          renderItem={renderConversationItem}
         />
       )}
     </Screen>

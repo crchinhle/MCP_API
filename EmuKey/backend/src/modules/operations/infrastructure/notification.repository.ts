@@ -1,8 +1,11 @@
-import type { NotificationWriter } from '../application/notification-writer.js';
 import { randomUUID } from 'node:crypto';
+import { BadRequestException } from '@nestjs/common';
+import { cursorTimestampKey } from '../../../platform/http/cursor-pagination.js';
 import { Pool, type PoolClient } from 'pg';
 
-import type { NotificationCreateInput, NotificationRecord } from '../application/notification.service.js';
+import type { InboxNotificationWriter, NotificationCreateInput, NotificationRecord } from '../application/notification.service.js';
+import { withTransaction } from '../../../platform/database/with-transaction.js';
+import { insertNotificationsBatch, type NotificationInsert } from './notification-batch-writer.js';
 import { mapNotification } from '../presentation/notification.dto.js';
 
 interface NotificationRow {
@@ -16,28 +19,58 @@ interface NotificationRow {
   data: unknown;
 }
 
-export class NotificationRepository implements NotificationWriter {
+const uuidPattern = '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$';
+const chainEventId = "n.data->>'chainEventId'";
+const licenseId = "n.data->>'licenseId'";
+const notificationIsCurrent = `
+  (n.type = 'LICENSE_STATUS_RECHECK' OR NOT (n.data ? 'chainEventId') OR EXISTS (
+    SELECT 1 FROM chain_events ce
+    WHERE ce.id = CASE WHEN ${chainEventId} ~* '${uuidPattern}' THEN (${chainEventId})::uuid END
+      AND ce.finality_status = 'CONFIRMED' AND ce.block_hash = n.data->>'canonicalBlockHash'
+      AND ce.reorg_count::text = n.data->>'reorgCount'))
+  AND (n.type <> 'LICENSE_EXPIRING' OR EXISTS (
+    SELECT 1 FROM licenses l JOIN chain_events ce ON ce.id = l.last_applied_chain_event_id
+    WHERE l.id = CASE WHEN ${licenseId} ~* '${uuidPattern}' THEN (${licenseId})::uuid END
+      AND l.status = 'ACTIVE' AND ce.finality_status = 'CONFIRMED'
+      AND l.expires_at > statement_timestamp() AND l.expires_at = (n.data->>'expiresAt')::timestamptz))`;
+const tokenIsCurrent = `t.status='ACTIVE' AND t.provider='FCM'
+  AND t.user_id=n.user_id AND t.generation=d.token_generation`;
+const deliveryTargetIsCurrent = `d.channel='EMAIL' OR (${tokenIsCurrent})`;
+
+// The changed-token CTE supplies the new generation in the same statement as
+// cancellation. Another registration cannot race between those writes.
+const cancelChangedTokenDeliveries = `
+  UPDATE notification_deliveries d SET delivery_status='CANCELLED',
+    lease_owner=NULL, lease_expires_at=NULL, next_attempt_at=NULL, updated_at=now()
+  FROM changed t, notifications n
+  WHERE d.push_token_id = t.id AND d.notification_id = n.id
+    AND d.delivery_status IN ('PENDING', 'RETRYABLE_FAILED')
+    AND NOT (${tokenIsCurrent})`;
+
+interface SweepCursor { created_at: string; id: string }
+
+export class NotificationRepository implements InboxNotificationWriter {
   constructor(private readonly pool: Pool) {}
 
   async invalidateChainEventInTransaction(client: PoolClient, eventId: string): Promise<void> {
     await client.query(`UPDATE notifications SET inbox_visible=false,updated_at=statement_timestamp()
-      WHERE data->>'chainEventId'=$1 AND type<>'LICENSE_STATUS_RECHECK'`, [eventId]);
+      WHERE type <> 'LICENSE_STATUS_RECHECK' AND data->>'chainEventId' = $1`, [eventId]);
     await client.query(`UPDATE notification_deliveries d SET delivery_status='CANCELLED',lease_owner=NULL,
       lease_expires_at=NULL,next_attempt_at=NULL,updated_at=statement_timestamp()
-      FROM notifications n WHERE d.notification_id=n.id AND n.data->>'chainEventId'=$1
-      AND n.type<>'LICENSE_STATUS_RECHECK' AND d.delivery_status IN ('PENDING','RETRYABLE_FAILED')`, [eventId]);
+      FROM notifications n WHERE d.notification_id=n.id AND n.type <> 'LICENSE_STATUS_RECHECK'
+      AND n.data->>'chainEventId' = $1 AND d.delivery_status IN ('PENDING','RETRYABLE_FAILED')`, [eventId]);
   }
 
   async invalidateLicenseRemindersInTransaction(client: PoolClient, licenseId: string): Promise<void> {
     await client.query(`UPDATE notifications n SET inbox_visible=false,updated_at=statement_timestamp()
-      WHERE n.type='LICENSE_EXPIRING' AND n.data->>'licenseId'=$1 AND NOT EXISTS(
+      WHERE n.type = 'LICENSE_EXPIRING' AND n.data->>'licenseId' = $1 AND NOT EXISTS(
         SELECT 1 FROM licenses l JOIN chain_events ce ON ce.id=l.last_applied_chain_event_id
         WHERE l.id=$1::uuid AND l.status='ACTIVE' AND ce.finality_status='CONFIRMED'
         AND l.expires_at>statement_timestamp() AND l.expires_at=(n.data->>'expiresAt')::timestamptz)`, [licenseId]);
     await client.query(`UPDATE notification_deliveries d SET delivery_status='CANCELLED',lease_owner=NULL,
       lease_expires_at=NULL,next_attempt_at=NULL,updated_at=statement_timestamp()
-      FROM notifications n WHERE d.notification_id=n.id AND n.type='LICENSE_EXPIRING'
-      AND n.data->>'licenseId'=$1 AND NOT n.inbox_visible AND d.delivery_status IN ('PENDING','RETRYABLE_FAILED')`, [licenseId]);
+      FROM notifications n WHERE d.notification_id=n.id AND n.type = 'LICENSE_EXPIRING'
+      AND n.data->>'licenseId' = $1 AND NOT n.inbox_visible AND d.delivery_status IN ('PENDING','RETRYABLE_FAILED')`, [licenseId]);
   }
 
   async find(userId:string,id:string) {
@@ -72,36 +105,83 @@ export class NotificationRepository implements NotificationWriter {
     return notification;
   }
 
-  async create(input: NotificationCreateInput): Promise<NotificationRecord> {
-    const client = await this.pool.connect();
-    try {
-      await client.query('BEGIN');
-      const result = await this.enqueueInTransaction(client, input);
-      await client.query('COMMIT');
-      return result;
-    } catch (error) { await client.query('ROLLBACK'); throw error; }
-    finally { client.release(); }
+  async enqueueInboxBatchInTransaction(
+    client: PoolClient,
+    inputs: Array<Omit<NotificationCreateInput, 'channel'>>,
+  ): Promise<void> {
+    if (!inputs.length) return;
+    const lockKey = (userId: string, eventKey: string) => `notification:${userId}:${eventKey}`;
+    const pending = new Map<string, NotificationInsert>();
+    for (const input of inputs) {
+      const key = lockKey(input.userId, input.eventKey);
+      if (!pending.has(key)) pending.set(key, { ...input, inboxVisible: true });
+    }
+    const rows = [...pending.values()];
+    // Share the single-writer locks, then read committed events in a new statement.
+    await client.query(
+      `SELECT pg_advisory_xact_lock(lock_id)
+       FROM (SELECT DISTINCT hashtextextended(key, 0) AS lock_id FROM unnest($1::text[]) AS keys(key)) locks
+       ORDER BY lock_id`,
+      [[...pending.keys()]],
+    );
+    const existing = await client.query<{ id: string; user_id: string; event_key: string; inbox_visible: boolean }>(
+      `SELECT n.id, n.user_id, n.event_key, n.inbox_visible
+       FROM unnest($1::uuid[], $2::text[]) AS keys(user_id, event_key)
+       JOIN notifications n USING (user_id, event_key)`,
+      [rows.map((row) => row.userId), rows.map((row) => row.eventKey)],
+    );
+    const restoreIds: string[] = [];
+    for (const row of existing.rows) {
+      const key = lockKey(row.user_id, row.event_key);
+      if (!row.inbox_visible && pending.get(key)?.type === 'LICENSE_EXPIRING') restoreIds.push(row.id);
+      pending.delete(key);
+    }
+    if (restoreIds.length) {
+      await client.query(
+        `UPDATE notifications SET inbox_visible = true, updated_at = statement_timestamp()
+         WHERE id = ANY($1::uuid[]) AND NOT inbox_visible`,
+        [restoreIds],
+      );
+    }
+    const inserted = await insertNotificationsBatch(client, [...pending.values()]);
+    if (inserted.length) {
+      await client.query(
+        `INSERT INTO notification_deliveries (notification_id, channel, push_token_id, token_generation, destination_key)
+         SELECT n.id, 'PUSH', t.id, t.generation, t.id::text || ':' || t.generation
+         FROM unnest($1::uuid[], $2::uuid[]) AS n(id, user_id)
+         JOIN mobile_push_tokens t USING (user_id)
+         WHERE t.status = 'ACTIVE' AND t.provider = 'FCM'`,
+        [inserted.map((row) => row.id), inserted.map((row) => row.userId)],
+      );
+    }
+  }
+
+  create(input: NotificationCreateInput): Promise<NotificationRecord> {
+    return withTransaction(this.pool, (client) => this.enqueueInTransaction(client, input));
   }
 
   async list(userId: string, options: { cursor?: string; limit: number }): Promise<{ items: ReturnType<typeof mapNotification>[]; nextCursor: string | null; unreadCount: number }> {
     const values: unknown[] = [userId];
     let cursorClause = '';
     if (options.cursor) {
-      let decoded: { createdAt?: unknown; id?: unknown };
+      const invalid = () => new BadRequestException({ code: 'INVALID_PAGINATION' });
+      let decoded: { createdAt?: unknown; id?: unknown } | null;
       try {
-        decoded = JSON.parse(Buffer.from(options.cursor, 'base64url').toString('utf8')) as { createdAt?: unknown; id?: unknown };
+        decoded = JSON.parse(Buffer.from(options.cursor, 'base64url').toString('utf8')) as typeof decoded;
       } catch {
-        throw new Error('INVALID_NOTIFICATION_CURSOR');
+        throw invalid();
       }
-      if (typeof decoded.createdAt !== 'string' || typeof decoded.id !== 'string' ||
-          !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}(?:\d{3})?Z$/.test(decoded.createdAt) ||
-          !Number.isFinite(Date.parse(decoded.createdAt)) ||
-          new Date(decoded.createdAt).toISOString() !== decoded.createdAt.replace(/(\.\d{3})\d{3}Z$/, '$1Z') ||
-          !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(decoded.id)) throw new Error('INVALID_NOTIFICATION_CURSOR');
-      values.push(decoded.createdAt, decoded.id);
+      if (typeof decoded?.createdAt !== 'string' || typeof decoded.id !== 'string' ||
+          !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(decoded.id)) {
+        throw invalid();
+      }
+
       // Old cursors stored JS milliseconds. Recover their exact timestamp from
       // the owned row; new cursors carry PostgreSQL microseconds themselves.
-      const timestamp = /\.\d{3}Z$/.test(decoded.createdAt)
+      const legacy = /\.\d{3}Z$/.test(decoded.createdAt);
+      const key = legacy ? `${decoded.createdAt.slice(0, -1)}000Z` : decoded.createdAt;
+      values.push(cursorTimestampKey({ k: key, id: decoded.id }), decoded.id);
+      const timestamp = legacy
         ? "COALESCE((SELECT cursor_row.created_at FROM notifications cursor_row WHERE cursor_row.id=$3::uuid AND cursor_row.user_id=$1), $2::timestamptz)"
         : '$2::timestamptz';
       cursorClause = ` AND (created_at, id) < (${timestamp}, $3::uuid)`;
@@ -120,8 +200,12 @@ export class NotificationRepository implements NotificationWriter {
     const nextCursor = hasMore && last
       ? Buffer.from(JSON.stringify({ createdAt: String(last.cursor_created_at), id: String(last.id) })).toString('base64url')
       : null;
+    // Keep the first-page count exact and bound the count on continuation pages.
     const count = await this.pool.query<{ unread_count: string }>(
-      'SELECT count(*) AS unread_count FROM notifications WHERE user_id=$1 AND inbox_visible AND read_at IS NULL', [userId],
+      `SELECT count(*) AS unread_count FROM (
+        SELECT 1 FROM notifications WHERE user_id=$1 AND inbox_visible AND read_at IS NULL
+        ${options.cursor ? 'LIMIT 1000' : ''}
+      ) unread`, [userId],
     );
     return { items: rows.map(mapNotification), nextCursor, unreadCount: Number(count.rows[0]?.unread_count ?? 0) };
   }
@@ -137,32 +221,36 @@ export class NotificationRepository implements NotificationWriter {
 
   async registerPushToken(userId: string, token: string, provider: 'FCM' | 'EXPO') {
     const result = await this.pool.query<NotificationRecord>(
-      `INSERT INTO mobile_push_tokens (user_id, token, provider, status, last_seen_at, invalidated_at)
+      `WITH changed AS (INSERT INTO mobile_push_tokens (user_id, token, provider, status, last_seen_at, invalidated_at)
        VALUES ($1, $2, $3, 'ACTIVE', now(), NULL)
         ON CONFLICT (token) DO UPDATE SET provider = EXCLUDED.provider,
           user_id = EXCLUDED.user_id,
-          generation = mobile_push_tokens.generation + CASE WHEN mobile_push_tokens.user_id <> EXCLUDED.user_id OR mobile_push_tokens.status <> 'ACTIVE' THEN 1 ELSE 0 END,
+          generation = mobile_push_tokens.generation + CASE WHEN mobile_push_tokens.user_id <> EXCLUDED.user_id OR mobile_push_tokens.status <> 'ACTIVE'
+            OR mobile_push_tokens.provider <> EXCLUDED.provider THEN 1 ELSE 0 END,
           status = 'ACTIVE', last_seen_at = now(), invalidated_at = NULL, updated_at = now()
-       RETURNING id, provider, status, last_seen_at`,
+       RETURNING id, provider, status, last_seen_at, user_id, generation
+      ), cancelled AS (${cancelChangedTokenDeliveries})
+      SELECT id, provider, status, last_seen_at FROM changed`,
       [userId, token, provider],
     );
-    await this.cancelStaleDeliveries();
     return result.rows[0]!;
   }
 
   async unregisterPushToken(userId: string, token: string) {
     const result = await this.pool.query<NotificationRecord>(
-      `UPDATE mobile_push_tokens SET status = 'INVALID', generation = generation + 1, invalidated_at = now(), updated_at = now()
-       WHERE user_id = $1 AND token = $2 RETURNING id, status, invalidated_at`,
+      `WITH changed AS (UPDATE mobile_push_tokens SET status = 'INVALID', generation = generation + 1, invalidated_at = now(), updated_at = now()
+       WHERE user_id = $1 AND token = $2
+       RETURNING id, status, invalidated_at, provider, user_id, generation
+      ), cancelled AS (${cancelChangedTokenDeliveries})
+      SELECT id, status, invalidated_at FROM changed`,
       [userId, token],
     );
-    await this.cancelStaleDeliveries();
     return result.rows[0] ?? null;
   }
 
   async invalidatePushToken(token: string, generation: number): Promise<void> {
-    await this.pool.query(`UPDATE mobile_push_tokens SET status = 'INVALID', generation = generation + 1, invalidated_at = now(), updated_at = now() WHERE token = $1 AND generation = $2`, [token, generation]);
-    await this.cancelStaleDeliveries();
+    await this.pool.query(`WITH changed AS (UPDATE mobile_push_tokens SET status = 'INVALID', generation = generation + 1, invalidated_at = now(), updated_at = now() WHERE token = $1 AND generation = $2 RETURNING id, status, provider, user_id, generation
+      ) ${cancelChangedTokenDeliveries}`, [token, generation]);
   }
 
   async healthSummary(): Promise<{ conversations: { supportActive: number; waitingSupport: number }; notifications: { deadLetter: number; pending: number; retryableFailed: number } }> {
@@ -181,47 +269,51 @@ export class NotificationRepository implements NotificationWriter {
     };
   }
 
-  private async cancelStaleDeliveries(): Promise<void> {
-    await this.pool.query(`UPDATE notification_deliveries d SET delivery_status='CANCELLED',
-      lease_owner=NULL,lease_expires_at=NULL,next_attempt_at=NULL,updated_at=now()
-      FROM notifications n WHERE d.notification_id=n.id AND d.delivery_status IN ('PENDING','RETRYABLE_FAILED')
-      AND n.type<>'LICENSE_STATUS_RECHECK' AND n.data ? 'chainEventId'
-      AND NOT EXISTS (SELECT 1 FROM chain_events ce WHERE ce.id::text=n.data->>'chainEventId'
-        AND ce.finality_status='CONFIRMED' AND ce.block_hash=n.data->>'canonicalBlockHash'
-        AND ce.reorg_count::text=n.data->>'reorgCount')`);
-    await this.pool.query(`UPDATE notification_deliveries d SET delivery_status='CANCELLED',
-      lease_owner=NULL, lease_expires_at=NULL, next_attempt_at=NULL, updated_at=now()
-      FROM notifications n, mobile_push_tokens t
-      WHERE d.notification_id=n.id AND d.push_token_id=t.id
-        AND d.delivery_status IN ('PENDING','RETRYABLE_FAILED')
-        AND (t.user_id<>n.user_id OR t.generation<>d.token_generation OR t.status<>'ACTIVE')`);
+  async sweepStaleDeliveries(cursor?: SweepCursor): Promise<SweepCursor | undefined> {
+    const batchSize = 500;
+    const page = await this.pool.query<SweepCursor>(`WITH page AS MATERIALIZED (
+      SELECT d.id, d.created_at FROM notification_deliveries d
+      WHERE d.delivery_status IN ('PENDING', 'RETRYABLE_FAILED')
+      ${cursor ? 'AND (d.created_at, d.id) > ($1::timestamptz, $2::uuid)' : ''}
+      ORDER BY d.created_at, d.id LIMIT ${batchSize}
+    ), stale AS (
+      SELECT d.id FROM page p JOIN notification_deliveries d ON d.id=p.id
+      JOIN notifications n ON n.id=d.notification_id
+      LEFT JOIN mobile_push_tokens t ON t.id=d.push_token_id
+      WHERE d.delivery_status IN ('PENDING', 'RETRYABLE_FAILED')
+        AND ((${notificationIsCurrent}) AND (${deliveryTargetIsCurrent})) IS NOT TRUE
+      FOR UPDATE OF d SKIP LOCKED
+    ), cancelled AS (
+      UPDATE notification_deliveries d SET delivery_status='CANCELLED',
+        lease_owner=NULL, lease_expires_at=NULL, next_attempt_at=NULL, updated_at=now()
+      FROM stale WHERE d.id=stale.id
+    )
+    SELECT id, created_at::text FROM page ORDER BY page.created_at, page.id
+    OFFSET ${batchSize - 1} LIMIT 1`, cursor ? [cursor.created_at, cursor.id] : []);
+    return page.rows[0];
   }
 
   async deliveryIsCurrent(notificationId:string, claim?: { id: string; leaseOwner: string }):Promise<boolean> {
-    const result=await this.pool.query(`SELECT 1 FROM notifications n WHERE n.id=$1 AND
-      (n.type='LICENSE_STATUS_RECHECK' OR NOT (n.data ? 'chainEventId') OR EXISTS (
-        SELECT 1 FROM chain_events ce WHERE ce.id::text=n.data->>'chainEventId' AND ce.finality_status='CONFIRMED'
-        AND ce.block_hash=n.data->>'canonicalBlockHash' AND ce.reorg_count::text=n.data->>'reorgCount'))
-      AND (n.type<>'LICENSE_EXPIRING' OR EXISTS(SELECT 1 FROM licenses l WHERE l.id::text=n.data->>'licenseId'
-        AND l.status='ACTIVE' AND l.expires_at>statement_timestamp() AND l.expires_at=(n.data->>'expiresAt')::timestamptz))
+    const result=await this.pool.query(`SELECT 1 FROM notifications n WHERE n.id=$1
+      AND (${notificationIsCurrent})
       AND ($2::uuid IS NULL OR EXISTS(SELECT 1 FROM notification_deliveries d
         LEFT JOIN mobile_push_tokens t ON t.id=d.push_token_id
         WHERE d.id=$2 AND d.notification_id=n.id AND d.lease_owner=$3
           AND d.delivery_status='RETRYABLE_FAILED' AND d.lease_expires_at>clock_timestamp()
-          AND (d.channel='EMAIL' OR (t.status='ACTIVE' AND t.user_id=n.user_id AND t.generation=d.token_generation))))`,
+          AND (${deliveryTargetIsCurrent})))`,
       [notificationId, claim?.id ?? null, claim?.leaseOwner ?? null]);
     return result.rows.length>0;
   }
 
-  async cancelDelivery(id:string,leaseOwner:string) {
+  async cancelDelivery(id: string, leaseOwner: string): Promise<void> {
+    // The pre-send check can fail on expiry. Cancel only while this claim token still owns the row.
     await this.pool.query(`UPDATE notification_deliveries SET delivery_status='CANCELLED',lease_owner=NULL,lease_expires_at=NULL,
-      next_attempt_at=NULL,updated_at=now() WHERE id=$1 AND lease_owner=$2`,[id,leaseOwner]);
+      next_attempt_at=NULL,updated_at=now() WHERE id=$1 AND lease_owner=$2 AND delivery_status='RETRYABLE_FAILED'`,
+    [id, leaseOwner]);
   }
 
   async createExpiryReminders():Promise<number> {
-    const client=await this.pool.connect();
-    try {
-      await client.query('BEGIN');
+    return withTransaction(this.pool, async (client) => {
       const rows=await client.query<{id:string;customer_user_id:string;expires_at:Date;days:number}>(`SELECT l.id,l.customer_user_id,l.expires_at,m.days
         FROM licenses l CROSS JOIN (VALUES(7),(1)) m(days)
         JOIN chain_events ce ON ce.id=l.last_applied_chain_event_id AND ce.finality_status='CONFIRMED'
@@ -231,25 +323,30 @@ export class NotificationRepository implements NotificationWriter {
           AND NOT EXISTS(SELECT 1 FROM notifications n WHERE n.user_id=l.customer_user_id AND n.inbox_visible
             AND n.event_key='expiry:'||l.id::text||':'||to_char(l.expires_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')||':'||m.days::text)
         ORDER BY l.expires_at,l.id LIMIT 1000 FOR SHARE OF l SKIP LOCKED`);
-      for(const row of rows.rows) await this.enqueueInTransaction(client,{channel:'IN_APP',type:'LICENSE_EXPIRING',title:'Bản quyền sắp hết hạn',
-        content:`Bản quyền còn không quá ${row.days} ngày. Mở bản quyền để gia hạn.`,userId:row.customer_user_id,
-        eventKey:`expiry:${row.id}:${row.expires_at.toISOString()}:${row.days}`,data:{licenseId:row.id,expiresAt:row.expires_at.toISOString()}});
-      await client.query('COMMIT');return rows.rows.length;
-    }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+      await this.enqueueInboxBatchInTransaction(client, rows.rows.map((row) => {
+        const expiresAt = row.expires_at.toISOString();
+        return {
+          type: 'LICENSE_EXPIRING', title: 'Bản quyền sắp hết hạn',
+          content: `Bản quyền còn không quá ${row.days} ngày. Mở bản quyền để gia hạn.`,
+          userId: row.customer_user_id, eventKey: `expiry:${row.id}:${expiresAt}:${row.days}`,
+          data: { licenseId: row.id, expiresAt },
+        };
+      }));
+      return rows.rows.length;
+    });
   }
 
   async claimNext(workerId: string, leaseSeconds = 300) {
-    await this.cancelStaleDeliveries();
     // A BullMQ job may be redelivered with the same ID after a stalled worker.
     // Each database claim needs its own fencing token, not just a worker label.
     const leaseOwner = `CLAIMED_BY:${workerId.slice(0, 130)}:${randomUUID()}`;
     const result = await this.pool.query<NotificationRecord & { leaseOwner: string; notificationId: string; tokenGeneration: number; attemptCount: number; channel: 'EMAIL' | 'PUSH'; eventKey: string; title: string; content: string; data: Record<string, unknown>; type: string; userId: string; email: string; pushToken: string | null }>(
       `WITH candidate AS (
         SELECT d.id FROM notification_deliveries d
-        WHERE d.delivery_status IN ('PENDING','RETRYABLE_FAILED')
+        WHERE d.delivery_status IN ('PENDING', 'RETRYABLE_FAILED')
           AND (d.next_attempt_at IS NULL OR d.next_attempt_at<=now())
           AND (d.lease_expires_at IS NULL OR d.lease_expires_at<=now())
-        ORDER BY d.created_at,d.id FOR UPDATE SKIP LOCKED LIMIT 1
+        ORDER BY d.created_at, d.id LIMIT 1 FOR UPDATE SKIP LOCKED
       ), claimed AS (
         UPDATE notification_deliveries d SET delivery_status='RETRYABLE_FAILED',attempt_count=attempt_count+1,
           lease_owner=$1,lease_expires_at=now()+($2*interval '1 second'),updated_at=now()
@@ -260,24 +357,34 @@ export class NotificationRepository implements NotificationWriter {
         d.delivery_status AS "deliveryStatus",(n.read_at IS NOT NULL) AS "isRead"
         FROM claimed d JOIN notifications n ON n.id=d.notification_id
         LEFT JOIN mobile_push_tokens t ON t.id=d.push_token_id AND t.user_id=n.user_id
-          AND t.generation=d.token_generation AND t.status='ACTIVE'`,
+          AND t.generation=d.token_generation AND t.status='ACTIVE' AND t.provider='FCM'`,
       [leaseOwner,leaseSeconds],
     );
     return result.rows[0] ?? null;
   }
 
-  async markSent(id: string, workerId: string): Promise<void> {
-    await this.cancelStaleDeliveries();
-    await this.pool.query(`UPDATE notification_deliveries SET delivery_status='SENT',sent_at=now(),
-      next_attempt_at=NULL,lease_owner=NULL,lease_expires_at=NULL,last_error=NULL,updated_at=now()
-      WHERE id=$1 AND lease_owner=$2 AND lease_expires_at>now() AND delivery_status='RETRYABLE_FAILED'`, [id,workerId]);
+  async markSent(id: string, leaseOwner: string): Promise<void> {
+    await this.pool.query(`WITH current_claim AS (
+      SELECT d.id, ((${notificationIsCurrent}) AND (${deliveryTargetIsCurrent})) IS TRUE AS is_current
+      FROM notification_deliveries d
+      JOIN notifications n ON n.id=d.notification_id
+      LEFT JOIN mobile_push_tokens t ON t.id=d.push_token_id
+      WHERE d.id=$1 AND d.lease_owner=$2 AND d.lease_expires_at>clock_timestamp()
+        AND d.delivery_status='RETRYABLE_FAILED'
+      FOR UPDATE OF d
+    )
+    UPDATE notification_deliveries d
+    SET delivery_status=CASE WHEN c.is_current THEN 'SENT' ELSE 'CANCELLED' END,
+      sent_at=CASE WHEN c.is_current THEN now() END, next_attempt_at=NULL,
+      lease_owner=NULL, lease_expires_at=NULL, last_error=NULL, updated_at=now()
+    FROM current_claim c WHERE d.id=c.id AND d.lease_expires_at>clock_timestamp()`, [id,leaseOwner]);
   }
 
-  async markDeliveryFailure(id: string, error: string, deadLetter: boolean, workerId: string, retryBaseSeconds = 30): Promise<void> {
+  async markDeliveryFailure(id: string, error: string, deadLetter: boolean, workerId: string, retryBaseSeconds = 30, retryAfterSeconds = 0): Promise<void> {
     await this.pool.query(`UPDATE notification_deliveries SET delivery_status=$2,
-      next_attempt_at=CASE WHEN $3 THEN NULL ELSE now()+(LEAST(3600,$5*power(2,GREATEST(attempt_count-1,0)))*interval '1 second') END,
+      next_attempt_at=CASE WHEN $3 THEN NULL ELSE now()+(GREATEST($7, LEAST(3600,$5*power(2,GREATEST(attempt_count-1,0))))*interval '1 second') END,
       lease_owner=NULL,lease_expires_at=NULL,last_error=$4,updated_at=now()
       WHERE id=$1 AND lease_owner=$6 AND lease_expires_at>now() AND delivery_status='RETRYABLE_FAILED'`,
-      [id,deadLetter?'DEAD_LETTER':'RETRYABLE_FAILED',deadLetter,error,retryBaseSeconds,workerId]);
+      [id,deadLetter?'DEAD_LETTER':'RETRYABLE_FAILED',deadLetter,error,retryBaseSeconds,workerId,retryAfterSeconds]);
   }
 }

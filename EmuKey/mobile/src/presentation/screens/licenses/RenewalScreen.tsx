@@ -2,7 +2,10 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
-import { useCheckoutOrder } from '../../../application/orders/useCheckout';
+import {
+  useCheckoutOrder,
+  usePromotionQuote,
+} from '../../../application/orders/useCheckout';
 import { describeRequestError } from '../../../application/requestError';
 import type { RootStackParamList } from '../../navigation/navigationTypes';
 import {
@@ -12,6 +15,7 @@ import {
   type MobileRenewalPreview,
 } from '../../../infrastructure/api/client';
 import { KeyValueList } from '../../components/KeyValueList';
+import { PromotionCodeBox } from '../../components/PromotionCodeBox';
 import { TermsAcceptance } from '../../components/TermsAcceptance';
 import { AppHeader } from '../../components/layout/AppHeader';
 import { Screen } from '../../components/layout/Screen';
@@ -48,6 +52,7 @@ export function RenewalScreen({ navigation, route }: RenewalScreenProps) {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const startLockRef = useRef(false);
+  const previewGenRef = useRef(0);
 
   const {
     order: renewalOrder,
@@ -63,8 +68,14 @@ export function RenewalScreen({ navigation, route }: RenewalScreenProps) {
     acceptTerms,
     resetOrder,
   } = useCheckoutOrder();
+  const promotion = usePromotionQuote(
+    preview?.canRenew && !preview.pendingOrder
+      ? { planId: preview.planId, targetLicenseId: licenseId }
+      : null,
+  );
 
   const loadPreview = useCallback(async () => {
+    const gen = ++previewGenRef.current;
     setLoading(true);
     setLoadError(null);
     setSourceOrderError(null);
@@ -72,6 +83,7 @@ export function RenewalScreen({ navigation, route }: RenewalScreenProps) {
       getRenewalPreview(licenseId),
       originOrderId ? getOrder(originOrderId) : Promise.resolve(null),
     ]);
+    if (gen !== previewGenRef.current) return;
 
     if (previewResult.status === 'fulfilled') {
       setPreview(previewResult.value);
@@ -115,6 +127,9 @@ export function RenewalScreen({ navigation, route }: RenewalScreenProps) {
 
   useEffect(() => {
     void loadPreview();
+    return () => {
+      previewGenRef.current += 1;
+    };
   }, [loadPreview]);
 
   const startRenewal = async () => {
@@ -129,6 +144,7 @@ export function RenewalScreen({ navigation, route }: RenewalScreenProps) {
       await prepareOrder({
         planId: preview.planId,
         targetLicenseId: licenseId,
+        ...(promotion.quote ? { promotionCode: promotion.quote.code } : {}),
       });
     } finally {
       startLockRef.current = false;
@@ -163,10 +179,21 @@ export function RenewalScreen({ navigation, route }: RenewalScreenProps) {
     );
   }
 
-  const displayPrice = renewalOrder?.priceVndSnapshot ?? preview?.priceVnd;
+  const displayPrice =
+    renewalOrder?.priceVndSnapshot ?? promotion.quote?.payableVnd ?? preview?.priceVnd;
+  const expectedPrice = promotion.quote?.payableVnd ?? preview?.priceVnd;
   const priceChanged = Boolean(
-    renewalOrder && preview && renewalOrder.priceVndSnapshot !== preview.priceVnd,
+    renewalOrder &&
+      typeof expectedPrice === 'number' &&
+      renewalOrder.priceVndSnapshot !== expectedPrice,
   );
+  const renewalDiscountVnd =
+    renewalOrder && typeof renewalOrder.discountVnd === 'number' && renewalOrder.discountVnd > 0
+      ? renewalOrder.discountVnd
+      : 0;
+  const renewalListPriceVnd = renewalOrder
+    ? (renewalOrder.listPriceVnd ?? renewalOrder.priceVndSnapshot + renewalDiscountVnd)
+    : undefined;
   const canStart = Boolean(
     preview?.canRenew &&
       !loadError &&
@@ -176,7 +203,10 @@ export function RenewalScreen({ navigation, route }: RenewalScreenProps) {
   );
 
   return (
-    <Screen header={<AppHeader onBack={navigation.goBack} title="Gia hạn bản quyền" />}>
+    <Screen
+      header={<AppHeader onBack={navigation.goBack} title="Gia hạn bản quyền" />}
+      keyboardAware={!renewalOrder}
+    >
       <SurfaceCard>
         <AppText accessibilityRole="header" variant="cardTitle">
           {preview?.productName ?? productName ?? 'Sản phẩm bản quyền'}
@@ -187,9 +217,31 @@ export function RenewalScreen({ navigation, route }: RenewalScreenProps) {
             (sourceOrderError ? 'Chưa tải được thông tin gói' : 'Đang tải gói hiện tại...')}
         </AppText>
         {typeof displayPrice === 'number' ? (
-          <AppText tone="primary" variant="priceDetail">
-            {formatVnd(displayPrice)}
-          </AppText>
+          <View style={styles.priceStack}>
+            {renewalDiscountVnd > 0 && typeof renewalListPriceVnd === 'number' ? (
+              <>
+                <AppText style={styles.strikethrough} tone="muted" variant="secondary">
+                  {formatVnd(renewalListPriceVnd)}
+                </AppText>
+                <AppText tone="success" variant="secondary">
+                  Giảm giá: -{formatVnd(renewalDiscountVnd)}
+                  {renewalOrder?.promotionCode ? ` (${renewalOrder.promotionCode})` : ''}
+                </AppText>
+              </>
+            ) : !renewalOrder && promotion.quote ? (
+              <>
+                <AppText style={styles.strikethrough} tone="muted" variant="secondary">
+                  {formatVnd(promotion.quote.listPriceVnd)}
+                </AppText>
+                <AppText tone="success" variant="secondary">
+                  Giảm giá: -{formatVnd(promotion.quote.discountVnd)} ({promotion.quote.code})
+                </AppText>
+              </>
+            ) : null}
+            <AppText tone="primary" variant="priceDetail">
+              {formatVnd(displayPrice)}
+            </AppText>
+          </View>
         ) : null}
 
         {preview ? (
@@ -266,6 +318,19 @@ export function RenewalScreen({ navigation, route }: RenewalScreenProps) {
         tone="info"
       />
 
+      {!renewalOrder && preview?.canRenew && !preview.pendingOrder ? (
+        <PromotionCodeBox
+          applying={promotion.applying}
+          code={promotion.codeInput}
+          disabled={busy || loading}
+          error={promotion.error}
+          onApply={() => void promotion.apply()}
+          onChangeCode={promotion.setCodeInput}
+          onRemove={promotion.remove}
+          quote={promotion.quote}
+        />
+      ) : null}
+
       {!renewalOrder ? (
         <AppButton
           disabled={!canStart}
@@ -327,6 +392,12 @@ export function RenewalScreen({ navigation, route }: RenewalScreenProps) {
 }
 
 const styles = StyleSheet.create({
+  priceStack: {
+    gap: spacing.xxs,
+  },
+  strikethrough: {
+    textDecorationLine: 'line-through',
+  },
   termsBlock: {
     gap: spacing.md,
   },

@@ -44,10 +44,23 @@ describe('API-backed workspace screens', () => {
     ];
     vi.mocked(fetch).mockImplementation((input, init) => {
       const url = String(input);
-      if (url.endsWith('/auth/users')) return Promise.resolve(Response.json(accounts));
-      if (url.endsWith('/knowledge/documents')) return Promise.resolve(Response.json(documents));
-      if (url.endsWith('/payments/review')) return Promise.resolve(Response.json([{ id: 'r1', reviewStatus: 'OPEN' }, { id: 'r2', reviewStatus: 'CLOSED' }]));
-      if (url.endsWith('/auth/provider-invitations')) return Promise.resolve(Response.json([
+      const pathname = new URL(url, 'http://localhost').pathname;
+      if (pathname.endsWith('/admin/overview-counts')) {
+        return Promise.resolve(
+          Response.json({
+            totalUsers: 3,
+            activeProviderAdmins: 1,
+            publishedDocuments: 2,
+            pendingDocuments: 1,
+            openPaymentReviews: 1,
+            invitations: { PENDING: 1, EXPIRED: 1, ACCEPTED: 1 },
+          }),
+        );
+      }
+      if (pathname.endsWith('/auth/users')) return Promise.resolve(Response.json(accounts));
+      if (pathname.endsWith('/knowledge/documents')) return Promise.resolve(Response.json(documents));
+      if (pathname.endsWith('/payments/review')) return Promise.resolve(Response.json([{ id: 'r1', reviewStatus: 'OPEN' }, { id: 'r2', reviewStatus: 'CLOSED' }]));
+      if (pathname.endsWith('/auth/provider-invitations')) return Promise.resolve(Response.json([
         { id: 'i1', email: 'one@example.com', status: 'PENDING', sentAt: null, createdAt: '2026-10-21T00:00:00Z', expiresAt: '2026-10-22T00:00:00Z' },
         { id: 'i2', email: 'two@example.com', status: 'EXPIRED', sentAt: null, createdAt: '2026-10-19T00:00:00Z', expiresAt: '2026-10-20T00:00:00Z' },
         { id: 'i3', email: 'three@example.com', status: 'ACCEPTED', sentAt: null, createdAt: '2026-10-19T00:00:00Z', expiresAt: '2026-10-20T00:00:00Z' },
@@ -76,8 +89,24 @@ describe('API-backed workspace screens', () => {
   it('shows source failures with retry instead of zero or a successful empty state', async () => {
     const original = vi.mocked(fetch).getMockImplementation()!;
     let failing = true;
-    vi.mocked(fetch).mockImplementation((input, init) => /\/(auth\/users|knowledge\/documents|payments\/review|auth\/provider-invitations)$/.test(String(input))
-      ? Promise.resolve(failing ? Response.json({}, { status: 500 }) : Response.json([])) : original(input, init));
+    vi.mocked(fetch).mockImplementation((input, init) => {
+      const pathname = new URL(String(input), 'http://localhost').pathname;
+      if (pathname.endsWith('/admin/overview-counts')) {
+        return Promise.resolve(
+          failing
+            ? Response.json({}, { status: 500 })
+            : Response.json({
+                totalUsers: 0,
+                activeProviderAdmins: 0,
+                publishedDocuments: 0,
+                pendingDocuments: 0,
+                openPaymentReviews: 0,
+                invitations: { PENDING: 0, EXPIRED: 0, ACCEPTED: 0 },
+              }),
+        );
+      }
+      return original(input, init);
+    });
     try {
       render(<App initialEntries={['/system/console']} />);
       expect(await screen.findByLabelText('Tổng tài khoản: —')).toBeTruthy();
@@ -90,13 +119,13 @@ describe('API-backed workspace screens', () => {
       failing = false;
       fireEvent.click(screen.getByRole('button', { name: 'Thử lại: Tổng tài khoản' }));
       expect(await screen.findByLabelText('Tổng tài khoản: 0')).toBeTruthy();
-      expect(screen.queryByText('Không có công việc đang chờ xử lý')).toBeNull();
+      expect(await screen.findByText('Không có công việc đang chờ xử lý')).toBeTruthy();
     } finally { vi.mocked(fetch).mockImplementation(original); }
   });
 
   it('keeps skeletons and withholds successful empty states while sources are loading', async () => {
     const original = vi.mocked(fetch).getMockImplementation()!;
-    vi.mocked(fetch).mockImplementation((input, init) => /\/(auth\/users|knowledge\/documents|payments\/review|auth\/provider-invitations)$/.test(String(input))
+    vi.mocked(fetch).mockImplementation((input, init) => new URL(String(input), 'http://localhost').pathname.endsWith('/admin/overview-counts')
       ? new Promise(() => {}) : original(input, init));
     try {
       render(<App initialEntries={['/system/console']} />);

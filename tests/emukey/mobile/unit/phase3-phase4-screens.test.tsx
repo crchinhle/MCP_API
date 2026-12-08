@@ -3,6 +3,7 @@ import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react-native';
 
 import { useConversationThread } from '../../../../EmuKey/mobile/src/application/assistance/useConversationThread';
+import { resetProductCatalogCacheForTests } from '../../../../EmuKey/mobile/src/application/catalog/useCatalog';
 import { usePaymentStatus } from '../../../../EmuKey/mobile/src/application/orders/usePaymentStatus';
 
 import {
@@ -31,7 +32,7 @@ import {
   getPaymentRetryDecision,
   getProfile,
   getRenewalPreview,
-  listConversationMessages,
+  listConversationMessagesPage,
   listConversations,
   listNotifications,
   listPaymentHistory,
@@ -63,6 +64,7 @@ jest.mock('../../../../EmuKey/mobile/src/infrastructure/api/client', () => ({
   getConversation: jest.fn(),
   listConversations: jest.fn(),
   listConversationMessages: jest.fn(),
+  listConversationMessagesPage: jest.fn(),
   acceptServiceTerms: jest.fn(),
   cancelOrder: jest.fn(),
   closeConversation: jest.fn(),
@@ -122,6 +124,7 @@ const order: MobileOrderDetail = {
 describe('mobile Phase 3 and Phase 4 screens', () => {
   beforeEach(() => {
     jest.resetAllMocks();
+    resetProductCatalogCacheForTests();
     jest
       .mocked(getPaymentRetryDecision)
       .mockResolvedValue({ allowed: true, canResume: false, reason: 'READY' });
@@ -166,19 +169,24 @@ describe('mobile Phase 3 and Phase 4 screens', () => {
       id: 'first', conversationId: conversation.id, clientMessageId: 'first',
       senderType: 'CUSTOMER' as const, serverSequence: 1, content: 'Tin đầu',
     };
-    let finishOlderPoll!: (messages: Awaited<ReturnType<typeof listConversationMessages>>) => void;
+    let finishOlderPoll!: (
+      page: Awaited<ReturnType<typeof listConversationMessagesPage>>,
+    ) => void;
     jest.mocked(getConversation).mockResolvedValue(conversation);
-    jest.mocked(listConversationMessages)
-      .mockResolvedValueOnce([message])
+    jest.mocked(listConversationMessagesPage)
+      .mockResolvedValueOnce({ items: [message], nextCursor: null })
       .mockReturnValueOnce(new Promise((resolve) => { finishOlderPoll = resolve; }))
-      .mockResolvedValue([message, { ...message, id: 'new', clientMessageId: 'new', serverSequence: 2 }]);
+      .mockResolvedValue({
+        items: [message, { ...message, id: 'new', clientMessageId: 'new', serverSequence: 2 }],
+        nextCursor: null,
+      });
     const hook = await renderHook(() => useConversationThread(conversation.id));
     try {
       await act(async () => {});
       await act(async () => { jest.advanceTimersByTime(5_000); });
       await act(async () => { jest.advanceTimersByTime(5_000); });
       expect(hook.result.current.messages).toHaveLength(2);
-      await act(async () => { finishOlderPoll([message]); });
+      await act(async () => { finishOlderPoll({ items: [message], nextCursor: null }); });
       expect(hook.result.current.messages.map(({ id }) => id)).toEqual(['first', 'new']);
     } finally {
       await hook.unmount();
@@ -219,20 +227,22 @@ describe('mobile Phase 3 and Phase 4 screens', () => {
       { id: 'b', title: 'Order B', status: 'AI_ACTIVE', contextType: 'ORDER' },
     ] as never);
     let answeredA = false;
-    jest.mocked(listConversationMessages).mockImplementation(async (id) =>
-      id === 'a' && answeredA
-        ? [
-            {
-              id: 'm1',
-              conversationId: 'a',
-              senderType: 'AI',
-              content: 'Answer for A',
-              serverSequence: 1,
-              createdAt: '2026-10-01T00:00:00Z',
-            } as never,
-          ]
-        : [],
-    );
+    jest.mocked(listConversationMessagesPage).mockImplementation(async (id) => ({
+      items:
+        id === 'a' && answeredA
+          ? [
+              {
+                id: 'm1',
+                conversationId: 'a',
+                senderType: 'AI',
+                content: 'Answer for A',
+                serverSequence: 1,
+                createdAt: '2026-10-01T00:00:00Z',
+              } as never,
+            ]
+          : [],
+      nextCursor: null,
+    }));
     jest.mocked(askConversationAi).mockImplementation(async () => {
       answeredA = true;
       return {
@@ -254,7 +264,9 @@ describe('mobile Phase 3 and Phase 4 screens', () => {
     await view.rerender(
       <ConversationThreadScreen conversationId="b" onBack={jest.fn()} />,
     );
-    await waitFor(() => expect(listConversationMessages).toHaveBeenLastCalledWith('b'));
+    await waitFor(() =>
+      expect(listConversationMessagesPage).toHaveBeenLastCalledWith('b', { limit: 30 }),
+    );
     expect(screen.queryByText('Answer for A')).toBeNull();
   });
 

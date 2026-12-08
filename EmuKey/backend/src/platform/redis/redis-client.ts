@@ -1,19 +1,42 @@
-import { Injectable, type OnApplicationShutdown } from '@nestjs/common';
+import { Injectable, type OnApplicationShutdown, type OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Redis } from 'ioredis';
+import { once } from 'node:events';
+
+import { withDeadline } from '../lifecycle/with-deadline.js';
 
 @Injectable()
-export class RedisClient extends Redis implements OnApplicationShutdown {
-  constructor(config: ConfigService) {
-    super(config.getOrThrow<string>('REDIS_URL'), {
+export class RedisClient extends Redis implements OnModuleInit, OnApplicationShutdown {
+  constructor(private readonly configuration: ConfigService) {
+    super(configuration.getOrThrow<string>('REDIS_URL'), {
+      autoResendUnfulfilledCommands: false,
+      commandTimeout: 2_000,
       connectTimeout: 2_000,
-      enableOfflineQueue: true,
+      // Reject commands issued while disconnected so they cannot run after reconnect.
+      enableOfflineQueue: false,
       lazyConnect: true,
       maxRetriesPerRequest: 1,
-      // Reconnect the shared client after an outage; each command still fails
-      // after one retry so an HTTP request cannot wait through unlimited retries.
+      // Recover the shared connection in the background.
       retryStrategy: (attempt) => Math.min(attempt * 200, 2_000),
     });
+  }
+
+  async onModuleInit(): Promise<void> {
+    if (this.configuration.get<string>('NODE_ENV') === 'test' || this.status === 'ready') return;
+
+    try {
+      await withDeadline(async (signal) => {
+        if (this.status === 'wait' || this.status === 'end') {
+          // ioredis resolves connect() after its ready check completes.
+          await this.connect();
+        } else {
+          await once(this, 'ready', { signal });
+        }
+      }, 5_000, 'REDIS_STARTUP_TIMEOUT');
+    } catch (error) {
+      this.disconnect(false);
+      throw error;
+    }
   }
 
   onApplicationShutdown(): void {

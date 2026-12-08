@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { FlatList, Pressable, StyleSheet, View } from 'react-native';
 
 import { useConversationThread } from '../../../application/assistance/useConversationThread';
@@ -199,17 +199,43 @@ export function AiAssistantScreen({
     }
   };
 
-  const handleEscalate = async () => {
+  const escalateToSupport = thread.escalateToSupport;
+
+  const handleEscalate = useCallback(async () => {
     if (!isAuthenticated) {
       onRequireLogin?.();
       return;
     }
     if (!conversationId) return;
-    const ok = await thread.escalateToSupport();
+    const ok = await escalateToSupport();
     if (ok && onOpenThread) {
       onOpenThread(conversationId);
     }
-  };
+  }, [conversationId, escalateToSupport, isAuthenticated, onOpenThread, onRequireLogin]);
+
+  const handleBubbleRequestSupport = useCallback(() => {
+    if (isAuthenticated) {
+      void handleEscalate();
+    } else {
+      onRequireLogin?.();
+    }
+  }, [handleEscalate, isAuthenticated, onRequireLogin]);
+
+  const requestSupportCallback = isAuthenticated
+    ? handleBubbleRequestSupport
+    : onRequireLogin;
+
+  const renderMessageItem = useCallback(
+    ({ item }: { item: MobileConversationMessage }) => (
+      <MessageBubble
+        message={item}
+        onOpenDocument={onOpenDocument}
+        onOpenProduct={onOpenProduct}
+        onRequestSupport={requestSupportCallback}
+      />
+    ),
+    [onOpenDocument, onOpenProduct, requestSupportCallback],
+  );
 
   const handedOff =
     isAuthenticated &&
@@ -363,18 +389,7 @@ export function AiAssistantScreen({
           }
         }}
         scrollEventThrottle={100}
-        renderItem={({ item }) => (
-          <MessageBubble
-            message={item}
-            onOpenDocument={onOpenDocument}
-            onOpenProduct={onOpenProduct}
-            onRequestSupport={
-              isAuthenticated
-                ? () => void handleEscalate()
-                : onRequireLogin
-            }
-          />
-        )}
+        renderItem={renderMessageItem}
         />
         {hasUnreadBelow ? (
           <Pressable

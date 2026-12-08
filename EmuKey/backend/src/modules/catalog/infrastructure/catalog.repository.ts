@@ -4,7 +4,25 @@ export class CatalogRepository {
   constructor(private readonly pool: Pool) {}
 
   async listPublished() {
-    const result = await this.pool.query<Record<string, unknown>>(`SELECT p.id, p.provider_user_id, COALESCE(u.organization_name, u.display_name) AS provider_display_name, p.code, p.name, p.description, p.image_url, p.published_at, pl.id AS plan_id, pl.code AS plan_code, pl.name AS plan_name, CASE WHEN pl.duration_months=12 THEN 'YEARLY' ELSE 'MONTHLY' END AS billing_cycle, pl.duration_months, pl.price_vnd, pl.max_active_devices, pl.entitlements FROM products p JOIN users u ON u.id=p.provider_user_id LEFT JOIN plans pl ON pl.product_id = p.id AND pl.status = 'PUBLISHED' WHERE p.status = 'PUBLISHED' ORDER BY p.name, pl.price_vnd`);
+    const result = await this.pool.query<Record<string, unknown> & { plans: Record<string, unknown>[] }>(
+      `SELECT p.id, p.provider_user_id, COALESCE(u.organization_name, u.display_name) AS provider_display_name,
+              p.code, p.name, p.description, p.image_url, p.published_at,
+              COALESCE(offers.plans, '[]'::jsonb) AS plans
+       FROM products p
+       JOIN users u ON u.id = p.provider_user_id
+       LEFT JOIN LATERAL (
+         SELECT jsonb_agg(to_jsonb(offer) ORDER BY offer.price_vnd, offer.plan_id) AS plans
+         FROM (
+           SELECT pl.id AS plan_id, pl.code AS plan_code, pl.name AS plan_name,
+                  CASE WHEN pl.duration_months = 12 THEN 'YEARLY' ELSE 'MONTHLY' END AS billing_cycle,
+                  pl.duration_months, pl.price_vnd, pl.max_active_devices, pl.entitlements
+           FROM plans pl
+           WHERE pl.product_id = p.id AND pl.status = 'PUBLISHED'
+         ) offer
+       ) offers ON true
+       WHERE p.status = 'PUBLISHED'
+       ORDER BY p.name, p.id`,
+    );
     return result.rows;
   }
 

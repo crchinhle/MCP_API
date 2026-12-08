@@ -43,14 +43,17 @@ export class GeminiEmbeddingGateway implements EmbeddingPort {
     const started = Date.now();
     if (!input.text.trim() || input.text.length > 32_000)
       throw new Error('EMBEDDING_INVALID_INPUT');
+    const stageSignal = AbortSignal.timeout(this.timeoutMs);
+    const signal = input.signal ? AbortSignal.any([input.signal, stageSignal]) : stageSignal;
+    signal.throwIfAborted();
     const response = await this.client.models.embedContent({
       model: this.model,
       contents: input.text,
       config: {
         taskType: input.taskType,
         outputDimensionality: this.dimensions,
-        abortSignal: AbortSignal.timeout(this.timeoutMs),
-        httpOptions: { timeout: this.timeoutMs },
+        abortSignal: signal,
+        httpOptions: { timeout: this.timeoutMs, ...(input.signal ? { retryOptions: { attempts: 1 } } : {}) },
       },
     });
     if (response.embeddings?.length !== 1)

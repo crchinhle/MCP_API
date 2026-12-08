@@ -488,6 +488,12 @@ export function RootNavigator({ fontsReady }: { readonly fontsReady: boolean }) 
   const { session, loading, isAuthenticated } = useCustomerSession();
   const { pendingSelection, setPendingSelection } = useCart();
   const pendingNotificationRef = useRef<string | null>(null);
+  const activeUserIdRef = useRef<string | null>(null);
+  activeUserIdRef.current = isAuthenticated ? session?.user.id ?? null : null;
+  const pendingSelectionRef = useRef(pendingSelection);
+  pendingSelectionRef.current = pendingSelection;
+  const setPendingSelectionRef = useRef(setPendingSelection);
+  setPendingSelectionRef.current = setPendingSelection;
 
   useEffect(() => {
     if (isAuthenticated && session) {
@@ -497,11 +503,13 @@ export function RootNavigator({ fontsReady }: { readonly fontsReady: boolean }) 
   }, [isAuthenticated, session?.user.id]);
 
   const openPending = useCallback(async () => {
-    if (!isAuthenticated || !rootNavigationRef.isReady()) return;
+    const capturedUserId = activeUserIdRef.current;
+    if (!capturedUserId || !rootNavigationRef.isReady()) return;
 
-    if (pendingSelection) {
-      const sel = pendingSelection;
-      setPendingSelection(null);
+    if (pendingSelectionRef.current) {
+      const sel = pendingSelectionRef.current;
+      pendingSelectionRef.current = null;
+      setPendingSelectionRef.current(null);
       rootNavigationRef.navigate('PurchaseConfiguration', {
         productId: sel.productId,
         planId: sel.planId,
@@ -516,7 +524,13 @@ export function RootNavigator({ fontsReady }: { readonly fontsReady: boolean }) 
     if (!notificationId) {
       try {
         const action = await pendingLicensingAction();
-        if (action && rootNavigationRef.isReady()) {
+        if (
+          activeUserIdRef.current !== capturedUserId ||
+          !rootNavigationRef.isReady()
+        ) {
+          return;
+        }
+        if (action) {
           rootNavigationRef.navigate('LicenseDetail', { licenseId: action.licenseId });
         }
       } catch {
@@ -528,15 +542,23 @@ export function RootNavigator({ fontsReady }: { readonly fontsReady: boolean }) 
     pendingNotificationRef.current = null;
     try {
       const notification = await getNotification(notificationId);
-      if (rootNavigationRef.isReady()) {
-        openNotificationTarget(notification.target, rootNavigationRef);
+      if (
+        activeUserIdRef.current !== capturedUserId ||
+        !rootNavigationRef.isReady()
+      ) {
+        return;
       }
+      openNotificationTarget(notification.target, rootNavigationRef);
     } catch {
-      if (rootNavigationRef.isReady()) {
-        rootNavigationRef.navigate('Notifications');
+      if (
+        activeUserIdRef.current !== capturedUserId ||
+        !rootNavigationRef.isReady()
+      ) {
+        return;
       }
+      rootNavigationRef.navigate('Notifications');
     }
-  }, [isAuthenticated, pendingSelection, setPendingSelection]);
+  }, []);
 
   useEffect(() => {
     if (!isAuthenticated) {

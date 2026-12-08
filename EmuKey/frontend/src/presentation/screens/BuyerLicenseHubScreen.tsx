@@ -1,6 +1,6 @@
 import { KeyOutlined, SafetyCertificateOutlined } from '@ant-design/icons';
 import { Button, Input, Pagination, Table } from 'antd';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Navigate, useNavigate, useOutletContext, useSearchParams } from 'react-router-dom';
 
 import { useLicenses } from '../../application/licenses/licenseQueries';
@@ -19,6 +19,7 @@ import {
   useDebouncedValue,
 } from '../components/WorkspacePrimitives';
 import { licenseDateLabel, licenseDeviceUsage, licenseInfoPath, licenseManagePath, licenseRecoveryPath } from '../components/licenseDisplay';
+import { useMediaQuery } from '../hooks/useMediaQuery';
 import { paginationTextControls } from '../theme';
 import type { BuyerLicenseEmailContext } from './BuyerLicenseEmailRoutes';
 
@@ -44,31 +45,12 @@ function parseFilterParam(param: string | null): string {
   return param;
 }
 
-function useCompactViewport(maxWidth = 768): boolean {
-  const [compact, setCompact] = useState(() =>
-    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-      ? window.matchMedia(`(max-width: ${maxWidth}px)`).matches
-      : false,
-  );
-
-  useEffect(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
-    const media = window.matchMedia(`(max-width: ${maxWidth}px)`);
-    const update = () => setCompact(media.matches);
-    update();
-    media.addEventListener('change', update);
-    return () => media.removeEventListener('change', update);
-  }, [maxWidth]);
-
-  return compact;
-}
-
 export function BuyerLicenseHubScreen() {
   const navigate = useNavigate();
-  const isCompact = useCompactViewport(768);
+  const isCompact = useMediaQuery('(max-width: 768px)');
   const licenses = useLicenses();
   const [searchParams, setSearchParams] = useSearchParams();
-  const rows = licenses.data ?? [];
+  const rows = useMemo(() => licenses.data ?? [], [licenses.data]);
   const urlFilter = parseFilterParam(searchParams.get('filter') ?? searchParams.get('status'));
   const [filter, setFilter] = useState(urlFilter);
   const [query, setQuery] = useState('');
@@ -100,25 +82,102 @@ export function BuyerLicenseHubScreen() {
 
   const { actionToken, resolution } = useOutletContext<BuyerLicenseEmailContext>();
 
-  const nowMs = Date.now();
-  const in30DaysMs = nowMs + 30 * 24 * 60 * 60 * 1000;
+  const visibleRows = useMemo(() => {
+    const nowMs = Date.now();
+    const in30DaysMs = nowMs + 30 * 24 * 60 * 60 * 1000;
+    const normalizedQuery = debouncedQuery.trim().toLocaleLowerCase('vi');
+    return rows.filter((license) => {
+      if (filter === 'ACTIVE') {
+        if (license.status !== 'ACTIVE') return false;
+        const expiresAt = new Date(license.expiresAt).getTime();
+        if (Number.isFinite(expiresAt) && expiresAt <= nowMs) return false;
+      } else if (filter === 'expiring') {
+        if (license.status !== 'ACTIVE') return false;
+        const expiresAt = new Date(license.expiresAt).getTime();
+        if (!Number.isFinite(expiresAt) || expiresAt <= nowMs || expiresAt > in30DaysMs) return false;
+      } else if (filter !== 'all') {
+        if (license.status !== filter) return false;
+      }
+      return `${license.productName} ${license.plan.name} ${license.publicLicenseId} ${license.activationKeyLast4 ?? ''}`
+        .toLocaleLowerCase('vi')
+        .includes(normalizedQuery);
+    });
+  }, [rows, filter, debouncedQuery]);
 
-  const visibleRows = rows.filter((license) => {
-    if (filter === 'ACTIVE') {
-      if (license.status !== 'ACTIVE') return false;
-      const expiresAt = new Date(license.expiresAt).getTime();
-      if (Number.isFinite(expiresAt) && expiresAt <= nowMs) return false;
-    } else if (filter === 'expiring') {
-      if (license.status !== 'ACTIVE') return false;
-      const expiresAt = new Date(license.expiresAt).getTime();
-      if (!Number.isFinite(expiresAt) || expiresAt <= nowMs || expiresAt > in30DaysMs) return false;
-    } else if (filter !== 'all') {
-      if (license.status !== filter) return false;
-    }
-    return `${license.productName} ${license.plan.name} ${license.publicLicenseId} ${license.activationKeyLast4 ?? ''}`
-      .toLocaleLowerCase('vi')
-      .includes(debouncedQuery.trim().toLocaleLowerCase('vi'));
-  });
+  const renderDevices = useCallback((row: LicenseProjectionDto) => {
+    const usage = licenseDeviceUsage(row);
+    if (usage === 'HANDOFF_PENDING') return 'Chờ bàn giao';
+    return (
+      <div className="buyer-license-scope">
+        <span className="buyer-license-scope-primary">{usage.used}/{usage.max}</span>
+        {usage.max > 0 ? (
+          <progress
+            className="buyer-license-device-progress"
+            aria-label="Thiết bị đã kích hoạt"
+            value={usage.used}
+            max={usage.max}
+          />
+        ) : null}
+      </div>
+    );
+  }, []);
+
+  const renderRowActions = useCallback(
+    (row: LicenseProjectionDto) => (
+      <div className="buyer-license-table-actions">
+        <Button size="small" onClick={() => void navigate(licenseInfoPath(row.id))}>
+          Thông tin
+        </Button>
+        <Button size="small" type="primary" onClick={() => void navigate(licenseManagePath(row.id))}>
+          Quản lý
+        </Button>
+      </div>
+    ),
+    [navigate],
+  );
+
+  const tableColumns = useMemo(
+    () => [
+      {
+        title: 'Sản phẩm / Gói',
+        key: 'product',
+        width: 180,
+        render: (_: unknown, row: LicenseProjectionDto) => (
+          <div className="buyer-license-product-cell">
+            <strong>{row.productName}</strong>
+            <small className="buyer-license-plan-name">{row.plan.name}</small>
+          </div>
+        ),
+      },
+      {
+        title: 'Trạng thái',
+        dataIndex: 'status',
+        render: (_: unknown, row: LicenseProjectionDto) => (
+          <div className="table-status-cell">
+            <BuyerLicenseStatus license={row} />
+          </div>
+        ),
+      },
+      {
+        title: 'Thiết bị',
+        key: 'devices',
+        render: (_: unknown, row: LicenseProjectionDto) => renderDevices(row),
+      },
+      {
+        title: 'Hết hạn',
+        dataIndex: 'expiresAt',
+        width: 105,
+        render: (value: string) => <span className="buyer-license-date">{licenseDateLabel(value)}</span>,
+      },
+      {
+        title: 'Hành động',
+        key: 'actions',
+        width: 168,
+        render: (_: unknown, row: LicenseProjectionDto) => renderRowActions(row),
+      },
+    ],
+    [renderDevices, renderRowActions],
+  );
   const emailAction = resolution.data;
   if (emailAction?.action === 'KEY_RECOVERY') {
     return <Navigate replace to={licenseRecoveryPath(emailAction.licenseId, emailAction.recoveryCommandId)} />;
@@ -213,36 +272,6 @@ export function BuyerLicenseHubScreen() {
   const totalPages = Math.max(1, Math.ceil(visibleRows.length / pageSize));
   const currentPage = Math.min(page, totalPages);
   const pagedRows = visibleRows.slice((currentPage - 1) * pageSize, currentPage * pageSize);
-
-
-  const renderDevices = (row: LicenseProjectionDto) => {
-    const usage = licenseDeviceUsage(row);
-    if (usage === 'HANDOFF_PENDING') return 'Chờ bàn giao';
-    return (
-      <div className="buyer-license-scope">
-        <span className="buyer-license-scope-primary">{usage.used}/{usage.max}</span>
-        {usage.max > 0 ? (
-          <progress
-            className="buyer-license-device-progress"
-            aria-label="Thiết bị đã kích hoạt"
-            value={usage.used}
-            max={usage.max}
-          />
-        ) : null}
-      </div>
-    );
-  };
-
-  const renderRowActions = (row: LicenseProjectionDto) => (
-    <div className="buyer-license-table-actions">
-      <Button size="small" onClick={() => void navigate(licenseInfoPath(row.id))}>
-        Thông tin
-      </Button>
-      <Button size="small" type="primary" onClick={() => void navigate(licenseManagePath(row.id))}>
-        Quản lý
-      </Button>
-    </div>
-  );
 
   return (
     <div className="buyer-licenses-screen buyer-account-page">
@@ -359,41 +388,7 @@ export function BuyerLicenseHubScreen() {
                     <EmptyState compact icon={<KeyOutlined />} title="Không có bản quyền phù hợp bộ lọc." />
                   ),
                 }}
-                columns={[
-                  {
-                    title: 'Sản phẩm / Gói',
-                    key: 'product',
-                    width: 180,
-                    render: (_, row) => (
-                      <div className="buyer-license-product-cell">
-                        <strong>{row.productName}</strong>
-                        <small className="buyer-license-plan-name">{row.plan.name}</small>
-                      </div>
-                    ),
-                  },
-                  {
-                    title: 'Trạng thái',
-                    dataIndex: 'status',
-                    render: (_, row) => <div className="table-status-cell"><BuyerLicenseStatus license={row} /></div>,
-                  },
-                  {
-                    title: 'Thiết bị',
-                    key: 'devices',
-                    render: (_, row) => renderDevices(row),
-                  },
-                  {
-                    title: 'Hết hạn',
-                    dataIndex: 'expiresAt',
-                    width: 105,
-                    render: (value: string) => <span className="buyer-license-date">{licenseDateLabel(value)}</span>,
-                  },
-                  {
-                    title: 'Hành động',
-                    key: 'actions',
-                    width: 168,
-                    render: (_, row) => renderRowActions(row),
-                  },
-                ]}
+                columns={tableColumns}
               />
             </DataTableFrame>
           )}

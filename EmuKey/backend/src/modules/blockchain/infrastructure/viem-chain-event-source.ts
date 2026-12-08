@@ -30,6 +30,7 @@ export interface RpcContractEvent {
 export interface ChainEventRpcPort {
   blockHash(blockNumber: number): Promise<Hex>;
   blockTimestamp(blockNumber: number): Promise<Date>;
+  blockMetadata?(blockNumber: number): Promise<{ hash: Hex; timestamp: Date }>;
   contractEvents(
     fromBlock: number,
     toBlock: number,
@@ -46,6 +47,7 @@ export interface ViemChainEventSourceOptions {
 }
 
 export class ViemChainEventSource implements ChainEventRpcPort {
+  private static readonly blockReads = new Map<string, Promise<{ hash: Hex; timestamp: Date }>>();
   private readonly client;
 
   constructor(private readonly options: ViemChainEventSourceOptions) {
@@ -73,11 +75,7 @@ export class ViemChainEventSource implements ChainEventRpcPort {
 
   async blockHash(blockNumber: number): Promise<Hex> {
     try {
-      const block = await this.client.getBlock({
-        blockNumber: BigInt(blockNumber),
-      });
-      if (!block.hash) throw new Error('CHAIN_BLOCK_HASH_UNAVAILABLE');
-      return block.hash;
+      return (await this.blockMetadata(blockNumber)).hash;
     } catch (error) {
       throw new ChainRpcError('CHAIN_RPC_BLOCK_HASH_FAILED', error);
     }
@@ -85,11 +83,26 @@ export class ViemChainEventSource implements ChainEventRpcPort {
 
   async blockTimestamp(blockNumber: number): Promise<Date> {
     try {
-      const block = await this.client.getBlock({ blockNumber: BigInt(blockNumber) });
-      return new Date(Number(block.timestamp) * 1_000);
+      return (await this.blockMetadata(blockNumber)).timestamp;
     } catch (error) {
       throw new ChainRpcError('CHAIN_RPC_BLOCK_TIMESTAMP_FAILED', error);
     }
+  }
+
+  blockMetadata(blockNumber: number): Promise<{ hash: Hex; timestamp: Date }> {
+    const key = `${this.options.network.toLowerCase()}:${this.options.chainId}:${blockNumber}`;
+    const pending = ViemChainEventSource.blockReads.get(key);
+    if (pending) return pending;
+    const read = this.client.getBlock({ blockNumber: BigInt(blockNumber) }).then((block) => {
+      if (!block.hash) throw new Error('CHAIN_BLOCK_HASH_UNAVAILABLE');
+      return { hash: block.hash, timestamp: new Date(Number(block.timestamp) * 1_000) };
+    }).catch((error: unknown) => {
+      throw new ChainRpcError('CHAIN_RPC_BLOCK_METADATA_FAILED', error);
+    }).finally(() => {
+      ViemChainEventSource.blockReads.delete(key);
+    });
+    ViemChainEventSource.blockReads.set(key, read);
+    return read;
   }
 
   async contractEvents(

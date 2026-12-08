@@ -1,6 +1,6 @@
 import { Alert, Button, Drawer, Dropdown, Input, Modal, Select, Skeleton, Table } from 'antd';
 import { DownOutlined } from '@ant-design/icons';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { describeApiError, requestJson, useAuth, type AuthUser } from '../../application/auth/authContext';
@@ -52,12 +52,27 @@ export function SystemUsersPanel() {
     catch { /* Keep the uncertain-result notice until a successful refresh. */ }
     finally { setRefreshing(false); }
   };
-  const visible = accounts.data?.filter((account) => (!role || account.role === role) && (!status || account.status === status));
-  const actions = (account: AuthUser) => {
+  const visible = useMemo(
+    () =>
+      accounts.data?.filter(
+        (account) => (!role || account.role === role) && (!status || account.status === status),
+      ),
+    [accounts.data, role, status],
+  );
+  const actions = useCallback((account: AuthUser) => {
     const allowed: AccountAction[] = account.status === 'ACTIVE' ? ['lock', 'disable'] : account.status === 'LOCKED' ? ['unlock', 'disable'] : [];
     if (!allowed.length) return null;
     return <Dropdown trigger={['click']} menu={{ items: allowed.map((action) => ({ key: action, label: actionLabels[action], danger: action !== 'unlock', disabled: account.id === user?.id || mutation.isPending || mutation.isError })), onClick: ({ key }) => setConfirmation({ account, action: key as AccountAction }) }}><Button aria-label={`Thao tác tài khoản ${account.email}`} title={account.id === user?.id ? 'Không thay đổi trạng thái tài khoản đang sử dụng.' : undefined} icon={<DownOutlined aria-hidden="true" />} iconPlacement="end">Thao tác</Button></Dropdown>;
-  };
+  }, [mutation.isError, mutation.isPending, user?.id]);
+  const columns = useMemo(
+    () => [
+      { title: 'Người dùng', render: (_: unknown, account: AuthUser) => <div className="ops-cell-lines"><strong>{account.displayName}</strong><small>{account.email}</small></div> },
+      { title: 'Vai trò', dataIndex: 'role', render: (value: string) => accountRoleLabels[value] ?? 'Vai trò chưa xác định' },
+      { title: 'Trạng thái', dataIndex: 'status', render: (value: string) => <StatusChip tone={value === 'ACTIVE' ? 'success' : value === 'LOCKED' || value === 'DISABLED' ? 'error' : 'warning'}>{accountStatusLabels[value] ?? 'Trạng thái chưa xác định'}</StatusChip> },
+      { title: 'Thao tác', render: (_: unknown, account: AuthUser) => <div className="table-actions"><Button onClick={() => setAccountId(account.id)}>Xem chi tiết</Button>{actions(account)}</div> },
+    ],
+    [actions],
+  );
   return <div className="system-screen ops-screen ops-users-screen">
     <PageHeader title="Quản lý người dùng" description="Tra cứu tài khoản, kiểm tra quyền truy cập và quản lý lời mời nhà cung cấp." />
     <Section ariaLabel="Danh sách người dùng" title="Danh sách người dùng" actions={<Button type="primary" disabled={!permitted} onClick={() => setInviteOpen(true)}>Mời nhà cung cấp</Button>}>
@@ -75,12 +90,7 @@ export function SystemUsersPanel() {
       {accounts.isError ? <ErrorState title="Không thể tải danh sách người dùng." message={describeApiError(accounts.error, 'Vui lòng thử lại.')} action={<Button loading={accounts.isFetching} onClick={() => void accounts.refetch()}>Thử lại</Button>} /> : null}
       {mutation.isError ? <Alert showIcon type="error" title={describeApiError(mutation.error, 'Không thể cập nhật trạng thái tài khoản.')} description="Kết quả thao tác có thể chưa rõ. Hãy tải lại trạng thái tài khoản trước khi quyết định thao tác tiếp theo." action={<Button loading={refreshing} onClick={() => void refresh()}>Làm mới trạng thái</Button>} /> : null}
       {mutation.isSuccess ? <p role="status">Đã cập nhật trạng thái tài khoản.</p> : null}
-      {!accounts.isError ? accounts.isLoading ? <LoadingState variant="table" label="Đang tải người dùng…" /> : <DataTableFrame ariaLabel="Bảng người dùng" className="ops-users-table"><p className="ops-table-scroll-hint muted-copy">Cuộn ngang để xem thêm cột.</p><Table<AuthUser> rowKey="id" dataSource={visible ?? []} scroll={{ x: 640 }} pagination={{ ...paginationTextControls, pageSize: 10, showSizeChanger: false, showLessItems: true, responsive: true }} locale={{ emptyText: <EmptyState compact title={query || role || status ? 'Không có người dùng phù hợp với bộ lọc.' : 'Chưa có tài khoản người dùng.'} description="Thay đổi bộ lọc hoặc mời nhà cung cấp để tiếp tục." /> }} columns={[
-        { title: 'Người dùng', render: (_, account) => <div className="ops-cell-lines"><strong>{account.displayName}</strong><small>{account.email}</small></div> },
-        { title: 'Vai trò', dataIndex: 'role', render: (value: string) => accountRoleLabels[value] ?? 'Vai trò chưa xác định' },
-        { title: 'Trạng thái', dataIndex: 'status', render: (value: string) => <StatusChip tone={value === 'ACTIVE' ? 'success' : value === 'LOCKED' || value === 'DISABLED' ? 'error' : 'warning'}>{accountStatusLabels[value] ?? 'Trạng thái chưa xác định'}</StatusChip> },
-        { title: 'Thao tác', render: (_, account) => <div className="table-actions"><Button onClick={() => setAccountId(account.id)}>Xem chi tiết</Button>{actions(account)}</div> },
-      ]} /></DataTableFrame> : null}
+      {!accounts.isError ? accounts.isLoading ? <LoadingState variant="table" label="Đang tải người dùng…" /> : <DataTableFrame ariaLabel="Bảng người dùng" className="ops-users-table"><p className="ops-table-scroll-hint muted-copy">Cuộn ngang để xem thêm cột.</p><Table<AuthUser> rowKey="id" dataSource={visible ?? []} scroll={{ x: 640 }} pagination={{ ...paginationTextControls, pageSize: 10, showSizeChanger: false, showLessItems: true, responsive: true }} locale={{ emptyText: <EmptyState compact title={query || role || status ? 'Không có người dùng phù hợp với bộ lọc.' : 'Chưa có tài khoản người dùng.'} description="Thay đổi bộ lọc hoặc mời nhà cung cấp để tiếp tục." /> }} columns={columns} /></DataTableFrame> : null}
     </Section>
     {permitted ? <ProviderInvitationsPanel open={inviteOpen} onOpenChange={setInviteOpen} /> : null}
     <Drawer className="system-drawer" title="Chi tiết tài khoản" size={520} open={Boolean(accountId)} onClose={() => setAccountId(undefined)}>

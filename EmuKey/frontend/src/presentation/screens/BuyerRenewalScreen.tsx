@@ -11,7 +11,9 @@ import {
   useOrderTerms,
   useRenewalPreview,
 } from '../../application/orders/orderQueries';
+import type { PromotionQuoteResult } from '../../application/promotions/promotionQueries';
 import { OrderEntitlements } from '../components/OrderSummary';
+import { PromotionCodeBox } from '../components/PromotionCodeBox';
 import { ServiceTermsAcceptance } from '../components/ServiceTermsAcceptance';
 import {
   CodeValue,
@@ -26,33 +28,7 @@ import {
   StatusChip,
   formatMoney,
 } from '../components/WorkspacePrimitives';
-
-function formatDateVi(value: string): string {
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) return '—';
-  return new Intl.DateTimeFormat('vi-VN', {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-    timeZone: 'Asia/Ho_Chi_Minh',
-  }).format(parsed);
-}
-
-function formatDateTimeVi(value?: string): string | null {
-  if (!value) return null;
-  const date = new Date(value);
-  if (!Number.isFinite(date.getTime())) return null;
-  const parts = new Intl.DateTimeFormat('vi-VN', {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23',
-  }).formatToParts(date);
-  const part = (type: string) => parts.find((entry) => entry.type === type)?.value;
-  return `${part('day')}/${part('month')}/${part('year')}, ${part('hour')}:${part('minute')}`;
-}
+import { formatDateTimeVi, formatDateVi } from '../formatters';
 
 export function BuyerRenewalScreen() {
   const { licenseId = '' } = useParams();
@@ -65,6 +41,7 @@ export function BuyerRenewalScreen() {
   const waitingTerms = order?.orderStatus === 'WAITING_SERVICE_TERMS_ACCEPTANCE';
   const terms = useOrderTerms(waitingTerms ? order.id : '');
   const [accepted, setAccepted] = useState(false);
+  const [appliedQuote, setAppliedQuote] = useState<PromotionQuoteResult | null>(null);
 
   useEffect(() => {
     setAccepted(false);
@@ -111,7 +88,12 @@ export function BuyerRenewalScreen() {
     mutations.create.error ?? mutations.acceptServiceTerms.error ?? terms.error ?? liveOrder.error;
   const durationMonths = order?.durationMonthsSnapshot ?? offer.durationMonths;
   const planName = order?.planNameSnapshot ?? offer.planName;
-  const totalVnd = order?.priceVndSnapshot ?? offer.priceVnd;
+  const totalVnd = order?.priceVndSnapshot ?? appliedQuote?.payableVnd ?? offer.priceVnd;
+  const discountVnd = order ? (order.discountVnd ?? 0) : (appliedQuote?.discountVnd ?? 0);
+  const listPriceVnd = order
+    ? (order.listPriceVnd ?? (discountVnd > 0 ? order.priceVndSnapshot + discountVnd : order.priceVndSnapshot))
+    : (appliedQuote?.listPriceVnd ?? offer.priceVnd);
+  const promotionCode = order ? order.promotionCode : appliedQuote?.code;
   const busy =
     mutations.create.isPending ||
     mutations.acceptServiceTerms.isPending ||
@@ -128,7 +110,11 @@ export function BuyerRenewalScreen() {
       );
     } else if (!order && offer.canRenew) {
       mutations.create.mutate(
-        { planId: offer.planId, targetLicenseId: licenseId },
+        {
+          planId: offer.planId,
+          targetLicenseId: licenseId,
+          ...(appliedQuote ? { promotionCode: appliedQuote.code } : {}),
+        },
         {
           onSuccess: (value) => {
             setCreatedOrderId(value.id);
@@ -316,6 +302,18 @@ export function BuyerRenewalScreen() {
             </div>
           </Section>
 
+          {!order && offer.canRenew ? (
+            <Section padding="compact" ariaLabel="Mã khuyến mãi">
+              <PromotionCodeBox
+                planId={offer.planId}
+                targetLicenseId={licenseId}
+                disabled={busy}
+                appliedQuote={appliedQuote}
+                onQuoteChange={setAppliedQuote}
+              />
+            </Section>
+          ) : null}
+
           {waitingTerms ? (
             <Section>
               <ServiceTermsAcceptance
@@ -351,6 +349,23 @@ export function BuyerRenewalScreen() {
               <p className="renewal-summary-pending-note">
                 Mã đơn hàng, nhà cung cấp và hạn thanh toán sẽ được xác nhận sau khi tạo đơn.
               </p>
+            ) : null}
+
+            {discountVnd > 0 ? (
+              <div className="order-summary__discount-breakdown">
+                <div className="order-summary__subtotal-row">
+                  <span>Giá gốc</span>
+                  <MoneyValue amount={formatMoney(listPriceVnd)} />
+                </div>
+                <div className="order-summary__discount-row">
+                  <span>Giảm giá{promotionCode ? ` (${promotionCode})` : ''}</span>
+                  <MoneyValue
+                    amount={formatMoney(discountVnd)}
+                    prefix="-"
+                    className="order-summary__discount-amount"
+                  />
+                </div>
+              </div>
             ) : null}
 
             <div className="renewal-summary-total">

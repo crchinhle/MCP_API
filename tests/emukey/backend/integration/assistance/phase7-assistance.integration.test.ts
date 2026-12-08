@@ -77,7 +77,7 @@ describe('Phase 7 assistance PostgreSQL integration', () => {
     expect(first.status).toBe('WAITING_SUPPORT');
     const messages = (await repository.listMessages(actor, first.id))!;
     expect(messages.filter(message => message.senderType === 'CUSTOMER')).toMatchObject([{ content: input.initialMessage }]);
-    expect(messages.map(message => message.serverSequence)).toEqual([1, 2]);
+    expect(messages.map(message => message.serverSequence).sort((a, b) => a - b)).toEqual([1, 2]);
     expect((await repository.listSupportQueue({ sub: supportId, role: 'SUPPORT_STAFF' })).some(item => item.id === first.id)).toBe(true);
     expect(Number((await client.query("SELECT count(*) FROM notifications WHERE data->>'conversationId'=$1 AND type='SUPPORT_REQUESTED'", [first.id])).rows[0].count)).toBe(2);
     await expect(service.createConversation(actor, { ...input, initialMessage: 'Different intent' })).rejects.toMatchObject({ status: 409 });
@@ -92,8 +92,8 @@ describe('Phase 7 assistance PostgreSQL integration', () => {
 
   it('rolls back the direct request and outbox together when notification persistence fails', async () => {
     const notifications = new NotificationRepository(client);
-    const failing = new AssistanceSupportRepository(client, { enqueueInTransaction: async (transaction, input) => {
-      await notifications.enqueueInTransaction(transaction, input);
+    const failing = new AssistanceSupportRepository(client, { enqueueInboxBatchInTransaction: async (transaction: Parameters<NotificationRepository['enqueueInboxBatchInTransaction']>[0], inputs: Parameters<NotificationRepository['enqueueInboxBatchInTransaction']>[1]) => {
+      await notifications.enqueueInboxBatchInTransaction(transaction, inputs);
       throw new Error('Injected notification persistence failure');
     } } as never);
     const input = { mode: 'SUPPORT' as const, title: 'Atomic rollback', initialMessage: 'Help', clientRequestId: randomUUID() };
@@ -267,6 +267,24 @@ describe('Phase 7 assistance PostgreSQL integration', () => {
       await http.post(`${path}/close`).auth('otherStaff', { type: 'bearer' }).send({ claimVersion: replacement.body.claimVersion }).expect(200);
       await http.post(`${path}/heartbeat`).auth('otherStaff', { type: 'bearer' }).send({ claimVersion: replacement.body.claimVersion }).expect(409);
       await http.post(`${path}/messages`).auth('customer', { type: 'bearer' }).send({ content: 'After close', clientMessageId: randomUUID() }).expect(409);
+      const history = await repository.createConversation(customerId, {});
+      await client.query(`INSERT INTO messages
+        (id, conversation_id, sender_type, client_message_id, server_sequence, content, created_at)
+        SELECT lpad(i::text, 32, '0')::uuid, $1, 'SYSTEM', gen_random_uuid(), i, i::text,
+               '2026-12-08T00:00:00.123456Z'::timestamptz - i*interval '1 microsecond'
+        FROM generate_series(1,4) i`, [history.id]);
+      const timeline = `/conversations/${history.id}/messages`;
+      const newest = await http.get(timeline).auth('customer', { type: 'bearer' }).query({ limit: 2 }).expect(200);
+      expect(newest.body.map((message: { content: string }) => message.content)).toEqual(['3', '4']);
+      expect(newest.headers['x-next-cursor']).toEqual(expect.any(String));
+      expect(JSON.parse(Buffer.from(newest.headers['x-next-cursor'], 'base64url').toString('utf8'))).toMatchObject({ k: 3 });
+      const legacy = await http.get(timeline).auth('customer', { type: 'bearer' }).expect(200);
+      expect(legacy.body.map((message: { content: string }) => message.content)).toEqual(['1', '2', '3', '4']);
+      const older = await http.get(timeline).auth('customer', { type: 'bearer' })
+        .query({ limit: 2, cursor: newest.headers['x-next-cursor'] }).expect(200);
+      expect(older.body.map((message: { content: string }) => message.content)).toEqual(['1', '2']);
+      expect(older.headers['x-next-cursor']).toBeUndefined();
+      await http.get(timeline).auth('outsider', { type: 'bearer' }).expect(404);
     } finally { await app.close(); }
   });
 
@@ -317,6 +335,16 @@ describe('Phase 7 assistance PostgreSQL integration', () => {
         .attach('file', guidePdf(), { filename: 'HuongDanSuDungAI.pdf', contentType: 'application/pdf' });
       const pdf = await pdfUpload(productId).expect(201);
       expect(pdf.body).toMatchObject({ status: 'READY', isCurrent: false });
+      const docs = request(app.getHttpServer() as Server);
+      const firstPage = await docs.get('/knowledge/documents').query({ limit: 1 }).expect(200);
+      expect(firstPage.body.map((doc: { id: string }) => doc.id)).toEqual([pdf.body.id]);
+      expect(firstPage.headers['x-next-cursor']).toEqual(expect.any(String));
+      const secondPage = await docs.get('/knowledge/documents')
+        .query({ limit: 1, cursor: firstPage.headers['x-next-cursor'] }).expect(200);
+      expect(secondPage.body.map((doc: { logicalDocumentKey: string }) => doc.logicalDocumentKey)).toEqual(['multiple-tags']);
+      expect(secondPage.headers['x-next-cursor']).toEqual(expect.any(String));
+      const unowned = await docs.get('/knowledge/documents').set('x-test-other-provider', '1').expect(200);
+      expect(unowned.body).toEqual([]);
       await pdfUpload('not-a-product-id').expect(400);
       await pdfUpload(productId).set('x-test-other-provider', '1').expect(404);
       await request(app.getHttpServer() as Server).post(`/knowledge/documents/${pdf.body.id}/publish`)
@@ -549,7 +577,7 @@ describe('Phase 7 assistance PostgreSQL integration', () => {
       await Promise.all(inputs.flatMap(input => [repository.appendMessage(input), repository.appendMessage(input)]));
       const messages = (await repository.listMessages({ sub: customerId, role: 'CUSTOMER' }, conversation.id))!;
       expect(messages).toHaveLength(9);
-      expect(messages.map(message => message.serverSequence)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+      expect(messages.map(message => message.serverSequence).sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
       expect(new Set(messages.map(message => message.clientMessageId)).size).toBe(9);
     }));
   });

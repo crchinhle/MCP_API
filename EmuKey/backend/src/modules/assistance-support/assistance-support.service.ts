@@ -1,3 +1,4 @@
+import type { Pagination } from '../../platform/http/cursor-pagination.js';
 import { BadRequestException, ConflictException, ForbiddenException, HttpException, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 
 import type { AuthPrincipal } from '../identity-access/identity.types.js';
@@ -29,14 +30,14 @@ export class AssistanceSupportService {
     }
   }
 
-  list(actor: AuthPrincipal) {
+  listPage(actor: AuthPrincipal, pagination: Pagination) {
     if (!['CUSTOMER', 'SUPPORT_STAFF', 'SYSTEM_ADMIN'].includes(actor.role)) throw new ForbiddenException();
-    return this.repository.listForActor(actor);
+    return this.repository.listForActorPage(actor, pagination);
   }
 
-  queue(actor: AuthPrincipal) {
+  queuePage(actor: AuthPrincipal, pagination: Pagination) {
     if (actor.role !== 'SUPPORT_STAFF' && actor.role !== 'SYSTEM_ADMIN') throw new ForbiddenException();
-    return this.repository.listSupportQueue(actor);
+    return this.repository.listSupportQueuePage(actor, pagination);
   }
 
   async find(actor: AuthPrincipal, conversationId: string) {
@@ -101,6 +102,12 @@ export class AssistanceSupportService {
     const messages = await this.repository.listMessages(actor, conversationId);
     if (!messages) throw new NotFoundException({ code: 'CONVERSATION_NOT_FOUND' });
     return messages;
+  }
+
+  async listMessagesPage(actor: AuthPrincipal, conversationId: string, pagination: Pagination) {
+    const page = await this.repository.listMessagesPage(actor, conversationId, pagination);
+    if (!page) throw new NotFoundException({ code: 'CONVERSATION_NOT_FOUND' });
+    return page;
   }
 
   async listQueuePreviewMessages(actor: AuthPrincipal, conversationId: string) {

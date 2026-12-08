@@ -13,6 +13,7 @@ import { BlockchainModule } from '../blockchain/blockchain.module.js';
 import { ActivationEnvelopeRecoveryService } from '../blockchain/application/activation-envelope-recovery.service.js';
 import { IdentityModule } from '../identity-access/identity.module.js';
 import { NotificationWriter } from '../operations/application/notification-writer.js';
+import type { InboxNotificationWriter } from '../operations/application/notification.service.js';
 import { OperationsModule } from '../operations/operations.module.js';
 import { CommerceService } from './application/commerce.service.js';
 import {
@@ -43,7 +44,7 @@ const CHAIN_CONFIGURATION = Symbol('CHAIN_CONFIGURATION');
       useFactory: (
         pool: Pool,
         config: ConfigService,
-        notifications: NotificationWriter,
+        notifications: InboxNotificationWriter,
         handoff: ProviderHandoffService,
       ) =>
         new CommerceRepository(

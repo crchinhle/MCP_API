@@ -11,7 +11,7 @@ describe('public activation rate limit', () => {
   let app: INestApplication;
   let attempts = 0;
   const repository = { findActivationLicense: vi.fn().mockResolvedValue(null) };
-  const redis = { incr: vi.fn(async (key: string) => { void key; return ++attempts; }), expire: vi.fn(), ttl: vi.fn().mockResolvedValue(60) };
+  const redis = { eval: vi.fn(async (_script: string, _keyCount: number, _key: string, _window: number) => ++attempts), ttl: vi.fn().mockResolvedValue(60) };
 
   beforeAll(async () => {
     const service = new LicensingService(repository as never, {} as never, {} as never, redis as never, new Uint8Array(32), {} as never);
@@ -43,12 +43,12 @@ describe('public activation rate limit', () => {
       expect(response.headers['retry-after']).toBe('60');
     }
     expect(repository.findActivationLicense.mock.calls.length).toBe(before);
-    expect(new Set(redis.incr.mock.calls.map((args) => args[0])).size).toBe(1);
+    expect(new Set(redis.eval.mock.calls.map((args) => args[2])).size).toBe(1);
   });
 
   it('honors a configured per-minute activation budget', async () => {
     attempts = 0;
-    const configuredRedis = { incr: vi.fn(async (key: string) => { void key; return ++attempts; }), expire: vi.fn(), ttl: vi.fn().mockResolvedValue(12) };
+    const configuredRedis = { eval: vi.fn(async () => ++attempts), ttl: vi.fn().mockResolvedValue(12) };
     const configured = new LicensingService(repository as never, {} as never, {} as never, configuredRedis as never, new Uint8Array(32), {} as never, undefined, 2);
     const configuredModule = await Test.createTestingModule({
       controllers: [LicensingController], providers: [{ provide: LicensingService, useValue: configured }],

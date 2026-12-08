@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { runInNewContext } from 'node:vm';
 import queryString from 'query-string';
-import { acceptServiceTerms, createOrder, storeActivationKey, loadActivationKey, retrieveActivationKey, registerPushToken, restoreSession, logout, login, listOrders, updateProfile, type MobileOrderDetail } from '../../../../EmuKey/mobile/src/infrastructure/api/client';
+import { acceptServiceTerms, createOrder, storeActivationKey, loadActivationKey, retrieveActivationKey, registerPushToken, restoreSession, logout, login, listOrders, listOrdersPage, listConversationMessagesPage, listPaymentHistory, updateProfile, type MobileOrderDetail } from '../../../../EmuKey/mobile/src/infrastructure/api/client';
 
 jest.mock('expo-crypto', () => ({ randomUUID: jest.fn(() => '11111111-2222-4333-8444-555555555555') }));
 jest.mock('expo-secure-store', () => ({ getItemAsync: jest.fn(), setItemAsync: jest.fn(), deleteItemAsync: jest.fn(), WHEN_UNLOCKED_THIS_DEVICE_ONLY: 'device' }));
@@ -287,4 +287,63 @@ it('retries a lost key ACK from the saved receipt and never presents a previous 
   await expect(loadActivationKey('license-1', 2)).resolves.toBeNull();
   await logout();
   expect([...values.values()].some((value) => value.includes('secret-version-1'))).toBe(false);
+});
+
+it('reads X-Next-Cursor header and passes limit/cursor query params in paginated helpers', async () => {
+  const fetchMock = jest.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    const url = String(input);
+    if (url.endsWith('/orders?limit=20')) {
+      return new Response(JSON.stringify([{ id: 'ord-1' }]), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json', 'X-Next-Cursor': 'cur-orders-2' },
+      });
+    }
+    if (url.endsWith('/orders?limit=20&cursor=cur-orders-2')) {
+      return new Response(JSON.stringify([{ id: 'ord-2' }]), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (url.endsWith('/conversations/conv-1/messages?limit=30&cursor=cur-msg-older')) {
+      return new Response(JSON.stringify([{ id: 'm-1', serverSequence: 1 }]), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json', 'X-Next-Cursor': 'cur-msg-oldest' },
+      });
+    }
+    throw new Error(`Unexpected request ${url}`);
+  });
+
+  const firstOrdersPage = await listOrdersPage({ limit: 20 });
+  expect(firstOrdersPage).toEqual({
+    items: [{ id: 'ord-1' }],
+    nextCursor: 'cur-orders-2',
+  });
+
+  const secondOrdersPage = await listOrdersPage({ limit: 20, cursor: 'cur-orders-2' });
+  expect(secondOrdersPage).toEqual({
+    items: [{ id: 'ord-2' }],
+    nextCursor: null,
+  });
+
+  const olderMessagesPage = await listConversationMessagesPage('conv-1', {
+    limit: 30,
+    cursor: 'cur-msg-older',
+  });
+  expect(olderMessagesPage).toEqual({
+    items: [{ id: 'm-1', serverSequence: 1 }],
+    nextCursor: 'cur-msg-oldest',
+  });
+  expect(fetchMock).toHaveBeenCalledTimes(3);
+});
+
+it('passes orderId query param in listPaymentHistory when provided while keeping legacy call intact', async () => {
+  const fetchMock = jest.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+    Response.json([]),
+  );
+
+  await listPaymentHistory();
+  await listPaymentHistory({ orderId: 'order-123' });
+
+  expect(String(fetchMock.mock.calls[0]?.[0])).toMatch(/\/payments\/history$/);
+  expect(String(fetchMock.mock.calls[1]?.[0])).toMatch(/\/payments\/history\?orderId=order-123$/);
 });

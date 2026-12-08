@@ -48,8 +48,54 @@ const IDEMPOTENCY_PREFIX = 'emukey_order_intent_v1_';
 const API_URL = (process.env.EXPO_PUBLIC_API_URL as string | undefined) ?? 'http://localhost:3000/api/v1';
 const REQUEST_TIMEOUT_MS = 8_000;
 
-export type MobileOrderSummary = OrderDto;
-export type MobileOrderDetail = OrderDto;
+export type PromotionDiscountType = 'PERCENT' | 'FIXED';
+export type PromotionAppliesTo = 'ALL' | 'NEW_PURCHASE' | 'RENEWAL';
+
+export interface MobileProductPromotion {
+  readonly code: string;
+  readonly name: string;
+  readonly description?: string | null;
+  readonly discountType: PromotionDiscountType;
+  readonly discountValue: number;
+  readonly maxDiscountVnd?: number | null;
+  readonly minOrderVnd: number;
+  readonly planId?: string | null;
+  readonly appliesTo: PromotionAppliesTo;
+  readonly endsAt?: string | null;
+}
+
+export interface PromotionQuoteRequest {
+  readonly planId: string;
+  readonly code: string;
+  readonly targetLicenseId?: string;
+  readonly deviceQuantity?: number;
+  readonly durationMonths?: 1 | 2 | 3 | 6 | 12;
+}
+
+export interface MobilePromotionQuote {
+  readonly code: string;
+  readonly listPriceVnd: number;
+  readonly discountVnd: number;
+  readonly payableVnd: number;
+  readonly promotion: {
+    readonly name: string;
+    readonly discountType: PromotionDiscountType;
+    readonly discountValue: number;
+  };
+}
+
+export type MobileCreateOrderInput = CreateOrderDto & {
+  readonly promotionCode?: string;
+};
+
+export interface MobileOrderPromotionFields {
+  readonly listPriceVnd?: number | null;
+  readonly discountVnd?: number | null;
+  readonly promotionCode?: string | null;
+}
+
+export type MobileOrderSummary = OrderDto & MobileOrderPromotionFields;
+export type MobileOrderDetail = OrderDto & MobileOrderPromotionFields;
 export type MobileProduct = PublicCatalogProductDto;
 export type MobilePlanComparison = ComparePlansResponseDto;
 export type MobileCheckoutSession = CheckoutSessionDto;
@@ -121,6 +167,16 @@ export interface MobileNotification {
   createdAt?: string;
   readAt?: string | null;
   target?: { kind: 'LICENSE' | 'ORDER' | 'CONVERSATION' | 'PAYMENT' | 'SYSTEM'; id: string | null } | null;
+}
+
+export interface CursorPaginationParams {
+  limit?: number;
+  cursor?: string | null;
+}
+
+export interface CursorPage<T> {
+  items: T[];
+  nextCursor: string | null;
 }
 
 export interface MobileNotificationPage {
@@ -426,8 +482,47 @@ export async function logout(): Promise<void> {
   return work;
 }
 
+function buildQueryPath(
+  basePath: string,
+  params: Record<string, string | number | null | undefined>,
+): string {
+  const searchParams = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== null && value !== '') {
+      searchParams.set(key, String(value));
+    }
+  }
+  const qs = searchParams.toString();
+  return qs ? `${basePath}?${qs}` : basePath;
+}
+
+async function requestCursorPage<T>(
+  basePath: string,
+  params: Record<string, string | number | null | undefined> = {},
+  authenticated = true,
+): Promise<CursorPage<T>> {
+  const response = await request(buildQueryPath(basePath, params), {}, authenticated);
+  const items = await json<T[]>(response);
+  const rawCursor =
+    (response.headers?.get?.('X-Next-Cursor') ?? response.headers?.get?.('x-next-cursor'))?.trim() ||
+    null;
+  return {
+    items: Array.isArray(items) ? items : [],
+    nextCursor: rawCursor,
+  };
+}
+
 export async function listOrders(): Promise<MobileOrderSummary[]> {
   return json(await request('/orders'));
+}
+
+export async function listOrdersPage(
+  params?: CursorPaginationParams,
+): Promise<CursorPage<MobileOrderSummary>> {
+  return requestCursorPage<MobileOrderSummary>('/orders', {
+    limit: params?.limit,
+    cursor: params?.cursor,
+  });
 }
 
 export async function getOrder(id: string): Promise<MobileOrderDetail> {
@@ -450,6 +545,28 @@ export async function listProducts(): Promise<MobileProduct[]> {
   return json(await request('/products', {}, false));
 }
 
+export async function getProductPromotions(
+  productId: string,
+): Promise<MobileProductPromotion[]> {
+  return json(
+    await request(`/products/${encodeURIComponent(productId)}/promotions`, {}, false),
+  );
+}
+
+export async function quotePromotion(
+  input: PromotionQuoteRequest,
+): Promise<MobilePromotionQuote> {
+  return json(
+    await request('/promotions/quote', {
+      method: 'POST',
+      body: JSON.stringify({
+        ...input,
+        code: input.code.trim().toUpperCase(),
+      }),
+    }),
+  );
+}
+
 export async function comparePlans(ids: readonly string[]): Promise<MobilePlanComparison> {
   return json(
     await request(
@@ -463,7 +580,7 @@ export async function comparePlans(ids: readonly string[]): Promise<MobilePlanCo
 const pendingOrderCreations = new Map<string, Promise<MobileOrderDetail>>();
 
 export async function createOrder(
-  input: CreateOrderDto,
+  input: MobileCreateOrderInput,
   licenseKey?: string,
   checkout?: { readonly userId: string; readonly draftId?: string },
 ): Promise<MobileOrderDetail> {
@@ -584,8 +701,20 @@ export async function cancelOrder(id: string): Promise<MobileOrderDetail> {
   );
 }
 
-export async function listPaymentHistory(): Promise<PaymentHistoryDto[]> {
-  return json(await request('/payments/history'));
+export async function listPaymentHistory(options?: {
+  orderId?: string;
+}): Promise<PaymentHistoryDto[]> {
+  return json(await request(buildQueryPath('/payments/history', { orderId: options?.orderId })));
+}
+
+export async function listPaymentHistoryPage(
+  params?: CursorPaginationParams & { orderId?: string },
+): Promise<CursorPage<PaymentHistoryDto>> {
+  return requestCursorPage<PaymentHistoryDto>('/payments/history', {
+    orderId: params?.orderId,
+    limit: params?.limit,
+    cursor: params?.cursor,
+  });
 }
 
 export async function listLicenses(): Promise<MobileLicense[]> {
@@ -719,6 +848,19 @@ export async function getConversation(conversationId: string): Promise<MobileCon
 
 export async function listConversationMessages(conversationId: string): Promise<MobileConversationMessage[]> {
   return json(await request(`/conversations/${encodeURIComponent(conversationId)}/messages`));
+}
+
+export async function listConversationMessagesPage(
+  conversationId: string,
+  params?: CursorPaginationParams,
+): Promise<CursorPage<MobileConversationMessage>> {
+  return requestCursorPage<MobileConversationMessage>(
+    `/conversations/${encodeURIComponent(conversationId)}/messages`,
+    {
+      limit: params?.limit,
+      cursor: params?.cursor,
+    },
+  );
 }
 
 export async function closeConversation(conversationId: string): Promise<MobileConversation> {

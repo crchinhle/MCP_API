@@ -3,6 +3,9 @@ import { randomUUID } from 'node:crypto';
 import { keccak256, stringToHex, type Hex } from 'viem';
 import { Pool, type PoolClient } from 'pg';
 import { canonicalizeEntitlements } from '../../../platform/crypto/license-crypto.js';
+import { withTransaction } from '../../../platform/database/with-transaction.js';
+import { paginate, type Pagination } from '../../../platform/http/cursor-pagination.js';
+import { lifecycleCursorKeys, timestampCursorKey } from '../licensing-pagination.js';
 import { LICENSE_LIFECYCLE_COMMANDS, type LicenseLifecycleCommand, type LicenseLifecycleHistoryItem } from '../licensing.types.js';
 
 export interface LicenseCommandConfig {
@@ -94,35 +97,51 @@ export class LicensingRepository {
     licenseId: string,
     actorUserId: string,
     role: 'PROVIDER_ADMIN' | 'CUSTOMER',
-  ): Promise<LicenseLifecycleHistoryItem[] | null> {
+    page: Pagination,
+  ): Promise<{ items: LicenseLifecycleHistoryItem[]; nextCursor: string | null } | null> {
     type HistoryRow = Omit<LicenseLifecycleHistoryItem, 'requestedAt' | 'confirmedAt'> & {
       requestedAt: Date;
       confirmedAt: Date | null;
+      cursorKey: string;
     };
+    const { cursor, limit } = page;
     const { rows } = await this.pool.query<HistoryRow | { commandId: null }>(
       `SELECT command.id AS "commandId", command.command_type AS action,
               command.payload->>'reason' AS reason,
               command.payload->>'actorUserId' AS "actorUserId", actor.display_name AS "actorName",
               command.created_at AS "requestedAt", command.status,
-              command.confirmed_at AS "confirmedAt", command.transaction_hash AS "transactionHash"
+              command.confirmed_at AS "confirmedAt", command.transaction_hash AS "transactionHash",
+              ${timestampCursorKey('command.created_at')} || '/' || command.license_command_sequence::text AS "cursorKey"
        FROM licenses license
-       LEFT JOIN chain_commands command ON command.license_id=license.id
-         AND command.command_type=ANY($4::text[])
+       LEFT JOIN LATERAL (
+         SELECT id, command_type, payload, created_at, status, confirmed_at, transaction_hash,
+                license_command_sequence, provider_user_id
+         FROM chain_commands command
+         WHERE command.license_id=license.id AND command.command_type=ANY($4::text[])
+         ${cursor ? 'AND (created_at,license_command_sequence,id)<($6::timestamptz,$7::bigint,$8::uuid)' : ''}
+         ORDER BY created_at DESC, license_command_sequence DESC, id DESC LIMIT $5
+       ) command ON true
        LEFT JOIN users actor ON actor.id=command.provider_user_id
          AND actor.id::text=command.payload->>'actorUserId'
        WHERE license.id=$1 AND (
          ($3='PROVIDER_ADMIN' AND license.provider_user_id=$2) OR
          ($3='CUSTOMER' AND license.customer_user_id=$2)
        )
-       ORDER BY command.created_at DESC, command.license_command_sequence DESC`,
-      [licenseId, actorUserId, role, LICENSE_LIFECYCLE_COMMANDS],
+       ORDER BY command.created_at DESC, command.license_command_sequence DESC, command.id DESC`,
+      [licenseId, actorUserId, role, LICENSE_LIFECYCLE_COMMANDS, limit + 1,
+        ...(cursor ? [...lifecycleCursorKeys(cursor), cursor.id] : [])],
     );
     if (rows.length === 0) return null;
-    return rows.flatMap((row) => row.commandId === null ? [] : [{
-      ...row,
-      requestedAt: row.requestedAt.toISOString(),
-      confirmedAt: row.confirmedAt?.toISOString() ?? null,
-    }]);
+    const history = rows.filter((row): row is HistoryRow => row.commandId !== null);
+    const { items, nextCursor } = paginate(history, limit, (row) => ({ k: row.cursorKey, id: row.commandId }));
+    return {
+      items: items.map(({ action, actorName, actorUserId, commandId, confirmedAt, reason, requestedAt, status, transactionHash }) => ({
+        action, actorName, actorUserId, commandId, reason, status, transactionHash,
+        requestedAt: requestedAt.toISOString(),
+        confirmedAt: confirmedAt?.toISOString() ?? null,
+      })),
+      nextCursor,
+    };
   }
 
   async findSecurity(
@@ -209,10 +228,15 @@ export class LicensingRepository {
     deviceId: string,
     expectedBindingGeneration: number,
     config: LicenseCommandConfig,
+    verifiedKey?: { commitment: Hex; keyVersion: number },
   ): Promise<DeviceMutationResult> {
     return this.transaction(async (client) => {
       const license = await this.lockLicense(client, licenseId);
       if (actorUserId) this.requireCustomer(license, actorUserId);
+      if (verifiedKey && (
+        verifiedKey.commitment !== license.activationCommitment ||
+        verifiedKey.keyVersion !== license.activationKeyVersion
+      )) throw new Error('INVALID_KEY_VERSION');
       this.requireUsableLicense(license);
 
       const currentDevice = await client.query<Record<string, unknown>>(
@@ -238,12 +262,13 @@ export class LicensingRepository {
         : 1;
       if (nextBindingGeneration !== expectedBindingGeneration) throw new Error('STALE_DEVICE_GENERATION');
 
-      const activeCount = await client.query<{ count: string }>(
+      const activeDevices = await client.query<{ count: string }>(
         `SELECT count(*)::text AS count FROM license_devices
          WHERE license_id=$1 AND status='ACTIVE'`,
         [licenseId],
       );
-      if (Number(activeCount.rows[0]?.count ?? 0) >= license.maxActiveDevices) throw new Error('DEVICE_QUOTA_EXCEEDED');
+      const activeCount = Number(activeDevices.rows[0]?.count ?? 0);
+      if (activeCount >= license.maxActiveDevices) throw new Error('DEVICE_QUOTA_EXCEEDED');
 
       const existingDeviceId = currentDevice.rows[0]?.id;
       const storedDeviceId = typeof existingDeviceId === 'string' ? existingDeviceId : deviceId;
@@ -261,10 +286,11 @@ export class LicensingRepository {
           [storedDeviceId, licenseId, devicePublicKey.toLowerCase(), expectedBindingGeneration],
         );
       }
-      const stateVersion = await this.bumpDeviceState(client, licenseId);
+      const activeDeviceCount = activeCount + 1;
+      const stateVersion = await this.bumpDeviceState(client, licenseId, activeDeviceCount);
       const commandId = randomUUID();
       const payload = {
-        activeDeviceCount: Number(activeCount.rows[0]?.count ?? 0) + 1,
+        activeDeviceCount,
         commandId,
         deviceStateVersion: stateVersion,
         licenseId,
@@ -305,10 +331,11 @@ export class LicensingRepository {
         `SELECT count(*)::text AS count FROM license_devices WHERE license_id=$1 AND status='ACTIVE'`,
         [licenseId],
       );
-      const stateVersion = await this.bumpDeviceState(client, licenseId);
+      const activeDeviceCount = Number(activeCount.rows[0]?.count ?? 0);
+      const stateVersion = await this.bumpDeviceState(client, licenseId, activeDeviceCount);
       const commandId = randomUUID();
       const payload = {
-        activeDeviceCount: Number(activeCount.rows[0]?.count ?? 0),
+        activeDeviceCount,
         commandId,
         deviceStateVersion: stateVersion,
         licenseId,
@@ -423,16 +450,16 @@ export class LicensingRepository {
     if (license.status !== 'ACTIVE' || license.expiresAt.getTime() <= Date.now()) throw new Error('LICENSE_NOT_ACTIVE');
   }
 
-  private async bumpDeviceState(client: PoolClient, licenseId: string): Promise<number> {
+  private async bumpDeviceState(client: PoolClient, licenseId: string, activeDeviceCount: number): Promise<number> {
     const result = await client.query<{ device_state_version: string }>(
       `UPDATE licenses
-       SET active_device_count=(SELECT count(*) FROM license_devices WHERE license_id=$1 AND status='ACTIVE'),
+       SET active_device_count=$2,
            device_state_version=device_state_version + 1,
            latest_requested_device_sync_version=device_state_version + 1,
            device_sync_status='PENDING', updated_at=now()
        WHERE id=$1
        RETURNING device_state_version`,
-      [licenseId],
+      [licenseId, activeDeviceCount],
     );
     return Number(result.rows[0]?.device_state_version);
   }
@@ -510,18 +537,7 @@ export class LicensingRepository {
     return mapCommand(result.rows[0]!);
   }
 
-  private async transaction<T>(work: (client: PoolClient) => Promise<T>): Promise<T> {
-    const client = await this.pool.connect();
-    try {
-      await client.query('BEGIN');
-      const value = await work(client);
-      await client.query('COMMIT');
-      return value;
-    } catch (error) {
-      await client.query('ROLLBACK');
-      throw error;
-    } finally {
-      client.release();
-    }
+  private transaction<T>(work: (client: PoolClient) => Promise<T>): Promise<T> {
+    return withTransaction(this.pool, work);
   }
 }

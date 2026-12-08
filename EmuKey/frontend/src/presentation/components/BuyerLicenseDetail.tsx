@@ -1,10 +1,11 @@
 import type { ReactNode } from 'react';
 import { Link, useParams } from 'react-router-dom';
 
+import { ApiRequestError } from '../../application/auth/authContext';
 import {
   licenseStatusLabel,
   providerHandoffStatus,
-  useLicenses,
+  useLicense,
 } from '../../application/licenses/licenseQueries';
 import type { LicenseProjectionDto } from '../../infrastructure/api/generated';
 import { ErrorState, LoadingState, PageHeader, StatusChip } from './WorkspacePrimitives';
@@ -22,19 +23,24 @@ export function BuyerLicenseStatus({ license }: { readonly license: LicenseProje
 export function BuyerLicenseDetail({
   children,
 }: {
-  readonly children: (license: LicenseProjectionDto, query: ReturnType<typeof useLicenses>) => ReactNode;
+  readonly children: (license: LicenseProjectionDto, query: ReturnType<typeof useLicense>) => ReactNode;
 }) {
   const { licenseId } = useParams();
-  const licenses = useLicenses();
-  const license = licenses.data?.find(({ id }) => id === licenseId);
+  const licenseQuery = useLicense(licenseId);
+  const license = licenseQuery.data;
+  const notFound =
+    !licenseId ||
+    (licenseQuery.isError &&
+      licenseQuery.error instanceof ApiRequestError &&
+      licenseQuery.error.status === 404);
 
   let content: ReactNode;
-  if (licenses.isPending) {
+  if (licenseQuery.isPending) {
     content = <LoadingState variant="detail" label="Đang tải bản quyền" />;
-  } else if (licenses.isError && !license) {
-    content = <ErrorState title="Không thể tải danh sách bản quyền." message="Vui lòng thử lại." onRetry={() => void licenses.refetch()} />;
+  } else if (licenseQuery.isError && !notFound && !license) {
+    content = <ErrorState title="Không thể tải danh sách bản quyền." message="Vui lòng thử lại." onRetry={() => void licenseQuery.refetch()} />;
   } else if (license) {
-    content = children(license, licenses);
+    content = children(license, licenseQuery);
   } else {
     content = (
       <>

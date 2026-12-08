@@ -1,3 +1,4 @@
+import { memo, useCallback } from 'react';
 import { FlatList, RefreshControl, StyleSheet, View } from 'react-native';
 
 import { useNotifications } from '../../../application/notifications/notificationContext';
@@ -12,6 +13,41 @@ import { StatusBadge } from '../../components/ui/StatusBadge';
 import { SurfaceCard } from '../../components/ui/SurfaceCard';
 import { formatDateTimeVi } from '../../formatters';
 import { colors, spacing } from '../../theme/tokens';
+
+interface NotificationRowProps {
+  readonly item: MobileNotification;
+  readonly onPress: (item: MobileNotification) => void;
+}
+
+const NotificationRow = memo(function NotificationRow({
+  item,
+  onPress,
+}: NotificationRowProps) {
+  return (
+    <SurfaceCard
+      accessibilityLabel={`${item.title}. ${item.isRead ? 'Đã đọc' : 'Chưa đọc'}`}
+      onPress={() => onPress(item)}
+      selected={!item.isRead}
+    >
+      <View style={styles.cardHeader}>
+        <AppText style={styles.title} variant="cardTitle">
+          {item.title}
+        </AppText>
+        {!item.isRead ? (
+          <StatusBadge label="Chưa đọc" tone="info" />
+        ) : null}
+      </View>
+      <AppText tone="secondary" variant="body">
+        {item.content}
+      </AppText>
+      {item.createdAt ? (
+        <AppText tone="muted" variant="tabLabel">
+          {formatDateTimeVi(item.createdAt)}
+        </AppText>
+      ) : null}
+    </SurfaceCard>
+  );
+});
 
 export interface NotificationsScreenProps {
   readonly onBack?: () => void;
@@ -36,12 +72,22 @@ export function NotificationsScreen({
     markRead,
   } = useNotifications();
 
-  const handlePressItem = (item: MobileNotification) => {
-    onOpenTarget(item.target);
-    if (!item.isRead) {
-      void markRead(item.id);
-    }
-  };
+  const handlePressItem = useCallback(
+    (item: MobileNotification) => {
+      onOpenTarget(item.target);
+      if (!item.isRead) {
+        void markRead(item.id);
+      }
+    },
+    [markRead, onOpenTarget],
+  );
+
+  const renderNotificationItem = useCallback(
+    ({ item }: { item: MobileNotification }) => (
+      <NotificationRow item={item} onPress={handlePressItem} />
+    ),
+    [handlePressItem],
+  );
 
   return (
     <Screen
@@ -116,30 +162,7 @@ export function NotificationsScreen({
               tintColor={colors.primary}
             />
           }
-          renderItem={({ item }) => (
-            <SurfaceCard
-              accessibilityLabel={`${item.title}. ${item.isRead ? 'Đã đọc' : 'Chưa đọc'}`}
-              onPress={() => handlePressItem(item)}
-              selected={!item.isRead}
-            >
-              <View style={styles.cardHeader}>
-                <AppText style={styles.title} variant="cardTitle">
-                  {item.title}
-                </AppText>
-                {!item.isRead ? (
-                  <StatusBadge label="Chưa đọc" tone="info" />
-                ) : null}
-              </View>
-              <AppText tone="secondary" variant="body">
-                {item.content}
-              </AppText>
-              {item.createdAt ? (
-                <AppText tone="muted" variant="tabLabel">
-                  {formatDateTimeVi(item.createdAt)}
-                </AppText>
-              ) : null}
-            </SurfaceCard>
-          )}
+          renderItem={renderNotificationItem}
         />
       )}
     </Screen>

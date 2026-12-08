@@ -33,21 +33,10 @@ import {
   formatMoney,
 } from '../components/WorkspacePrimitives';
 import { licenseManagePath } from '../components/licenseDisplay';
+import { formatDateVi } from '../formatters';
 
 function formatMetric(value: number): string {
   return String(value);
-}
-
-function formatDateVi(value: string | undefined): string {
-  if (!value) return '—';
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) return '—';
-  return new Intl.DateTimeFormat('vi-VN', {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-    timeZone: 'Asia/Ho_Chi_Minh',
-  }).format(parsed);
 }
 
 export function BuyerHomeScreen() {
@@ -296,7 +285,7 @@ export function BuyerHomeScreen() {
                           <StatusChip tone={tone}>{label}</StatusChip>
                         </div>
                         <span className="buyer-home-list-sub">
-                          {order.productNameSnapshot} · {formatDateVi(order.createdAt)}
+                          {order.productNameSnapshot} · {formatDateVi(order.createdAt ?? '')}
                         </span>
                       </div>
                       <div className="buyer-home-list-aside">

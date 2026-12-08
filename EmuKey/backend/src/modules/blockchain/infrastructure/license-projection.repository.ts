@@ -3,6 +3,8 @@ import { Pool } from 'pg';
 import type { Hex } from 'viem';
 
 import { activationCommitment } from '../../../platform/crypto/license-crypto.js';
+import { cursorTimestampKey, paginate, type Pagination } from '../../../platform/http/cursor-pagination.js';
+import { timestampCursorKey } from '../../licensing/licensing-pagination.js';
 import type {
   PublicLicenseHistoryChangeDto,
   PublicLicenseHistoryEventDto,
@@ -60,6 +62,22 @@ function statusDisplayLabel(status: string): string {
   }
 }
 
+const CURRENT_DELIVERY_JOIN = `LEFT JOIN provider_license_deliveries delivery
+  ON delivery.license_id=l.id AND delivery.revision=l.provider_revision`;
+
+const LATEST_ACTIVATION_COMMAND = `
+  SELECT cc.id FROM chain_commands cc
+  JOIN chain_events ce ON ce.chain_command_id=cc.id
+    AND ce.finality_status='CONFIRMED'
+    AND ce.event_type=CASE cc.command_type
+      WHEN 'ISSUE_LICENSE' THEN 'LICENSE_ISSUED'
+      WHEN 'ROTATE_KEY' THEN 'KEY_ROTATED'
+    END
+  WHERE cc.license_id=l.id
+    AND cc.command_type IN ('ISSUE_LICENSE','ROTATE_KEY') AND cc.status='CONFIRMED'
+    AND l.status='ACTIVE' AND l.expires_at>now() AND l.activation_key_trust_status='TRUSTED'
+  ORDER BY cc.confirmed_at DESC LIMIT 1`;
+
 const PRIVATE_COLUMNS = `
   l.id, l.public_license_id, l.origin_order_id,
   CASE WHEN l.status='ACTIVE' AND l.expires_at <= now() THEN 'EXPIRED' ELSE l.status END AS status,
@@ -72,13 +90,26 @@ const PRIVATE_COLUMNS = `
   provider.organization_name AS provider_organization_name,
   ce.transaction_hash, ce.block_number, ce.confirmation_count, ce.finality_status,
   l.fulfillment_mode,l.provider_revision,
-  (SELECT d.status FROM provider_license_deliveries d WHERE d.license_id=l.id AND d.revision=l.provider_revision) AS provider_delivery_status,
-  (SELECT d.accepted_at FROM provider_license_deliveries d WHERE d.license_id=l.id AND d.revision=l.provider_revision) AS provider_accepted_at`;
+  delivery.status AS provider_delivery_status, delivery.accepted_at AS provider_accepted_at`;
 
 export class LicenseProjectionRepository implements LicenseProjectionReader {
   constructor(private readonly pool: Pool) {}
 
-  async listProvider(providerUserId: string) {
+  private async listPage(owner: 'provider_user_id' | 'customer_user_id', ownerId: string, page: Pagination) {
+    const { cursor, limit } = page;
+    const { rows } = await this.pool.query<{ id: string; cursor_key: string }>(
+      `SELECT id, ${timestampCursorKey('created_at')} AS cursor_key
+       FROM licenses WHERE ${owner}=$1
+       ${cursor ? 'AND (created_at,id)<($3::timestamptz,$4::uuid)' : ''}
+       ORDER BY created_at DESC,id DESC LIMIT $2`,
+      cursor ? [ownerId, limit + 1, cursorTimestampKey(cursor), cursor.id] : [ownerId, limit + 1],
+    );
+    return paginate(rows, limit, (row) => ({ k: row.cursor_key, id: row.id }));
+  }
+
+  async listProvider(providerUserId: string, page: Pagination) {
+    const { items, nextCursor } = await this.listPage('provider_user_id', providerUserId, page);
+    if (!items.length) return { items: [], nextCursor };
     const result = await this.pool.query<Record<string, unknown>>(
       `SELECT ${PRIVATE_COLUMNS}, customer.display_name AS customer_name, l.customer_user_id, l.product_id,
        EXISTS (SELECT 1 FROM provider_license_deliveries d WHERE d.license_id=l.id
@@ -89,24 +120,44 @@ export class LicenseProjectionRepository implements LicenseProjectionReader {
        JOIN plans pl ON pl.id=l.plan_id JOIN users provider ON provider.id=l.provider_user_id
        JOIN users customer ON customer.id=l.customer_user_id JOIN orders o ON o.id=l.origin_order_id
        LEFT JOIN chain_events ce ON ce.id=l.last_applied_chain_event_id
-       WHERE l.provider_user_id=$1
-       ORDER BY l.created_at DESC`,
-      [providerUserId],
+       ${CURRENT_DELIVERY_JOIN}
+       WHERE l.provider_user_id=$1 AND l.id=ANY($2::uuid[])
+       ORDER BY l.created_at DESC,l.id DESC`,
+      [providerUserId, items.map(({ id }) => id)],
     );
-    return result.rows.map((row) => this.map(row));
+    return { items: result.rows.map((row) => this.map(row)), nextCursor };
   }
 
-  async listCustomer(customerUserId: string) {
+  async listCustomer(customerUserId: string, page: Pagination) {
+    const { items, nextCursor } = await this.listPage('customer_user_id', customerUserId, page);
+    if (!items.length) return { items: [], nextCursor };
     const result = await this.pool.query<Record<string, unknown>>(
-      `SELECT ${PRIVATE_COLUMNS}
+      `SELECT ${PRIVATE_COLUMNS}, activation.id AS activation_command_id,
+       NOT EXISTS (SELECT 1 FROM license_key_deliveries receipt
+         WHERE receipt.license_id=l.id AND receipt.key_version=l.activation_key_version
+           AND receipt.customer_user_id=l.customer_user_id
+           AND (receipt.acknowledged_at IS NOT NULL OR receipt.retry_until<=statement_timestamp())
+       ) AS receipt_available
        FROM licenses l JOIN products p ON p.id=l.product_id
        JOIN plans pl ON pl.id=l.plan_id JOIN users provider ON provider.id=l.provider_user_id
        LEFT JOIN chain_events ce ON ce.id=l.last_applied_chain_event_id
-       WHERE l.customer_user_id=$1
-       ORDER BY l.created_at DESC`,
-      [customerUserId],
+       ${CURRENT_DELIVERY_JOIN}
+       LEFT JOIN LATERAL (
+         SELECT command.id FROM (${LATEST_ACTIVATION_COMMAND}) command
+         WHERE l.fulfillment_mode<>'PROVIDER_HANDOFF'
+       ) activation ON true
+       WHERE l.customer_user_id=$1 AND l.id=ANY($2::uuid[])
+       ORDER BY l.created_at DESC,l.id DESC`,
+      [customerUserId, items.map(({ id }) => id)],
     );
-    return result.rows.map((row) => this.map(row));
+    return {
+      items: result.rows.map((row) => ({
+        license: this.map(row),
+        activationCommandId: typeof row.activation_command_id === 'string' ? row.activation_command_id : null,
+        receiptAvailable: row.receipt_available === true,
+      })),
+      nextCursor,
+    };
   }
 
   async findProvider(providerUserId: string, id: string) {
@@ -115,6 +166,7 @@ export class LicenseProjectionRepository implements LicenseProjectionReader {
        FROM licenses l JOIN products p ON p.id=l.product_id
        JOIN plans pl ON pl.id=l.plan_id JOIN users provider ON provider.id=l.provider_user_id
        LEFT JOIN chain_events ce ON ce.id=l.last_applied_chain_event_id
+       ${CURRENT_DELIVERY_JOIN}
        WHERE l.id=$2 AND l.provider_user_id=$1`,
       [providerUserId, id],
     );
@@ -127,6 +179,7 @@ export class LicenseProjectionRepository implements LicenseProjectionReader {
        FROM licenses l JOIN products p ON p.id=l.product_id
        JOIN plans pl ON pl.id=l.plan_id JOIN users provider ON provider.id=l.provider_user_id
        LEFT JOIN chain_events ce ON ce.id=l.last_applied_chain_event_id
+       ${CURRENT_DELIVERY_JOIN}
        WHERE l.id=$2 AND l.customer_user_id=$1`,
       [customerUserId, id],
     );
@@ -818,21 +871,11 @@ export class LicenseProjectionRepository implements LicenseProjectionReader {
       key_version: number;
       license_id: string;
     }>(
-       `SELECT cc.id AS command_id, l.id AS license_id,
+       `SELECT command.id AS command_id, l.id AS license_id,
           ('0x' || encode(l.activation_commitment, 'hex')) AS commitment,
           l.activation_key_version AS key_version
-         FROM licenses l JOIN chain_commands cc ON cc.license_id=l.id
-           AND cc.command_type IN ('ISSUE_LICENSE','ROTATE_KEY') AND cc.status='CONFIRMED'
-         JOIN chain_events ce ON ce.chain_command_id=cc.id
-           AND ce.finality_status='CONFIRMED'
-           AND ce.event_type = CASE cc.command_type
-             WHEN 'ISSUE_LICENSE' THEN 'LICENSE_ISSUED'
-             WHEN 'ROTATE_KEY' THEN 'KEY_ROTATED'
-           END
-          WHERE l.id=$1 AND l.status='ACTIVE' AND l.expires_at > now()
-            AND l.activation_key_trust_status='TRUSTED'
-            AND l.customer_user_id=$2
-         ORDER BY cc.confirmed_at DESC LIMIT 1`,
+         FROM licenses l JOIN LATERAL (${LATEST_ACTIVATION_COMMAND}) command ON true
+         WHERE l.id=$1 AND l.customer_user_id=$2`,
       [id, customerUserId],
     );
     return result.rows[0] ?? null;

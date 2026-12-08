@@ -18,6 +18,7 @@ import { Alert, Button, Modal, Skeleton, Spin, Tooltip } from 'antd';
 import { Link } from 'react-router-dom';
 
 import type { MetricRecord, StatusTone } from '../../domain/workspace';
+import { formatVnd } from '../formatters';
 
 export type ExtendedStatusTone = StatusTone | 'primary';
 
@@ -156,7 +157,7 @@ export function PageLoading({ label = 'Đang tải nội dung' }: { readonly lab
 }
 
 export function formatMoney(value: number): string {
-  return `${new Intl.NumberFormat('vi-VN').format(value)} ₫`;
+  return formatVnd(value);
 }
 
 export const paymentClassificationLabels: Record<string, string> = {
@@ -506,9 +507,10 @@ export interface CodeValueProps {
   readonly className?: string;
 }
 
-function truncateMiddle(value: string, head: number, tail: number): string {
-  if (value.length <= head + tail + 3) return value;
-  return `${value.slice(0, head)}…${value.slice(-tail)}`;
+function truncateMiddle(value: string | undefined, head: number, tail: number): string {
+  const normalized = value ?? '';
+  if (normalized.length <= head + tail + 3) return normalized;
+  return `${normalized.slice(0, head)}…${normalized.slice(-tail)}`;
 }
 
 /**
@@ -535,7 +537,8 @@ export function CodeValue({
     return () => window.clearTimeout(timer);
   }, [copyState]);
 
-  const display = truncate ? truncateMiddle(value, head, tail) : value;
+  const safeValue = value ?? '';
+  const display = truncate ? truncateMiddle(safeValue, head, tail) : safeValue;
 
   const handleCopy = async () => {
     try {
@@ -543,7 +546,7 @@ export function CodeValue({
         setCopyState('error');
         return;
       }
-      await navigator.clipboard.writeText(value);
+      await navigator.clipboard.writeText(safeValue);
       setCopyState('copied');
     } catch {
       setCopyState('error');
@@ -565,10 +568,10 @@ export function CodeValue({
 
   return (
     <span className={`code-value${className ? ` ${className}` : ''}`}>
-      <Tooltip title={tooltipTitle ?? value}>{codeNode}</Tooltip>
+      <Tooltip title={tooltipTitle ?? safeValue}>{codeNode}</Tooltip>
       {copyable ? (
         <button
-          aria-label={`${copyLabel}: ${value}`}
+          aria-label={`${copyLabel}: ${safeValue}`}
           className="code-value-copy"
           onClick={(event) => {
             event.stopPropagation();

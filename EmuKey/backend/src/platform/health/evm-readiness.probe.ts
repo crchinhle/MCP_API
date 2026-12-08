@@ -51,10 +51,11 @@ export class EvmReadinessProbe implements ReadinessProbe {
     });
   }
 
-  async check(): Promise<void> {
+  async check(signal?: AbortSignal): Promise<void> {
     if ((await this.client.getChainId()) !== this.chainId) {
       throw new Error('EVM_CHAIN_ID_MISMATCH');
     }
+    signal?.throwIfAborted();
     const code = await this.client.getCode({ address: this.address });
     if (!code || code === '0x') {
       throw new Error('EVM_CONTRACT_NOT_DEPLOYED');

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import { Image, StyleSheet, View } from 'react-native';
 
 import type { MobileProduct } from '../../infrastructure/api/client';
@@ -15,7 +15,7 @@ export interface ProductCardProps {
   readonly variant?: 'list' | 'featured';
 }
 
-export function ProductCard({ product, onOpen, compact = false, variant = 'list' }: ProductCardProps) {
+export const ProductCard = memo(function ProductCard({ product, onOpen, compact = false, variant = 'list' }: ProductCardProps) {
   const [imageFailed, setImageFailed] = useState(false);
   const minPrice = product.plans.length
     ? Math.min(...product.plans.map((plan) => plan.priceVnd))
@@ -113,7 +113,7 @@ export function ProductCard({ product, onOpen, compact = false, variant = 'list'
       </View>
     </SurfaceCard>
   );
-}
+});
 
 const styles = StyleSheet.create({
   featuredCard: {

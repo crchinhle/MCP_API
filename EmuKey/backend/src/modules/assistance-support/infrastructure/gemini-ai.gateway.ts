@@ -101,8 +101,8 @@ export class GeminiAiGateway implements AiGatewayPort {
     this.client = new GoogleGenAI({ apiKey: options.apiKey });
   }
 
-  private async withStructuredRetry<T>(stage: 'understanding' | 'catalog-selection' | 'grounded-answer', operation: (signal: AbortSignal) => Promise<T>): Promise<T> {
-    const signal = AbortSignal.timeout(Math.min(this.options.timeoutMs, 20000));
+  private async withStructuredRetry<T>(stage: 'understanding' | 'catalog-selection' | 'grounded-answer', operation: (signal: AbortSignal) => Promise<T>, requestSignal?: AbortSignal): Promise<T> {
+    const signal = requestSignal ?? AbortSignal.timeout(Math.min(this.options.timeoutMs, 20000));
     const run = async (attempt: number): Promise<T> => {
       const started = Date.now();
       try {
@@ -116,7 +116,7 @@ export class GeminiAiGateway implements AiGatewayPort {
         const transient = status !== null && [408, 429, 500, 502, 503, 504].includes(status);
         const retrying = !signal.aborted && (invalid ? attempt === 0 : transient && attempt < 2);
         // Spread transient retries apart so they do not hit the same overload
-        // window. All attempts still share the original stage deadline.
+        // window. All attempts still share the original request deadline.
         const retryDelayMs = retrying && !invalid
           ? Math.round(Math.min(1000, this.options.timeoutMs / 8) * 2 ** attempt * (0.8 + Math.random() * 0.4))
           : 0;
@@ -135,7 +135,7 @@ export class GeminiAiGateway implements AiGatewayPort {
     return run(0);
   }
 
-  async understandQuestion(input: { question: string; history?: Array<{ role: 'user' | 'assistant'; content: string }> }): Promise<QuestionUnderstanding> {
+  async understandQuestion(input: Parameters<NonNullable<AiGatewayPort['understandQuestion']>>[0]): Promise<QuestionUnderstanding> {
     return this.withStructuredRetry('understanding', async signal => {
       const response = await this.client.models.generateContent({
         model: this.options.model,
@@ -168,7 +168,7 @@ export class GeminiAiGateway implements AiGatewayPort {
       // Technical/support intents retain their own routing.
       if (value.intent === 'PRODUCT_QA' && value.reference.mode !== 'NONE') value.intent = 'FOLLOW_UP';
       return value;
-    });
+    }, input.signal);
   }
 
   async selectCatalog(input: GroundedQuestion): Promise<CatalogSelection> {
@@ -202,7 +202,7 @@ export class GeminiAiGateway implements AiGatewayPort {
         || (value.ambiguous && (value.sourceIds.length !== 0 || value.clarification === null))
         || (!value.ambiguous && value.clarification !== null)) throw new Error('GEMINI_INVALID_RESPONSE');
       return value;
-    });
+    }, input.signal);
   }
 
   async answerGrounded(input: GroundedQuestion): Promise<GroundedAnswer> {
@@ -258,6 +258,6 @@ export class GeminiAiGateway implements AiGatewayPort {
       grounded: parsed.grounded,
       evidence: parsed.evidence,
     };
-    });
+    }, input.signal);
   }
 }

@@ -5,11 +5,11 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 
 import { useOptionalAuth } from '../../application/auth/authContext';
 import {
-  formatVnd,
   useComparePlans,
   useProducts,
 } from '../../application/catalog/catalogQueries';
 import type { Product } from '../../domain/product';
+import { formatVnd } from '../formatters';
 import { PublicFooter, useInAppLinkClick } from '../components/PublicFooter';
 import { PurchaseFlowModal } from '../components/PurchaseFlowModal';
 import { SiteHeader } from '../components/SiteHeader';

@@ -50,7 +50,7 @@ export class AiCatalogIndexer implements OnModuleInit, OnModuleDestroy {
           );
       }, 60000);
       heartbeat.unref();
-      await this.repository.reindex();
+      await this.repository.reindex(async () => !this.stopped && (await this.redis.get(key)) === token);
     } catch {
       this.logger.warn({ event: 'ai.catalog.index_retry_pending' });
     } finally {

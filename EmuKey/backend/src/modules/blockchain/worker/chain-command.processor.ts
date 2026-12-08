@@ -1,5 +1,5 @@
 import { Processor, WorkerHost } from '@nestjs/bullmq';
-import { Logger } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import type { Job } from 'bullmq';
 
 import { ChainCommandService } from '../application/chain-command.service.js';
@@ -8,25 +8,20 @@ import { findChainRpcError, type ChainRpcError } from '../../../platform/blockch
 import { errorDiagnostics } from '../../../platform/observability/error-diagnostics.js';
 
 export const CHAIN_COMMAND_QUEUE = 'chain-command-trigger';
+export const CHAIN_RECONCILIATION_JOB = 'reconcile-postgres';
 const RPC_WARNING_INTERVAL_MS = 60_000;
 const RPC_OUTAGE_MS = 5 * RPC_WARNING_INTERVAL_MS;
 
-@Processor(CHAIN_COMMAND_QUEUE, { concurrency: 1 })
-export class ChainCommandProcessor extends WorkerHost {
-  private readonly logger = new Logger(ChainCommandProcessor.name);
+@Injectable()
+export class ChainReconciliationProcessor {
+  private readonly logger = new Logger(ChainReconciliationProcessor.name);
   private readonly rpcWarnings = new Map<string, { nextWarningAt: number; repeatCount: number }>();
   private rpcOutage: { startedAt: number; escalated: boolean; failureCount: number } | undefined;
 
-  constructor(
-    private readonly commands: ChainCommandService,
-    private readonly reconciliation: BlockchainReconciliationService,
-  ) {
-    super();
-  }
+  constructor(private readonly reconciliation: BlockchainReconciliationService) {}
 
   async process(job: Job): Promise<void> {
-    const workerId = `bullmq:${job.id ?? 'scheduled'}`;
-    await this.commands.processNext(workerId);
+    const workerId = `bullmq:reconcile:${job.id ?? 'scheduled'}`;
     try {
       await this.reconciliation.runAutomatic(workerId);
       this.rpcOutage = undefined;
@@ -77,5 +72,20 @@ export class ChainCommandProcessor extends WorkerHost {
     const frames = 'errorStack' in diagnostics && typeof diagnostics.errorStack === 'string'
       ? diagnostics.errorStack.split('\n').slice(1) : [];
     return { errorMessage: error.operation, errorStack: [`Error: ${error.operation}`, ...frames].join('\n') };
+  }
+}
+
+@Processor(CHAIN_COMMAND_QUEUE, { concurrency: 1 })
+export class ChainCommandProcessor extends WorkerHost {
+  constructor(
+    private readonly commands: ChainCommandService,
+    private readonly reconciliation: ChainReconciliationProcessor,
+  ) {
+    super();
+  }
+
+  async process(job: Job): Promise<void> {
+    if (job.name === CHAIN_RECONCILIATION_JOB) return this.reconciliation.process(job);
+    await this.commands.processNext(`bullmq:dispatch:${job.id ?? 'scheduled'}`);
   }
 }

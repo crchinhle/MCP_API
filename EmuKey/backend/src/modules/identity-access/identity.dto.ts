@@ -10,6 +10,8 @@ import {
   MinLength,
 } from 'class-validator';
 
+import { ROLES, USER_STATES, type PublicIdentityUser } from './identity.types.js';
+
 const STRONG_PASSWORD_PATTERN = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9\s]).+$/;
 const STRONG_PASSWORD_OPENAPI_PATTERN =
   '^(?=.*[a-z])(?=.*[A-Z])(?=.*\\d)(?=.*[^A-Za-z0-9\\s]).+$';
@@ -50,6 +52,20 @@ export class NativeSessionDto {
   @ApiProperty() accessToken!: string;
   @ApiProperty() refreshToken!: string;
   @ApiProperty({ type: NativeUserDto }) user!: NativeUserDto;
+}
+
+export class PublicIdentityUserDto implements PublicIdentityUser {
+  @ApiProperty({ format: 'uuid' }) id!: string;
+  @ApiProperty({ format: 'email' }) email!: string;
+  @ApiProperty() displayName!: string;
+  @ApiProperty({ enum: ROLES }) role!: PublicIdentityUser['role'];
+  @ApiProperty({ enum: USER_STATES }) status!: PublicIdentityUser['status'];
+  @ApiProperty() sessionVersion!: number;
+  @ApiProperty({ enum: ['INDIVIDUAL', 'STUDENT', 'BUSINESS'], nullable: true }) customerType!: PublicIdentityUser['customerType'];
+  @ApiProperty({ type: String, format: 'date-time', nullable: true }) emailVerifiedAt!: Date | null;
+  @ApiProperty({ type: String, nullable: true }) phone!: string | null;
+  @ApiProperty({ type: String, nullable: true }) address!: string | null;
+  @ApiProperty({ type: String, nullable: true }) organizationName!: string | null;
 }
 
 export class RegisterDto extends CredentialsDto {

@@ -20,7 +20,7 @@ import { ChainEventRepository } from '../dist/modules/blockchain/infrastructure/
 import { ViemChainEventSource } from '../dist/modules/blockchain/infrastructure/viem-chain-event-source.js';
 import { ViemChainRelayer } from '../dist/modules/blockchain/infrastructure/viem-chain-relayer.js';
 import { BlockchainOperationsController } from '../dist/modules/blockchain/presentation/blockchain-operations.controller.js';
-import { ChainCommandProcessor } from '../dist/modules/blockchain/worker/chain-command.processor.js';
+import { ChainReconciliationProcessor } from '../dist/modules/blockchain/worker/chain-command.processor.js';
 import { IdentityService } from '../dist/modules/identity-access/identity.service.js';
 import { ChainRpcError, createViemRpcTransport } from '../dist/platform/blockchain/viem-rpc-transport.js';
 import { ApiExceptionFilter } from '../dist/platform/http/api-exception.filter.js';
@@ -61,6 +61,11 @@ const transactionQuery = mock.fn(async (sql) => {
   return { rows: [] };
 });
 const query = mock.fn(async (sql) => {
+  if (sql.includes('AS "leaseActive"')) return { rows: row ? [{
+    id: row.id, status: row.status, transactionHash: row.transaction_hash, receiptStatus: row.receipt_status,
+    hasHistoricalNonce: row.verified_historical_nonce != null, leaseActive: row.lease_active,
+    network: row.network, chainId: row.chain_id, contractAddress: row.contract_address,
+  }] : [] };
   if (sql.includes('ORDER BY c.updated_at')) return { rows: [commandView(), commandView()] };
   if (sql.includes('JOIN licenses l')) return { rows: [{
     ...commandView(), licenseStatus: 'ACTIVE', expiresAt: expiration, lastAppliedChainEventId: null,
@@ -197,7 +202,7 @@ test('returns a retryable HTTP status for receipt RPC outages without leaking th
   assert.match(log, /CHAIN_RPC_RECEIPT_FAILED/);
   assert.ok(!log.includes(secret));
   assert.equal(registry.indexCommand.mock.callCount(), 0);
-  assert.equal(transactionQuery.mock.calls.at(-1).arguments[0], 'ROLLBACK');
+  assert.equal(transactionQuery.mock.callCount(), 0);
 });
 
 async function rpcServer(t, respond) {
@@ -282,7 +287,7 @@ test('fails over after three lag attempts per provider and throttles persistent 
   assert.deepEqual(order, ['primary', 'primary', 'primary', 'fallback', 'fallback', 'fallback']);
 
   let rpcError = failure;
-  const processor = new ChainCommandProcessor({ processNext: async () => {} }, {
+  const processor = new ChainReconciliationProcessor({
     runAutomatic: async () => { throw rpcError; },
   });
   const warn = mock.fn();
@@ -391,7 +396,7 @@ test('coalesces consecutive reconciliation RPC warnings and keeps full diagnosti
   const source = new ViemChainEventSource({ ...registryOwner, rpcUrl: primary.url });
   const failure = await source.contractEvents(1, 10).catch((error) => error);
   const runAutomatic = mock.fn(async () => { throw failure; });
-  const processor = new ChainCommandProcessor({ processNext: async () => {} }, { runAutomatic });
+  const processor = new ChainReconciliationProcessor({ runAutomatic });
   const warn = t.mock.method(Logger.prototype, 'warn', () => {});
   const error = t.mock.method(Logger.prototype, 'error', () => {});
   const now = t.mock.method(Date, 'now', () => 100_000);
@@ -436,7 +441,7 @@ test('throttles per operation across poll successes and escalates once per RPC o
   const failedTime = new ChainRpcError('CHAIN_RPC_BLOCK_TIMESTAMP_FAILED', new Error(`timed out ${sensitive}`));
   let failure = new Error('OUTER_WRAPPER', { cause: failedLogs });
   let time = 100_000;
-  const processor = new ChainCommandProcessor({ processNext: async () => {} }, {
+  const processor = new ChainReconciliationProcessor({
     runAutomatic: async () => { if (failure) throw failure; },
   });
   t.mock.method(Date, 'now', () => time);
@@ -681,6 +686,8 @@ test('replays a receipt-indexed rotation without the old command payload fields'
     if (sql.includes('SELECT id FROM chain_events')) {
       return { rows: [{ id: eventId }] };
     }
+    if (sql.startsWith('SELECT license_id FROM chain_events')) return { rows: [{ license_id: licenseId }] };
+    if (sql.startsWith('SELECT id FROM licenses')) return { rows: [{ id: licenseId }] };
     if (sql.includes("WHERE id=$1 AND finality_status='CONFIRMED'")) {
       assert.deepEqual(params, [eventId, 4, blockHash]);
       return { rows: [{ id: eventId }] };

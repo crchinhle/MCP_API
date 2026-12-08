@@ -9,6 +9,7 @@ import { validateEnvironment } from './config/environment.js';
 import { DatabasePool } from './database/database-pool.js';
 import { REDACTED_LOG_PATHS } from './observability/log-redaction.js';
 import { RedisClient } from './redis/redis-client.js';
+import { Argon2Admission } from './security/argon2-admission.js';
 import { ServiceTermsContent } from './terms/service-terms-content.js';
 import { LocalPrivateStorage } from './storage/local-private-storage.js';
 import { CloudinaryPrivateStorage } from './storage/cloudinary-private-storage.js';
@@ -24,6 +25,7 @@ const queueImports =
         BullModule.forRootAsync({
           inject: [ConfigService],
           useFactory: (config: ConfigService) => ({
+            // BullMQ creates its own connections and sets unlimited retries for blocking clients.
             connection: { url: config.getOrThrow<string>('REDIS_URL') },
           }),
         }),
@@ -34,6 +36,7 @@ const queueImports =
   imports: [
     ConfigModule.forRoot({
       cache: true,
+      ignoreEnvFile: process.env.NODE_ENV === 'test',
       isGlobal: true,
       validate: validateEnvironment,
     }),
@@ -51,6 +54,7 @@ const queueImports =
     }),
   ],
   providers: [
+    Argon2Admission,
     ServiceTermsContent,
     DatabasePool,
     RedisClient,
@@ -65,6 +69,7 @@ const queueImports =
            apiKey: config.getOrThrow<string>('CLOUDINARY_API_KEY'),
            apiSecret: config.getOrThrow<string>('CLOUDINARY_API_SECRET'),
            folder: config.getOrThrow<string>('CLOUDINARY_FOLDER'),
+           maxDownloadBytes: config.getOrThrow<number>('KNOWLEDGE_MAX_FILE_BYTES'),
          });
          throw new Error(`Storage adapter ${adapter} is not configured`);
       },
@@ -72,6 +77,6 @@ const queueImports =
     { provide: Pool, useExisting: DatabasePool },
     { provide: Redis, useExisting: RedisClient },
   ],
-  exports: [ConfigModule, Pool, Redis, PRIVATE_STORAGE, ServiceTermsContent],
+  exports: [ConfigModule, Pool, Redis, PRIVATE_STORAGE, ServiceTermsContent, Argon2Admission],
 })
 export class PlatformCoreModule {}

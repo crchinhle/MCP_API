@@ -7,6 +7,8 @@ import {
   Param,
   ParseUUIDPipe,
   Post,
+  Query,
+  Res,
   UseGuards,
 } from '@nestjs/common';
 import {
@@ -16,7 +18,9 @@ import {
   ApiOperation,
   ApiTags,
 } from '@nestjs/swagger';
+import type { Response } from 'express';
 
+import { ApiCursorPagination, setNextCursorHeader } from '../../../platform/http/cursor-pagination.js';
 import {
   CurrentUser,
   Roles,
@@ -26,6 +30,7 @@ import {
   RolesGuard,
 } from '../../identity-access/security.guards.js';
 import type { AuthPrincipal } from '../../identity-access/identity.types.js';
+import { parseLicensingPagination } from '../../licensing/licensing-pagination.js';
 import { LicenseQueryService } from '../application/license-query.service.js';
 import {
   ActivationKeyDto,
@@ -45,9 +50,16 @@ export class LicenseController {
   @UseGuards(AuthGuard, RolesGuard)
   @Roles('CUSTOMER', 'PROVIDER_ADMIN')
   @ApiBearerAuth()
-  @ApiOkResponse({ type: LicenseProjectionDto, isArray: true })
-  list(@CurrentUser() actor: AuthPrincipal) {
-    return this.service.list(actor);
+  @ApiCursorPagination({ type: LicenseProjectionDto, isArray: true })
+  async list(
+    @CurrentUser() actor: AuthPrincipal,
+    @Query('cursor') cursor: unknown,
+    @Query('limit') limit: unknown,
+    @Res({ passthrough: true }) response: Response,
+  ) {
+    const { items, nextCursor } = await this.service.list(actor, parseLicensingPagination({ cursor, limit }));
+    setNextCursorHeader(response, nextCursor);
+    return items;
   }
 
   @Get(':id')

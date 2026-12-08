@@ -1,4 +1,4 @@
-import { Pool, type PoolClient } from 'pg';
+import { Pool } from 'pg';
 
 export interface ClaimedBlockRange {
   fromBlock: number;
@@ -7,6 +7,7 @@ export interface ClaimedBlockRange {
 
 export interface IndexedEventIdentity {
   blockHash: string;
+  finalityStatus: 'PENDING' | 'CONFIRMED';
   id: string;
   logIndex: number;
   transactionHash: string;
@@ -28,24 +29,29 @@ export interface CheckpointOwner {
 export class ChainIndexerCheckpointRepository {
   constructor(private readonly pool: Pool) {}
 
-  async pendingReceiptBlocks(owner: CheckpointOwner): Promise<number[]> {
+  async pendingReceiptBlocks(
+    owner: CheckpointOwner,
+    ...bounds: [] | [deploymentBlock: number, scanHead: number, afterBlock: number]
+  ): Promise<number[]> {
+    const rangeFilter = bounds.length
+      ? '\n         AND receipt_block_number BETWEEN $4 AND $5 AND receipt_block_number > $6'
+      : '';
     const result = await this.pool.query<{ receipt_block_number: string }>(
       `SELECT DISTINCT receipt_block_number FROM chain_commands
        WHERE network=$1 AND chain_id=$2 AND contract_address=lower($3)
-         AND status IN ('SUBMITTED','SUBMITTED_UNKNOWN')
-         AND receipt_status='SUCCESS' AND receipt_block_number IS NOT NULL
+         AND status='SUBMITTED'
+         AND receipt_status='SUCCESS' AND receipt_block_number IS NOT NULL${rangeFilter}
        ORDER BY receipt_block_number LIMIT 100`,
-      [owner.network, owner.chainId, owner.contractAddress],
+      [owner.network, owner.chainId, owner.contractAddress, ...bounds],
     );
     return result.rows.map((row) => Number(row.receipt_block_number));
   }
 
   async namespaceRegistryOrigins(
     chain: Pick<CheckpointOwner, 'network' | 'chainId'>,
-    client: Pick<PoolClient, 'query'> = this.pool,
   ): Promise<CheckpointOwner[]> {
-    const result = await client.query<{ contract_address: string }>(
-      `SELECT DISTINCT lower(contract_address) AS contract_address FROM chain_commands
+    const result = await this.pool.query<{ contract_address: string }>(
+      `SELECT DISTINCT contract_address FROM chain_commands
        WHERE network=$1 AND chain_id=$2 AND command_type='ISSUE_LICENSE'
          AND payload->>'protocolVersion'='3'
          AND payload->>'providerNamespace' ~ '^0x[0-9a-f]{64}$'`,
@@ -92,11 +98,13 @@ export class ChainIndexerCheckpointRepository {
     workerId: string,
     range: ClaimedBlockRange,
     blockHash: string,
+    keepClaim = false,
   ): Promise<void> {
     await this.pool.query(
       `UPDATE chain_indexer_checkpoints
        SET next_block=GREATEST(next_block,$5), last_scanned_block=$6,
-           last_scanned_block_hash=$7, locked_by=NULL, locked_at=NULL,
+           last_scanned_block_hash=$7, locked_by=CASE WHEN $8 THEN locked_by END,
+           locked_at=CASE WHEN $8 THEN locked_at END,
            updated_at=now()
        WHERE network=$1 AND chain_id=$2 AND contract_address=lower($3)
          AND locked_by=$4`,
@@ -108,6 +116,7 @@ export class ChainIndexerCheckpointRepository {
         range.toBlock + 1,
         range.toBlock,
         blockHash,
+        keepClaim,
       ],
     );
   }
@@ -128,21 +137,24 @@ export class ChainIndexerCheckpointRepository {
     toBlock: number,
     commandId?: string,
   ): Promise<IndexedEventIdentity[]> {
+    const range = `SELECT id, block_hash, transaction_hash, log_index, finality_status
+       FROM chain_events
+       WHERE network=$1 AND chain_id=$2 AND contract_address=lower($3)
+         AND finality_status IN ('PENDING','CONFIRMED') AND block_number BETWEEN $4 AND $5`;
+    const values = [owner.network, owner.chainId, owner.contractAddress, fromBlock, toBlock];
     const result = await this.pool.query<{
       block_hash: string;
+      finality_status: IndexedEventIdentity['finalityStatus'];
       id: string;
       log_index: number;
       transaction_hash: string;
     }>(
-      `SELECT id, block_hash, transaction_hash, log_index
-       FROM chain_events
-       WHERE network=$1 AND chain_id=$2 AND lower(contract_address)=lower($3)
-         AND block_number BETWEEN $4 AND $5 AND finality_status <> 'REORGED'
-         AND ($6::uuid IS NULL OR chain_command_id=$6)`,
-      [owner.network, owner.chainId, owner.contractAddress, fromBlock, toBlock, commandId ?? null],
+      commandId === undefined ? range : `${range} AND chain_command_id=$6`,
+      commandId === undefined ? values : [...values, commandId],
     );
     return result.rows.map((row) => ({
       blockHash: row.block_hash,
+      finalityStatus: row.finality_status,
       id: row.id,
       logIndex: Number(row.log_index),
       transactionHash: row.transaction_hash,

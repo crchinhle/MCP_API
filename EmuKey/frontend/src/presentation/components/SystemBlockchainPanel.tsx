@@ -1,6 +1,6 @@
 import { Alert, Button, Form, Input, Modal, Select, Table, Tooltip, message } from 'antd';
 import { BellOutlined, CloudServerOutlined, SafetyCertificateOutlined, SyncOutlined } from '@ant-design/icons';
-import { useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { ApiRequestError, describeApiError } from '../../application/auth/authContext';
 import {
   useAssistanceHealth,
@@ -131,31 +131,31 @@ export function SystemBlockchainPanel() {
     } catch { setInputError('Bằng chứng phải là JSON object; không được bỏ trống khi hủy theo bằng chứng vô hiệu.'); }
   };
 
-  const handleReconcileCommand = (targetCommandId: string) => {
-    setReconcilingCommandId(targetCommandId);
-    reconcileCommand.mutate(targetCommandId, {
-      onSuccess: (data) => {
-        const statusLabel = commandStatusMeta[data.command.status]?.label ?? data.command.status;
-        void message.success(`Đã đối soát lệnh thành công (${statusLabel}).`);
-        void commandsQuery.refetch();
-        void blockchainStatus.refetch();
-      },
-      onError: (error) => {
-        void message.error(describeBlockchainError(error, 'Không thể đối soát lệnh blockchain.'));
-      },
-      onSettled: () => {
-        setReconcilingCommandId(null);
-      },
-    });
-  };
+  const reconcileCommandMutate = reconcileCommand.mutate;
+  const handleReconcileCommand = useCallback(
+    (targetCommandId: string) => {
+      setReconcilingCommandId(targetCommandId);
+      reconcileCommandMutate(targetCommandId, {
+        onSuccess: (data) => {
+          const statusLabel = commandStatusMeta[data.command.status]?.label ?? data.command.status;
+          void message.success(`Đã đối soát lệnh thành công (${statusLabel}).`);
+        },
+        onError: (error) => {
+          void message.error(describeBlockchainError(error, 'Không thể đối soát lệnh blockchain.'));
+        },
+        onSettled: () => {
+          setReconcilingCommandId(null);
+        },
+      });
+    },
+    [reconcileCommandMutate],
+  );
 
   const handleReconcileLicense = () => {
     if (!activeLicenseId) return;
     reconcileLicense.mutate(activeLicenseId, {
       onSuccess: (data) => {
         void message.success(`Đã đối soát bản quyền. Số lệnh đã đối soát: ${data.reconciledCommandIds.length}.`);
-        void commandsQuery.refetch();
-        void blockchainStatus.refetch();
       },
       onError: (error) => {
         void message.error(describeBlockchainError(error, 'Không thể đối soát bản quyền này.'));
@@ -163,15 +163,82 @@ export function SystemBlockchainPanel() {
     });
   };
 
-  const handleSelectForRecovery = (targetCommandId: string) => {
+  const handleSelectForRecovery = useCallback((targetCommandId: string) => {
     setCommandId(targetCommandId);
     recoverySectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     window.setTimeout(() => {
       document.getElementById('ops-recovery-mode')?.focus();
     }, 250);
-  };
+  }, []);
 
   const commandItems = commandsQuery.data?.items ?? [];
+  const commandColumns = useMemo(
+    () => [
+      {
+        title: 'Mã bản quyền',
+        dataIndex: 'publicLicenseId',
+        render: (value: string) => <CodeValue value={value} />,
+      },
+      {
+        title: 'Loại lệnh',
+        dataIndex: 'commandType',
+        render: (value: string) => commandTypeLabels[value] ?? value,
+      },
+      {
+        title: 'Trạng thái',
+        dataIndex: 'status',
+        render: (value: OperationsChainCommandDto['status']) => {
+          const meta = commandStatusMeta[value] ?? { label: value, tone: 'neutral' as const };
+          return <StatusChip tone={meta.tone}>{meta.label}</StatusChip>;
+        },
+      },
+      {
+        title: 'Số lần thử',
+        dataIndex: 'attemptCount',
+        align: 'right' as const,
+      },
+      {
+        title: 'Lỗi gần nhất',
+        dataIndex: 'lastError',
+        render: (value: string | null) =>
+          value ? (
+            <Tooltip title={value}>
+              <span className="ops-chain-error-cell">{value}</span>
+            </Tooltip>
+          ) : (
+            '—'
+          ),
+      },
+      {
+        title: 'Cập nhật lúc',
+        dataIndex: 'updatedAt',
+        render: (value: string) => <time dateTime={value}>{formatUpdatedAt(value)}</time>,
+      },
+      {
+        title: 'Hành động',
+        key: 'actions',
+        render: (_: unknown, row: OperationsChainCommandDto) => (
+          <div className="table-actions">
+            <Button
+              size="small"
+              icon={<SyncOutlined aria-hidden="true" />}
+              loading={reconcileCommand.isPending && reconcilingCommandId === row.commandId}
+              disabled={reconcileCommand.isPending && reconcilingCommandId !== row.commandId}
+              onClick={() => handleReconcileCommand(row.commandId)}
+            >
+              Đối soát
+            </Button>
+            {row.status === 'DEAD_LETTER' ? (
+              <Button size="small" onClick={() => handleSelectForRecovery(row.commandId)}>
+                Phục hồi
+              </Button>
+            ) : null}
+          </div>
+        ),
+      },
+    ],
+    [reconcileCommand.isPending, reconcilingCommandId, handleReconcileCommand, handleSelectForRecovery],
+  );
 
   return <div className="system-screen ops-screen ops-blockchain-screen">
     <PageHeader title="Đối soát blockchain" description="Theo dõi hàng đợi, kiểm tra dữ liệu đã xác nhận và phục hồi lệnh cần xử lý." />
@@ -312,70 +379,7 @@ export function SystemBlockchainPanel() {
               dataSource={commandItems}
               pagination={false}
               scroll={{ x: 960 }}
-              columns={[
-                {
-                  title: 'Mã bản quyền',
-                  dataIndex: 'publicLicenseId',
-                  render: (value: string) => <CodeValue value={value} />,
-                },
-                {
-                  title: 'Loại lệnh',
-                  dataIndex: 'commandType',
-                  render: (value: string) => commandTypeLabels[value] ?? value,
-                },
-                {
-                  title: 'Trạng thái',
-                  dataIndex: 'status',
-                  render: (value: OperationsChainCommandDto['status']) => {
-                    const meta = commandStatusMeta[value] ?? { label: value, tone: 'neutral' as const };
-                    return <StatusChip tone={meta.tone}>{meta.label}</StatusChip>;
-                  },
-                },
-                {
-                  title: 'Số lần thử',
-                  dataIndex: 'attemptCount',
-                  align: 'right',
-                },
-                {
-                  title: 'Lỗi gần nhất',
-                  dataIndex: 'lastError',
-                  render: (value: string | null) =>
-                    value ? (
-                      <Tooltip title={value}>
-                        <span className="ops-chain-error-cell">{value}</span>
-                      </Tooltip>
-                    ) : (
-                      '—'
-                    ),
-                },
-                {
-                  title: 'Cập nhật lúc',
-                  dataIndex: 'updatedAt',
-                  render: (value: string) => <time dateTime={value}>{formatUpdatedAt(value)}</time>,
-                },
-                {
-                  title: 'Hành động',
-                  key: 'actions',
-                  render: (_, row) => (
-                    <div className="table-actions">
-                      <Button
-                        size="small"
-                        icon={<SyncOutlined aria-hidden="true" />}
-                        loading={reconcileCommand.isPending && reconcilingCommandId === row.commandId}
-                        disabled={reconcileCommand.isPending && reconcilingCommandId !== row.commandId}
-                        onClick={() => handleReconcileCommand(row.commandId)}
-                      >
-                        Đối soát
-                      </Button>
-                      {row.status === 'DEAD_LETTER' ? (
-                        <Button size="small" onClick={() => handleSelectForRecovery(row.commandId)}>
-                          Phục hồi
-                        </Button>
-                      ) : null}
-                    </div>
-                  ),
-                },
-              ]}
+              columns={commandColumns}
             />
           </DataTableFrame>
           {page > 1 || Boolean(commandsQuery.data?.hasNextPage) ? (

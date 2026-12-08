@@ -46,8 +46,9 @@ describe('Buyer handoff support request (UC4)', () => {
     const id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
     let removed = false;
     vi.mocked(fetch).mockImplementation(async (input, init) => {
-      const url = String(input);
+      const url = new URL(String(input), 'http://localhost').pathname;
       if (url.endsWith('/licenses')) return Response.json(handoffLicenses.map(entry => ({ ...entry, keyVersion: 1 })));
+      if (url.endsWith('/licenses/lic-handoff-2')) return Response.json({ ...handoffLicenses[1], keyVersion: 1 });
       if (url.endsWith(`/licenses/lic-handoff-2/provider-devices/${id}/remove`)) {
         expect(init?.method).toBe('POST');
         expect(JSON.parse(String(init?.body))).toEqual({ keyVersion: 1 });
@@ -81,8 +82,9 @@ describe('Buyer handoff support request (UC4)', () => {
     const id = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
     let removed = false;
     vi.mocked(fetch).mockImplementation(async (input, init) => {
-      const url = String(input);
+      const url = new URL(String(input), 'http://localhost').pathname;
       if (url.endsWith('/licenses')) return Response.json(handoffLicenses.map(entry => ({ ...entry, keyVersion: 1 })));
+      if (url.endsWith('/licenses/lic-handoff-2')) return Response.json({ ...handoffLicenses[1], keyVersion: 1 });
       if (url.endsWith(`/licenses/lic-handoff-2/provider-devices/${id}/remove`)) {
         expect(init?.method).toBe('POST');
         expect(JSON.parse(String(init?.body))).toEqual({ keyVersion: 1 });
@@ -116,7 +118,7 @@ describe('Buyer handoff support request (UC4)', () => {
     const postedBodies: Array<Record<string, unknown>> = [];
     const createdConversations: Array<Record<string, unknown>> = [];
     vi.mocked(fetch).mockImplementation(async (input, init) => {
-      const url = String(input);
+      const url = new URL(String(input), 'http://localhost').pathname;
       if (url.endsWith('/licenses')) return Response.json(handoffLicenses);
       if (url.endsWith('/conversations') && init?.method === 'POST') {
         const parsed = JSON.parse(String(init.body)) as Record<string, unknown>;
@@ -186,7 +188,7 @@ describe('Buyer handoff support request (UC4)', () => {
     const postedBodies: Array<Record<string, unknown>> = [];
     let failFirstPost = true;
     vi.mocked(fetch).mockImplementation(async (input, init) => {
-      const url = String(input);
+      const url = new URL(String(input), 'http://localhost').pathname;
       if (url.endsWith('/licenses')) return Response.json(handoffLicenses);
       if (url.endsWith('/conversations') && init?.method === 'POST') {
         const parsed = JSON.parse(String(init.body)) as Record<string, unknown>;

@@ -7,12 +7,15 @@ import {
   ParseUUIDPipe,
   Post,
   Query,
+  Res,
   UploadedFile,
   UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiCreatedResponse, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
+import type { Response } from 'express';
+import { ApiCursorPagination, parsePagination, setNextCursorHeader } from '../../platform/http/cursor-pagination.js';
 import { CurrentUser, Roles } from '../identity-access/security.decorators.js';
 import { AuthGuard, RolesGuard } from '../identity-access/security.guards.js';
 import type { AuthPrincipal } from '../identity-access/identity.types.js';
@@ -58,9 +61,15 @@ export class KnowledgeController {
 
   @Get('documents')
   @Roles('CUSTOMER', 'PROVIDER_ADMIN', 'SYSTEM_ADMIN')
-  @ApiOkResponse({ type: KnowledgeDocumentDto, isArray: true })
-  list(@CurrentUser() actor: AuthPrincipal) {
-    return this.service.list(actor);
+  @ApiCursorPagination({ type: KnowledgeDocumentDto, isArray: true })
+  async list(
+    @CurrentUser() actor: AuthPrincipal,
+    @Query() query: { limit?: unknown; cursor?: unknown },
+    @Res({ passthrough: true }) response: Response,
+  ) {
+    const page = await this.service.listPage(actor, parsePagination(query));
+    setNextCursorHeader(response, page.nextCursor);
+    return page.items;
   }
 
   @Post('documents')

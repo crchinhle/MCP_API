@@ -8,8 +8,12 @@ import {
 } from '@nestjs/common';
 import type { Redis } from 'ioredis';
 
+import { parsePagination, type Pagination } from '../../../platform/http/cursor-pagination.js';
+import { enforceFixedWindowRateLimit } from '../../../platform/redis/fixed-window-rate-limit.js';
 import type { AuthPrincipal } from '../../identity-access/identity.types.js';
+import { canReceiveProviderKey } from '../../licensing/domain/provider-delivery-policy.js';
 import type { LicenseProjectionRepository } from '../infrastructure/license-projection.repository.js';
+import { existingActivationEnvelopes } from '../infrastructure/redis-activation-envelope.js';
 import type { ActivationEnvelopePort } from './ports/activation-envelope.port.js';
 import type { ActivationDeliveryRepository } from '../infrastructure/activation-delivery.repository.js';
 import type { ChainEventRpcPort } from '../infrastructure/viem-chain-event-source.js';
@@ -27,16 +31,44 @@ export class LicenseQueryService {
     private readonly deliveries?: ActivationDeliveryRepository,
     private readonly handoff?: import('../../licensing/application/provider-handoff.service.js').ProviderHandoffService,
     private readonly minPublicVerifyIdLength = 20,
-    private readonly chainRpc?: Pick<ChainEventRpcPort, 'blockHash' | 'blockTimestamp'>,
+    private readonly chainRpc?: Pick<ChainEventRpcPort, 'blockHash' | 'blockTimestamp' | 'blockMetadata'>,
   ) {}
 
-  async list(actor: AuthPrincipal) {
-    if (actor.role === 'PROVIDER_ADMIN') return this.repository.listProvider(actor.sub);
-    if (actor.role === 'CUSTOMER') {
-      const licenses = await this.repository.listCustomer(actor.sub);
-      return this.withActivationAvailability(actor, licenses);
-    }
-    throw new ForbiddenException();
+  async list(actor: AuthPrincipal, page: Pagination = parsePagination({})) {
+    if (actor.role === 'PROVIDER_ADMIN') return this.repository.listProvider(actor.sub, page);
+    if (actor.role !== 'CUSTOMER') throw new ForbiddenException();
+
+    const { items, nextCursor } = await this.repository.listCustomer(actor.sub, page);
+    const commandIds = items.flatMap(({ activationCommandId, receiptAvailable }) =>
+      activationCommandId && receiptAvailable ? [activationCommandId] : [],
+    );
+    const existing = await existingActivationEnvelopes(this.redis, commandIds);
+    return {
+      items: items.map(({ license, activationCommandId, receiptAvailable }) => {
+        if (license.fulfillmentMode !== 'PROVIDER_HANDOFF') {
+          return {
+            ...license,
+            activationKeyAvailable: receiptAvailable && activationCommandId !== null && existing.has(activationCommandId),
+          };
+        }
+        const acceptedRevision = license.providerDeliveryStatus === 'DELIVERED' ? license.providerRevision : null;
+        const available = receiptAvailable && acceptedRevision !== null && canReceiveProviderKey({
+          status: String(license.status),
+          trust: license.activationKeyTrustStatus,
+          expiresAt: license.expiresAt instanceof Date ? license.expiresAt : new Date(String(license.expiresAt)),
+          revision: license.providerRevision,
+          acceptedRevision,
+        });
+        return {
+          ...license,
+          providerDeliveryStatus: license.providerDeliveryStatus ?? 'PENDING',
+          providerAcceptedRevision: acceptedRevision,
+          keyAvailable: available,
+          activationKeyAvailable: available,
+        };
+      }),
+      nextCursor,
+    };
   }
 
   async find(actor: AuthPrincipal, id: string) {
@@ -72,13 +104,12 @@ export class LicenseQueryService {
       });
     }
     const key = `public-license-verify:${requester}`;
-    const count = await this.redis.incr(key);
-    if (count === 1) await this.redis.expire(key, 60);
-    if (count > this.publicVerifyRateLimit)
-      throw new HttpException(
-        'Too many requests',
-        HttpStatus.TOO_MANY_REQUESTS,
-      );
+    try {
+      await enforceFixedWindowRateLimit(this.redis, key, this.publicVerifyRateLimit, 60);
+    } catch (error) {
+      if (!(error instanceof HttpException) || error.getStatus() !== 429) throw error;
+      throw new HttpException('Too many requests', HttpStatus.TOO_MANY_REQUESTS);
+    }
     const result = await this.repository.findPublic(trimmed);
     if (!result) return { state: 'NOT_FOUND' as const };
     return this.enrichOnChainVerification(result);
@@ -112,10 +143,11 @@ export class LicenseQueryService {
 
       await Promise.all(
         uniqueBlocks.map(async (blockNum) => {
-          const [hash, timestamp] = await Promise.all([
-            this.chainRpc!.blockHash(blockNum),
-            this.chainRpc!.blockTimestamp(blockNum),
-          ]);
+          const rpc = this.chainRpc!;
+          const { hash, timestamp } = rpc.blockMetadata
+            ? await rpc.blockMetadata(blockNum)
+            : await Promise.all([rpc.blockHash(blockNum), rpc.blockTimestamp(blockNum)])
+              .then(([hash, timestamp]) => ({ hash, timestamp }));
           blockHashes.set(blockNum, hash.toLowerCase());
           blockTimestamps.set(blockNum, timestamp.toISOString());
         }),

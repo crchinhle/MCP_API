@@ -41,12 +41,13 @@ import { OperationsHealthController } from './presentation/operations-health.con
         if (adapter === 'brevo') {
           const client = new BrevoClient({
             apiKey: config.getOrThrow<string>('BREVO_API_KEY'),
-            maxRetries: 2,
-            timeoutInSeconds: 30,
+            maxRetries: 0,
+            timeoutInSeconds: 5,
           });
           return new BrevoEmailDelivery(
             {
               publicWebUrl: config.getOrThrow<string>('WEB_APP_URL'),
+              timeoutMs: 5_000,
               sender: {
                 email: config.getOrThrow<string>('BREVO_SENDER_EMAIL'),
                 name: config.getOrThrow<string>('BREVO_SENDER_NAME'),

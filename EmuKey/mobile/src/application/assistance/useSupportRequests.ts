@@ -6,8 +6,18 @@ import {
   listConversations,
   type MobileConversation,
 } from '../../infrastructure/api/client';
+import { markFocusRefreshStale } from '../navigation/useSafeFocusRefresh';
 
 export type SupportContextType = 'GENERAL' | 'PRODUCT' | 'PLAN' | 'ORDER' | 'LICENSE';
+
+export type ConversationStatusTone = 'neutral' | 'success' | 'warning' | 'info';
+
+export function conversationStatusTone(status: string): ConversationStatusTone {
+  if (status === 'CLOSED') return 'neutral';
+  if (status === 'SUPPORT_ACTIVE') return 'success';
+  if (status === 'WAITING_SUPPORT') return 'warning';
+  return 'info';
+}
 
 export const conversationStatusLabels: Record<MobileConversation['status'], string> = {
   AI_ACTIVE: 'Trợ lý AI đang hỗ trợ',
@@ -53,6 +63,9 @@ export function useSupportRequests() {
 
   useEffect(() => {
     void load();
+    return () => {
+      generationRef.current += 1;
+    };
   }, [load]);
 
   return {
@@ -102,6 +115,7 @@ export function useCreateSupportRequest() {
           clientRequestId: intentRef.current.id,
         });
         intentRef.current = undefined;
+        markFocusRefreshStale();
         return created;
       } catch {
         setError('Không thể tạo yêu cầu hỗ trợ. Vui lòng thử lại.');

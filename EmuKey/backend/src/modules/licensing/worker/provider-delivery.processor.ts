@@ -11,6 +11,7 @@ export class ProviderDeliveryProcessor extends WorkerHost {
     super();
   }
   async process() {
+    await this.service.deliveries.reconcileQueue();
     let count = 0;
     while (count < 20 && (await this.service.runOne())) count++;
     if (count) this.logger.log({ event: 'provider.delivery.batch', count });

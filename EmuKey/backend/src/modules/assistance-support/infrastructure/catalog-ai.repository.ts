@@ -136,6 +136,7 @@ export class CatalogAiRepository {
           await this.embedding.embed({
             text: input.question,
             taskType: 'RETRIEVAL_QUERY',
+          ...(input.signal ? { signal: input.signal } : {}),
           }),
           this.embedding.dimensions,
         );
@@ -218,49 +219,60 @@ export class CatalogAiRepository {
   }
 
   /** Explicit trusted writer operation. No DDL or business-table updates; safe to repeat. */
-  async reindex(): Promise<{
+  async reindex(ownsLease: () => boolean | Promise<boolean> = () => true): Promise<{
     indexed: number;
     superseded: number;
     model: string;
     dimensions: number;
   }> {
-    if (!this.embedding) throw new Error('CATALOG_EMBEDDING_REQUIRED');
-    const { model, dimensions } = this.embedding;
-    const result = await this.pool.query<CatalogRow>(
-      `SELECT d.* FROM ai_public_catalog d
-      LEFT JOIN catalog_ai_embeddings e ON e.plan_id = d.plan_id AND e.model = $1 AND e.dimensions = $2
-      WHERE e.content_hash IS DISTINCT FROM d.content_hash ORDER BY d.plan_id`,
-      [model, dimensions],
-    );
+    const embedding = this.embedding;
+    if (!embedding) throw new Error('CATALOG_EMBEDDING_REQUIRED');
+    const { model, dimensions } = embedding;
+    const batchSize = 32;
+    const concurrency = 4;
+    let cursor: string | undefined;
     let indexed = 0;
     let superseded = 0;
-    for (const document of result.rows) {
-      const vector = validateEmbedding(
-        await this.embedding.embed({
-          text: document.content,
-          taskType: 'RETRIEVAL_DOCUMENT',
-        }),
-        dimensions,
+    let failed = 0;
+    while (await ownsLease()) {
+      const page = await this.pool.query<Pick<CatalogRow, 'plan_id' | 'content' | 'content_hash'>>(
+        `SELECT d.plan_id, d.content, d.content_hash FROM ai_public_catalog d
+         LEFT JOIN catalog_ai_embeddings e ON e.plan_id = d.plan_id AND e.model = $1 AND e.dimensions = $2
+         WHERE e.content_hash IS DISTINCT FROM d.content_hash
+         ${cursor ? 'AND d.plan_id > $3::uuid' : ''}
+         ORDER BY d.plan_id LIMIT ${batchSize}`,
+        cursor ? [model, dimensions, cursor] : [model, dimensions],
       );
-      // Re-check live publication/hash after the remote call. Search independently re-checks on every read.
-      const written = await this.pool.query(
-        `INSERT INTO catalog_ai_embeddings
-        (plan_id, model, dimensions, content_hash, embedding, indexed_at)
-        SELECT d.plan_id, $2, $3, d.content_hash, $5::vector, now() FROM ai_public_catalog d
-        WHERE d.plan_id = $1 AND d.content_hash = $4
-        ON CONFLICT (plan_id, model, dimensions) DO UPDATE SET
-          content_hash = EXCLUDED.content_hash, embedding = EXCLUDED.embedding, indexed_at = EXCLUDED.indexed_at`,
-        [
-          document.plan_id,
-          model,
-          dimensions,
-          document.content_hash,
-          JSON.stringify(vector),
-        ],
-      );
-      if (written.rowCount) indexed++;
-      else superseded++;
+      let batchFailed = 0;
+      for (let offset = 0; offset < page.rows.length; offset += concurrency) {
+        const outcomes = await Promise.allSettled(page.rows.slice(offset, offset + concurrency).map(async (document) => {
+          const vector = validateEmbedding(
+            await embedding.embed({ text: document.content, taskType: 'RETRIEVAL_DOCUMENT' }),
+            dimensions,
+          );
+          // Publication may change while generating an embedding.
+          const written = await this.pool.query(
+            `INSERT INTO catalog_ai_embeddings
+             (plan_id, model, dimensions, content_hash, embedding, indexed_at)
+             SELECT d.plan_id, $2, $3, d.content_hash, $5::vector, now() FROM ai_public_catalog d
+             WHERE d.plan_id = $1 AND d.content_hash = $4
+             ON CONFLICT (plan_id, model, dimensions) DO UPDATE SET
+               content_hash = EXCLUDED.content_hash, embedding = EXCLUDED.embedding, indexed_at = EXCLUDED.indexed_at`,
+            [document.plan_id, model, dimensions, document.content_hash, JSON.stringify(vector)],
+          );
+          return Boolean(written.rowCount);
+        }));
+        for (const outcome of outcomes) {
+          if (outcome.status === 'rejected') batchFailed++;
+          else if (outcome.value) indexed++;
+          else superseded++;
+        }
+      }
+      failed += batchFailed;
+      if (page.rows.length < batchSize || batchFailed === batchSize) break;
+      cursor = page.rows.at(-1)!.plan_id;
     }
+    if (failed) throw new Error('CATALOG_REINDEX_INCOMPLETE');
     this.logger.log({
       event: 'ai.catalog.reindex',
       indexed,

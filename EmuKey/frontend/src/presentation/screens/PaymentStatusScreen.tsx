@@ -125,12 +125,16 @@ export function PaymentStatusScreen() {
   const unsuccessfulReturn = ['error', 'cancel'].includes(searchParams.get('sepay') ?? '');
   const isRenewal = order.data?.orderType === 'RENEWAL';
   const renewalConfirmed = order.data?.renewalStatus === 'CONFIRMED';
+  const renewalTerminalFailure =
+    isRenewal &&
+    ['DEAD_LETTER', 'ABANDONED', 'SUPERSEDED'].includes(order.data?.renewalStatus ?? '');
+  const renewalTerminal = renewalConfirmed || renewalTerminalFailure;
   const license = useOrderLicense(
     id,
     order.data?.orderStatus === 'PAYMENT_ACCEPTED',
     order.data?.licenseId ?? order.data?.targetLicenseId,
-    isRenewal,
-    isRenewal ? order.data?.renewalExpiresAt : undefined,
+    isRenewal && !renewalTerminal,
+    isRenewal && !renewalTerminalFailure ? order.data?.renewalExpiresAt : undefined,
   );
   const [copyStatus, setCopyStatus] = useState('');
   const activationKey =
@@ -1582,6 +1586,9 @@ export function PaymentStatusScreen() {
               createdAt: current.createdAt,
               paymentDueAt: current.paymentDueAt,
               total: current.priceVndSnapshot,
+              ...(current.listPriceVnd !== undefined ? { listPriceVnd: current.listPriceVnd } : {}),
+              ...(current.discountVnd !== undefined ? { discountVnd: current.discountVnd } : {}),
+              ...(current.promotionCode !== undefined ? { promotionCode: current.promotionCode } : {}),
               productName: current.productNameSnapshot,
               planName: current.planNameSnapshot,
               billingCycle: current.billingCycleSnapshot,

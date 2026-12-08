@@ -1,10 +1,11 @@
-import { useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { memo, useCallback, useEffect, useState } from 'react';
+import { FlatList, RefreshControl, StyleSheet, View } from 'react-native';
 
 import {
   useLicenseDetail,
   useLicenseDevicesList,
 } from '../../../application/licenses/useLicenses';
+import type { MobileDevice } from '../../../infrastructure/api/client';
 import { AppHeader } from '../../components/layout/AppHeader';
 import { Screen } from '../../components/layout/Screen';
 import { AppButton } from '../../components/ui/AppButton';
@@ -16,7 +17,88 @@ import { InlineNotice } from '../../components/ui/InlineNotice';
 import { StatusBadge } from '../../components/ui/StatusBadge';
 import { SurfaceCard } from '../../components/ui/SurfaceCard';
 import { formatDateTimeVi } from '../../formatters';
-import { spacing } from '../../theme/tokens';
+import { colors, spacing } from '../../theme/tokens';
+
+interface DeviceCardProps {
+  readonly device: MobileDevice;
+  readonly isSavingThis: boolean;
+  readonly anySaving: boolean;
+  readonly sendingAction: boolean;
+  readonly onRename: (deviceId: string, displayName: string) => Promise<boolean>;
+  readonly onRequestRevoke: (target: { id: string; label: string }) => void;
+}
+
+const DeviceCard = memo(function DeviceCard({
+  device,
+  isSavingThis,
+  anySaving,
+  sendingAction,
+  onRename,
+  onRequestRevoke,
+}: DeviceCardProps) {
+  const [draftName, setDraftName] = useState(device.displayName ?? '');
+
+  useEffect(() => {
+    setDraftName(device.displayName ?? '');
+  }, [device.displayName, device.id]);
+
+  const isActive = device.status === 'ACTIVE';
+  const displayLabel = device.displayName || device.deviceRef;
+
+  return (
+    <SurfaceCard>
+      <View style={styles.deviceHeader}>
+        <View style={styles.deviceTitleCol}>
+          <AppText variant="cardTitle">{displayLabel}</AppText>
+          <AppText tone="muted" variant="secondary">
+            {device.platform ?? 'Chưa rõ nền tảng'} · {device.deviceRef}
+          </AppText>
+        </View>
+        <StatusBadge
+          label={isActive ? 'Đang hoạt động' : 'Đã thu hồi'}
+          tone={isActive ? 'success' : 'neutral'}
+        />
+      </View>
+
+      <AppText tone="secondary" variant="secondary">
+        Kích hoạt: {formatDateTimeVi(device.activatedAt)}
+        {device.revokedAt ? ` · Thu hồi: ${formatDateTimeVi(device.revokedAt)}` : ''}
+      </AppText>
+
+      <FormField
+        editable={!isSavingThis}
+        label="Tên thiết bị"
+        maxLength={80}
+        onChangeText={setDraftName}
+        placeholder="Đặt tên gợi nhớ (tối đa 80 ký tự)"
+        value={draftName}
+      />
+
+      <View style={styles.deviceActions}>
+        <AppButton
+          disabled={
+            anySaving ||
+            draftName.trim() === (device.displayName ?? '').trim()
+          }
+          label="Lưu tên thiết bị"
+          loading={isSavingThis}
+          onPress={() => void onRename(device.id, draftName)}
+          variant="secondary"
+        />
+        {isActive ? (
+          <AppButton
+            disabled={sendingAction}
+            label="Thu hồi từ xa"
+            onPress={() =>
+              onRequestRevoke({ id: device.id, label: displayLabel })
+            }
+            variant="tertiary"
+          />
+        ) : null}
+      </View>
+    </SurfaceCard>
+  );
+});
 
 export interface DevicesScreenProps {
   readonly licenseId: string;
@@ -37,26 +119,37 @@ export function DevicesScreen({ licenseId, onBack }: DevicesScreenProps) {
   } = useLicenseDetail(licenseId);
 
   const isProviderManaged = license?.fulfillmentMode === 'PROVIDER_HANDOFF';
-  const devicesState = useLicenseDevicesList(
-    licenseId,
-    Boolean(license && !isProviderManaged),
-  );
+  const devicesState = useLicenseDevicesList(licenseId, !isProviderManaged);
 
-  const [deviceNames, setDeviceNames] = useState<Record<string, string>>({});
   const [refreshing, setRefreshing] = useState(false);
   const [revokeTarget, setRevokeTarget] = useState<{
     id: string;
     label: string;
   } | null>(null);
 
-  const handleRefresh = async () => {
+  const handleRefresh = useCallback(async () => {
     setRefreshing(true);
     try {
       await Promise.all([reloadLicense(), devicesState.reload()]);
     } finally {
       setRefreshing(false);
     }
-  };
+  }, [devicesState.reload, reloadLicense]);
+
+  const anySaving = Boolean(devicesState.savingDeviceId);
+  const renderDeviceItem = useCallback(
+    ({ item }: { item: MobileDevice }) => (
+      <DeviceCard
+        anySaving={anySaving}
+        device={item}
+        isSavingThis={devicesState.savingDeviceId === item.id}
+        onRename={devicesState.renameDevice}
+        onRequestRevoke={setRevokeTarget}
+        sendingAction={sendingAction}
+      />
+    ),
+    [anySaving, devicesState.renameDevice, devicesState.savingDeviceId, sendingAction],
+  );
 
   if (licenseLoading && !license) {
     return (
@@ -91,26 +184,8 @@ export function DevicesScreen({ licenseId, onBack }: DevicesScreenProps) {
     );
   }
 
-  return (
-    <Screen
-      header={
-        <AppHeader
-          onBack={onBack}
-          title="Thiết bị liên kết"
-          trailing={
-            <AppButton
-              icon="refresh"
-              label="Làm mới"
-              onPress={() => void devicesState.reload()}
-              variant="tertiary"
-            />
-          }
-        />
-      }
-      keyboardAware
-      onRefresh={() => void handleRefresh()}
-      refreshing={refreshing}
-    >
+  const listHeader = (
+    <View style={styles.listHeader}>
       <SurfaceCard>
         <AppText variant="cardTitle">{license.productName}</AppText>
         <AppText tone="secondary" variant="secondary">
@@ -141,86 +216,65 @@ export function DevicesScreen({ licenseId, onBack }: DevicesScreenProps) {
       {devicesState.saveError ? (
         <InlineNotice message={devicesState.saveError} tone="error" />
       ) : null}
+    </View>
+  );
 
-      {devicesState.loading && devicesState.devices.length === 0 ? (
-        <FeedbackState mode="loading" title="Đang tải danh sách thiết bị..." />
-      ) : devicesState.error && devicesState.devices.length === 0 ? (
-        <FeedbackState
-          actionLabel="Thử lại"
-          mode="error"
-          onAction={() => void devicesState.reload()}
-          title={devicesState.error}
+  const listEmpty =
+    devicesState.loading && devicesState.devices.length === 0 ? (
+      <FeedbackState mode="loading" title="Đang tải danh sách thiết bị..." />
+    ) : devicesState.error && devicesState.devices.length === 0 ? (
+      <FeedbackState
+        actionLabel="Thử lại"
+        mode="error"
+        onAction={() => void devicesState.reload()}
+        title={devicesState.error}
+      />
+    ) : (
+      <FeedbackState
+        description="Các thiết bị đã kích hoạt bằng mã bản quyền sẽ xuất hiện tại đây."
+        icon="device"
+        mode="empty"
+        title="Chưa có thiết bị liên kết"
+      />
+    );
+
+  return (
+    <Screen
+      header={
+        <AppHeader
+          onBack={onBack}
+          title="Thiết bị liên kết"
+          trailing={
+            <AppButton
+              icon="refresh"
+              label="Làm mới"
+              onPress={() => void devicesState.reload()}
+              variant="tertiary"
+            />
+          }
         />
-      ) : devicesState.devices.length === 0 ? (
-        <FeedbackState
-          description="Các thiết bị đã kích hoạt bằng mã bản quyền sẽ xuất hiện tại đây."
-          icon="device"
-          mode="empty"
-          title="Chưa có thiết bị liên kết"
-        />
-      ) : (
-        devicesState.devices.map((device) => {
-          const currentName = deviceNames[device.id] ?? device.displayName ?? '';
-          const isActive = device.status === 'ACTIVE';
-          const displayLabel = device.displayName || device.deviceRef;
-
-          return (
-            <SurfaceCard key={device.id}>
-              <View style={styles.deviceHeader}>
-                <View style={styles.deviceTitleCol}>
-                  <AppText variant="cardTitle">{displayLabel}</AppText>
-                  <AppText tone="muted" variant="secondary">
-                    {device.platform ?? 'Chưa rõ nền tảng'} · {device.deviceRef}
-                  </AppText>
-                </View>
-                <StatusBadge
-                  label={isActive ? 'Đang hoạt động' : 'Đã thu hồi'}
-                  tone={isActive ? 'success' : 'neutral'}
-                />
-              </View>
-
-              <AppText tone="secondary" variant="secondary">
-                Kích hoạt: {formatDateTimeVi(device.activatedAt)}
-                {device.revokedAt ? ` · Thu hồi: ${formatDateTimeVi(device.revokedAt)}` : ''}
-              </AppText>
-
-              <FormField
-                editable={devicesState.savingDeviceId !== device.id}
-                label={`Tên thiết bị`}
-                maxLength={80}
-                onChangeText={(value) =>
-                  setDeviceNames((current) => ({ ...current, [device.id]: value }))
-                }
-                placeholder="Đặt tên gợi nhớ (tối đa 80 ký tự)"
-                value={currentName}
-              />
-
-              <View style={styles.deviceActions}>
-                <AppButton
-                  disabled={
-                    Boolean(devicesState.savingDeviceId) ||
-                    currentName.trim() === (device.displayName ?? '').trim()
-                  }
-                  label="Lưu tên thiết bị"
-                  loading={devicesState.savingDeviceId === device.id}
-                  onPress={() => void devicesState.renameDevice(device.id, currentName)}
-                  variant="secondary"
-                />
-                {isActive ? (
-                  <AppButton
-                    disabled={sendingAction}
-                    label="Thu hồi từ xa"
-                    onPress={() =>
-                      setRevokeTarget({ id: device.id, label: displayLabel })
-                    }
-                    variant="tertiary"
-                  />
-                ) : null}
-              </View>
-            </SurfaceCard>
-          );
-        })
-      )}
+      }
+      keyboardAware
+      padded={false}
+      scroll="none"
+    >
+      <FlatList
+        contentContainerStyle={styles.listContent}
+        data={devicesState.devices}
+        keyboardShouldPersistTaps="handled"
+        keyExtractor={(item) => item.id}
+        ListEmptyComponent={listEmpty}
+        ListHeaderComponent={listHeader}
+        refreshControl={
+          <RefreshControl
+            colors={[colors.primary]}
+            onRefresh={() => void handleRefresh()}
+            refreshing={refreshing}
+            tintColor={colors.primary}
+          />
+        }
+        renderItem={renderDeviceItem}
+      />
 
       <ConfirmDialog
         body={`Gửi email xác nhận thu hồi quyền truy cập của thiết bị "${revokeTarget?.label ?? ''}"? Sau khi xác nhận liên kết trong email, thiết bị này sẽ bị ngắt quyền sử dụng.`}
@@ -244,6 +298,14 @@ export function DevicesScreen({ licenseId, onBack }: DevicesScreenProps) {
 }
 
 const styles = StyleSheet.create({
+  listContent: {
+    flexGrow: 1,
+    gap: spacing.md,
+    padding: spacing.md,
+  },
+  listHeader: {
+    gap: spacing.md,
+  },
   deviceHeader: {
     alignItems: 'flex-start',
     flexDirection: 'row',

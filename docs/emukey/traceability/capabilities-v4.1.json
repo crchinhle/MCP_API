@@ -8,6 +8,7 @@
   },
   "currentTables": [
     "users",
+    "promotions",
     "provider_invitations",
     "products",
     "plans",

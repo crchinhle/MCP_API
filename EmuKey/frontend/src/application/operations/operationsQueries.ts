@@ -5,6 +5,28 @@ import type { BlockchainHealthDto, DeadLetterRecoveryDto, OperationsHealthDto, P
 import type { ChainCommandReconciliationDto, LicenseReconciliationDto, OperationsChainCommandPageDto } from '../../infrastructure/api/generated';
 import type {ProviderIntegrationViewDto,ProviderDeliveryViewDto,SaveProviderIntegrationDto} from '../../infrastructure/api/generated';
 
+export interface AdminOverviewCountsDto {
+  readonly totalUsers: number;
+  readonly activeProviderAdmins: number;
+  readonly publishedDocuments: number;
+  readonly pendingDocuments: number;
+  readonly openPaymentReviews: number;
+  readonly invitations: {
+    readonly PENDING: number;
+    readonly EXPIRED: number;
+    readonly ACCEPTED: number;
+  };
+}
+
+export function useAdminOverviewCounts(enabled = true) {
+  return useQuery({
+    enabled,
+    queryKey: ['admin', 'overview-counts'],
+    queryFn: () => requestJson<AdminOverviewCountsDto>('/admin/overview-counts'),
+    staleTime: 30_000,
+  });
+}
+
 export function useProviderIntegration() {
   return useQuery({queryKey:['operations','provider-integration'],queryFn:()=>requestJson<ProviderIntegrationViewDto|null>('/provider/integration'),retry:false});
 }

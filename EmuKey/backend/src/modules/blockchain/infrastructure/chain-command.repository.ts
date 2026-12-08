@@ -17,6 +17,7 @@ export type ChainCommandStatus =
 
 export interface ChainCommandRecord {
   attemptCount: number;
+  basisReorged?: boolean;
   chainId: number;
   commandId: string;
   commandType: string;
@@ -32,6 +33,13 @@ export interface ChainCommandRecord {
   status: ChainCommandStatus;
   transactionHash: string | null;
   verifiedHistoricalNonce?: number;
+  claim?: ChainCommandClaim;
+}
+
+export interface ChainCommandClaim {
+  workerId: string;
+  claimedAt: string;
+  status: ChainCommandStatus;
 }
 
 export const OPEN_CHAIN_COMMAND_STATUSES = [
@@ -70,6 +78,21 @@ export class ChainCommandBusyError extends Error {
   constructor() { super('CHAIN_COMMAND_RECONCILIATION_BUSY'); }
 }
 
+export class ChainCommandClaimLostError extends Error {
+  constructor() { super('CHAIN_COMMAND_CLAIM_LOST'); }
+}
+
+function claimPredicate(values: unknown[], claim: ChainCommandClaim | undefined, alias = ''): string {
+  if (!claim) return '';
+  const next = values.length + 1;
+  values.push(claim.workerId, claim.claimedAt, claim.status);
+  return `AND ${alias}locked_by=$${next} AND ${alias}locked_at=$${next + 1}::timestamptz AND ${alias}status=$${next + 2}`;
+}
+
+function checkClaim(result: { rowCount: number | null }, claim?: ChainCommandClaim): void {
+  if (claim && result.rowCount === 0) throw new ChainCommandClaimLostError();
+}
+
 export class UnverifiedNonceReservationError extends Error {
   constructor(readonly transactionHash: string | null) {
     super('CHAIN_NONCE_RESERVATION_UNVERIFIED');
@@ -81,6 +104,7 @@ function mapCommand(row: Record<string, unknown>): ChainCommandRecord {
   if (!Buffer.isBuffer(hash)) throw new Error('INVALID_COMMAND_HASH');
   return {
     attemptCount: Number(row.attempt_count),
+    ...(row.last_error === 'CHAIN_BASIS_REORGED' ? { basisReorged: true } : {}),
     chainId: Number(row.chain_id),
     commandId: String(row.id),
     commandType: String(row.command_type),
@@ -102,6 +126,9 @@ function mapCommand(row: Record<string, unknown>): ChainCommandRecord {
         ? row.signed_transaction
         : null,
     status: row.status as ChainCommandStatus,
+    ...(typeof row.claimed_at === 'string' && typeof row.locked_by === 'string' ? {
+      claim: { workerId: row.locked_by, claimedAt: row.claimed_at, status: row.status as ChainCommandStatus },
+    } : {}),
     transactionHash:
       typeof row.transaction_hash === 'string' ? row.transaction_hash : null,
   };
@@ -155,6 +182,7 @@ export class ChainCommandRepository {
     work: (command: ChainCommandRecord | null, client: PoolClient) => Promise<T>,
   ): Promise<T> {
     return this.transaction(async (client) => {
+      await this.lockCommandLicense(client, commandId, true);
       const result = await client.query<Record<string, unknown>>(
         `SELECT *, locked_at >= now() - interval '2 minutes' AS lease_active,
                   verified_historical_nonce IS NOT NULL AS has_historical_nonce
@@ -170,6 +198,22 @@ export class ChainCommandRepository {
     });
   }
 
+  async readReceiptTarget(id: string) {
+    const result = await this.pool.query<{
+      id: string; transactionHash: string | null; status: ChainCommandStatus; receiptStatus: string | null;
+      hasHistoricalNonce: boolean; leaseActive: boolean; network: string; chainId: string; contractAddress: string;
+    }>(
+      `SELECT id, transaction_hash AS "transactionHash", status, receipt_status AS "receiptStatus",
+              verified_historical_nonce IS NOT NULL AS "hasHistoricalNonce",
+              locked_at >= now() - interval '2 minutes' AS "leaseActive",
+              network, chain_id AS "chainId", contract_address AS "contractAddress"
+       FROM chain_commands WHERE id=$1`,
+      [id],
+    );
+    const row = result.rows[0];
+    return row && { ...row, chainId: Number(row.chainId) };
+  }
+
   async claimNext(workerId: string): Promise<ChainCommandRecord | null> {
     return this.transaction(async (client) => {
       const result = await client.query<Record<string, unknown>>(
@@ -178,32 +222,34 @@ export class ChainCommandRepository {
            WHERE status IN ('PENDING', 'RETRYABLE_FAILED')
              AND (next_attempt_at IS NULL OR next_attempt_at <= now())
              AND (locked_at IS NULL OR locked_at < now() - interval '2 minutes')
-           ORDER BY created_at
+           ORDER BY created_at, id
            FOR UPDATE SKIP LOCKED LIMIT 1
          )
          UPDATE chain_commands c
          SET locked_by = $1, locked_at = now(), attempt_count = attempt_count + 1,
              updated_at = now()
          FROM candidate WHERE c.id = candidate.id
-         RETURNING c.*`,
+         RETURNING c.*, c.locked_at::text AS claimed_at`,
         [workerId],
       );
       return result.rows[0] ? mapCommand(result.rows[0]) : null;
     });
   }
 
-  async markPending(id: string, workerId: string): Promise<void> {
+  async markPending(id: string, workerId: string, claim?: ChainCommandClaim): Promise<void> {
     await this.transaction(async (client) => {
+      await this.lockCommandLicense(client, id);
+      const values: unknown[] = [id, workerId];
       const result = await client.query(
         `UPDATE chain_commands
-         SET status='PENDING', next_attempt_at=NULL, locked_by=$2, locked_at=now(),
+         SET status='PENDING', next_attempt_at=NULL,
              last_error=NULL, updated_at=now()
-         WHERE id=$1 AND status='RETRYABLE_FAILED' AND locked_by=$2
+         WHERE id=$1 AND status='RETRYABLE_FAILED' AND locked_by=$2 ${claimPredicate(values, claim)}
          RETURNING id`,
-        [id, workerId],
+        values,
       );
       if (!result.rows[0]) {
-        throw new Error('CHAIN_RETRY_CLAIM_LOST');
+        throw new ChainCommandClaimLostError();
       }
     });
   }
@@ -215,6 +261,7 @@ export class ChainCommandRepository {
     evidence?: Record<string, unknown>,
   ): Promise<ChainCommandRecord> {
     return this.transaction(async (client) => {
+      await this.lockCommandLicense(client, commandId);
       const locked = await client.query<Record<string, unknown>>(
         `SELECT * FROM chain_commands WHERE id=$1 FOR UPDATE`,
         [commandId],
@@ -292,7 +339,7 @@ export class ChainCommandRepository {
   }
 
   async claimSubmitted(workerId: string): Promise<ChainCommandRecord | null> {
-    return this.claimStatus(workerId, 'SUBMITTED', true);
+    return this.claimStatus(workerId, 'SUBMITTED');
   }
 
   async getLicenseCommitment(licenseId: string): Promise<{
@@ -359,17 +406,23 @@ export class ChainCommandRepository {
     payloadHash: string,
   ): Promise<ChainCommandRecord> {
     return this.transaction(async (client) => {
+      await client.query('SELECT id FROM licenses WHERE id=$1 FOR UPDATE', [command.licenseId]);
+      const values: unknown[] = [command.commandId, command.licenseId];
+      const claim = command.claim;
+      const fence = claimPredicate(values, claim);
       const locked = await client.query<Record<string, unknown>>(
         `SELECT * FROM chain_commands
           WHERE id = $1 AND license_id = $2 AND command_type IN ('ISSUE_LICENSE', 'ROTATE_KEY')
            AND status IN ('PENDING', 'RETRYABLE_FAILED', 'DEAD_LETTER')
-           AND transaction_hash IS NULL AND signed_transaction IS NULL
+           AND nonce IS NULL AND transaction_hash IS NULL AND signed_transaction IS NULL
+           ${fence || "AND (locked_at IS NULL OR locked_at < now() - interval '2 minutes')"}
          FOR UPDATE`,
-        [command.commandId, command.licenseId],
+        values,
       );
+      checkClaim(locked, claim);
       const current = locked.rows[0] ? mapCommand(locked.rows[0]) : null;
       if (!current) throw new Error('ACTIVATION_ROTATION_NOT_ALLOWED');
-      if (current.payload.keyVersion !== command.payload.keyVersion) {
+      if (current.payloadHash !== command.payloadHash) {
         throw new Error('ACTIVATION_RECOVERY_CONFLICT');
       }
       await client.query(
@@ -382,12 +435,16 @@ export class ChainCommandRepository {
           WHERE id = $1`,
         [command.licenseId, commitment.slice(2), keyVersion, command.commandType],
       );
+      const updateValues: unknown[] = [command.commandId, JSON.stringify(payload), payloadHash.slice(2)];
       const updated = await client.query<Record<string, unknown>>(
         `UPDATE chain_commands
          SET payload = $2, payload_hash = decode($3, 'hex'), updated_at = now()
-         WHERE id = $1 RETURNING *`,
-        [command.commandId, JSON.stringify(payload), payloadHash.slice(2)],
+         WHERE id = $1 AND status IN ('PENDING', 'RETRYABLE_FAILED', 'DEAD_LETTER')
+           ${claimPredicate(updateValues, claim)}
+         RETURNING *, locked_at::text AS claimed_at`,
+        updateValues,
       );
+      checkClaim(updated, claim);
       return mapCommand(updated.rows[0]!);
     });
   }
@@ -397,6 +454,7 @@ export class ChainCommandRepository {
     relayerAddress: string,
     suggestedNonce: number,
     evidence?: { transactionHash: string; nonce: number },
+    claim?: ChainCommandClaim,
   ): Promise<number> {
     if (!Number.isSafeInteger(suggestedNonce) || suggestedNonce < 0) {
       throw new Error('INVALID_RELAYER_NONCE');
@@ -407,6 +465,9 @@ export class ChainCommandRepository {
         'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',
         [lockKey],
       );
+      // A historical nonce blocker can be an ancestor of this command.
+      await this.lockCommandLicense(client, id);
+      const currentValues: unknown[] = [id];
       const current = await client.query<{
         chain_id: string;
         network: string;
@@ -414,9 +475,11 @@ export class ChainCommandRepository {
         relayer_address: string | null;
       }>(
         `SELECT network, chain_id, relayer_address, nonce
-         FROM chain_commands WHERE id = $1 FOR UPDATE`,
-        [id],
+         FROM chain_commands WHERE id = $1 AND status='PENDING'
+           ${claimPredicate(currentValues, claim)} FOR UPDATE`,
+        currentValues,
       );
+      checkClaim(current, claim);
       const row = current.rows[0];
       if (!row) throw new Error('CHAIN_COMMAND_NOT_FOUND');
       if (
@@ -439,11 +502,18 @@ export class ChainCommandRepository {
             !Number.isSafeInteger(evidence.nonce) || evidence.nonce < 0 || evidence.nonce >= suggestedNonce) {
           throw new UnverifiedNonceReservationError(blocker.transaction_hash);
         }
-        await client.query(
-          'UPDATE chain_commands SET verified_historical_nonce=$2, updated_at=now() WHERE id=$1',
-          [blocker.id, evidence.nonce],
+        const values: unknown[] = [id, blocker.id, evidence.nonce];
+        const fenced = await client.query(
+          `UPDATE chain_commands historical SET verified_historical_nonce=$3, updated_at=now()
+           FROM chain_commands current_command
+           WHERE current_command.id=$1 AND historical.id=$2 AND historical.status='CONFIRMED'
+             AND historical.verified_historical_nonce IS NULL
+             ${claimPredicate(values, claim, 'current_command.')}`,
+          values,
         );
+        checkClaim(fenced, claim);
       }
+      const values: unknown[] = [id, row.network, row.chain_id, suggestedNonce, relayerAddress, Number.MAX_SAFE_INTEGER];
       const reserved = await client.query<{ nonce: string }>(
         // Match the partial unique index. Do not allocate past unverified
         // historical commands the RPC has not observed at their stored nonce.
@@ -472,9 +542,10 @@ export class ChainCommandRepository {
          UPDATE chain_commands
          SET relayer_address = $5, nonce = next_nonce.value, updated_at = now()
          FROM next_nonce
-         WHERE id = $1 AND next_nonce.value IS NOT NULL
+         WHERE id = $1 AND status='PENDING' AND next_nonce.value IS NOT NULL
+           ${claimPredicate(values, claim)}
          RETURNING nonce`,
-        [id, row.network, row.chain_id, suggestedNonce, relayerAddress, Number.MAX_SAFE_INTEGER],
+        values,
       );
       if (!reserved.rows[0]) throw new UnverifiedNonceReservationError(null);
       return Number(reserved.rows[0].nonce);
@@ -484,21 +555,19 @@ export class ChainCommandRepository {
   async markPrepared(
     id: string,
     transaction: PreparedChainTransaction,
+    claim?: ChainCommandClaim,
   ): Promise<ChainCommandRecord> {
+    const values: unknown[] = [id, transaction.rawTransaction, transaction.transactionHash,
+      transaction.nonce, transaction.relayerAddress];
     const result = await this.pool.query<Record<string, unknown>>(
       `UPDATE chain_commands
        SET signed_transaction = $2, transaction_hash = $3, updated_at = now()
        WHERE id = $1 AND nonce = $4 AND lower(relayer_address) = lower($5)
-         AND signed_transaction IS NULL
+         AND signed_transaction IS NULL AND status='PENDING' ${claimPredicate(values, claim)}
        RETURNING *`,
-      [
-        id,
-        transaction.rawTransaction,
-        transaction.transactionHash,
-        transaction.nonce,
-        transaction.relayerAddress,
-      ],
+      values,
     );
+    checkClaim(result, claim);
     if (!result.rows[0]) {
       const existing = await this.pool.query<Record<string, unknown>>(
         'SELECT * FROM chain_commands WHERE id = $1',
@@ -520,62 +589,140 @@ export class ChainCommandRepository {
     return mapCommand(result.rows[0]);
   }
 
-  async markSubmitted(id: string, client: Pick<PoolClient, 'query'> = this.pool): Promise<void> {
-    await client.query(
-      `UPDATE chain_commands SET status = 'SUBMITTED',
-         submitted_at = COALESCE(submitted_at, now()), locked_by = NULL,
-         locked_at = NULL, last_error = NULL, updated_at = now()
-       WHERE id = $1 AND status IN ('PENDING','SUBMITTED','SUBMITTED_UNKNOWN')
-         AND transaction_hash IS NOT NULL AND signed_transaction IS NOT NULL`,
-      [id],
-    );
-  }
-
-  async markUnknown(id: string, transactionHash?: string): Promise<void> {
+  async beginBroadcast(id: string, transaction: PreparedChainTransaction, claim: ChainCommandClaim): Promise<void> {
     await this.transaction(async (client) => {
-      // Broadcast can lose its response before markSubmitted runs. Record the
-      // attempted submission and uncertainty atomically, following the DB state
-      // machine while retaining the persisted nonce, hash, and signed bytes.
-      await client.query(
-        `UPDATE chain_commands SET status = 'SUBMITTED',
-           submitted_at = COALESCE(submitted_at, now()), updated_at = now()
-         WHERE id = $1 AND status = 'PENDING'
-           AND transaction_hash IS NOT NULL AND signed_transaction IS NOT NULL`,
-        [id],
+      await this.lockCommandLicense(client, id);
+      const values: unknown[] = [id, transaction.transactionHash, transaction.rawTransaction];
+      const result = await client.query(
+        `UPDATE chain_commands SET status='SUBMITTED',
+           submitted_at=COALESCE(submitted_at, now()), updated_at=now()
+         WHERE id=$1 AND status='PENDING' AND transaction_hash=$2 AND signed_transaction=$3
+           ${claimPredicate(values, claim)}`,
+        values,
       );
-      await client.query(
-        `UPDATE chain_commands SET status = 'SUBMITTED_UNKNOWN',
-           transaction_hash = COALESCE($2, transaction_hash), locked_by = NULL,
-           locked_at = NULL, last_error = 'RPC response unknown', updated_at = now()
-         WHERE id = $1 RETURNING id`,
-        [id, transactionHash ?? null],
-      );
+      checkClaim(result, claim);
     });
   }
 
-  async markReceipt(id: string, receipt: ChainReceipt, client: Pick<PoolClient, 'query'> = this.pool): Promise<void> {
-    await client.query(
-      `UPDATE chain_commands
-       SET receipt_status = $2,
+  async withBroadcastClaim(
+    id: string, transaction: PreparedChainTransaction, claim: ChainCommandClaim, send: () => Promise<void>,
+  ): Promise<void> {
+    await this.transaction(async (client) => {
+      await this.lockCommandLicense(client, id);
+      const values: unknown[] = [id, transaction.transactionHash, transaction.rawTransaction];
+      const { rows: [target] } = await client.query<{ basis_valid: boolean }>(
+        `SELECT (command.command_type='ISSUE_LICENSE' OR command.basis_chain_event_id IS NOT DISTINCT FROM (
+           SELECT prior.confirmation_chain_event_id FROM chain_commands prior
+           WHERE prior.license_id=command.license_id AND prior.status='CONFIRMED'
+             AND prior.license_command_sequence < command.license_command_sequence
+           ORDER BY prior.license_command_sequence DESC LIMIT 1
+         )) AS basis_valid
+         FROM chain_commands command
+         WHERE command.id=$1 AND command.transaction_hash=$2 AND command.signed_transaction=$3
+           AND command.locked_at >= now() - interval '2 minutes'
+           ${claimPredicate(values, claim, 'command.')}
+         FOR UPDATE OF command`,
+        values,
+      );
+      if (!target) throw new ChainCommandClaimLostError();
+      if (!target.basis_valid) throw new Error('CHAIN_BASIS_REORGED');
+      await send();
+    });
+  }
+
+  async markSubmitted(id: string, owner?: PoolClient | ChainCommandClaim): Promise<void> {
+    const claim = owner && 'claimedAt' in owner ? owner : undefined;
+    const update = async (client: PoolClient) => {
+      const values: unknown[] = [id];
+      const result = await client.query(
+        `UPDATE chain_commands SET status = 'SUBMITTED',
+           submitted_at = COALESCE(submitted_at, now()), locked_by = NULL,
+           receipt_checked_at = CASE WHEN status='SUBMITTED_UNKNOWN' AND
+             (receipt_status IS NULL OR receipt_status='PENDING') THEN now() ELSE receipt_checked_at END,
+           locked_at = NULL, last_error = NULL, updated_at = now()
+         WHERE id = $1 AND status IN ('PENDING','SUBMITTED','SUBMITTED_UNKNOWN')
+           AND transaction_hash IS NOT NULL AND signed_transaction IS NOT NULL
+           ${claimPredicate(values, claim)}`,
+        values,
+      );
+      checkClaim(result, claim);
+    };
+    if (owner && 'query' in owner) return update(owner);
+    await this.transaction(async (client) => {
+      await this.lockCommandLicense(client, id);
+      await update(client);
+    });
+  }
+
+  async markUnknown(id: string, transactionHash?: string, claim?: ChainCommandClaim): Promise<void> {
+    await this.transaction(async (client) => {
+      await this.lockCommandLicense(client, id);
+      // Broadcast can lose its response before markSubmitted runs. Record the
+      // attempted submission and uncertainty atomically, following the DB state
+      // machine while retaining the persisted nonce, hash, and signed bytes.
+      if (!claim || claim.status === 'PENDING') {
+        const values: unknown[] = [id];
+        const result = await client.query(
+          `UPDATE chain_commands SET status = 'SUBMITTED',
+             submitted_at = COALESCE(submitted_at, now()), updated_at = now()
+           WHERE id = $1 AND status = 'PENDING'
+             AND transaction_hash IS NOT NULL AND signed_transaction IS NOT NULL
+             ${claimPredicate(values, claim)}`,
+          values,
+        );
+        checkClaim(result, claim);
+        if (claim) claim = { ...claim, status: 'SUBMITTED' };
+      }
+      const values: unknown[] = [id, transactionHash ?? null];
+      const result = await client.query(
+        `UPDATE chain_commands SET status = 'SUBMITTED_UNKNOWN',
+           transaction_hash = COALESCE($2, transaction_hash), locked_by = NULL,
+           locked_at = NULL, last_error = 'RPC response unknown',
+           receipt_checked_at = now(), updated_at = now()
+         WHERE id = $1 AND status IN ('SUBMITTED','SUBMITTED_UNKNOWN')
+           AND (receipt_status IS NULL OR receipt_status='PENDING') ${claimPredicate(values, claim)}`,
+        values,
+      );
+      checkClaim(result, claim);
+    });
+  }
+
+  async markReceipt(id: string, receipt: ChainReceipt, owner?: PoolClient | ChainCommandClaim): Promise<void> {
+    const claim = owner && 'claimedAt' in owner ? owner : undefined;
+    const promote = claim?.status === 'SUBMITTED_UNKNOWN' && receipt.status === 'SUCCESS';
+    const update = async (client: Pick<PoolClient, 'query'>) => {
+      const values: unknown[] = [id, receipt.status, receipt.blockNumber ?? null,
+        receipt.blockHash ?? null, receipt.transactionHash];
+      const result = await client.query(
+        `UPDATE chain_commands
+       SET ${promote ? "status=CASE WHEN last_error='CHAIN_BASIS_REORGED' THEN status ELSE 'SUBMITTED' END," : ''} receipt_status = $2,
            receipt_block_number = COALESCE($3, receipt_block_number),
            receipt_block_hash = COALESCE($4, receipt_block_hash),
-           receipt_checked_at = now(), locked_by = NULL, locked_at = NULL, last_error = NULL,
+           receipt_checked_at = now(), locked_by = NULL, locked_at = NULL,
+           last_error = CASE WHEN last_error='CHAIN_BASIS_REORGED' THEN last_error END,
            updated_at = now()
        WHERE id = $1 AND transaction_hash = $5
          AND status IN ('SUBMITTED','SUBMITTED_UNKNOWN')
-         AND (receipt_status IS NULL OR receipt_status='PENDING')`,
-      [
-        id,
-        receipt.status,
-        receipt.blockNumber ?? null,
-        receipt.blockHash ?? null,
-        receipt.transactionHash,
-      ],
-    );
+         AND (receipt_status IS NULL OR receipt_status='PENDING') ${claimPredicate(values, claim)}`,
+        values,
+      );
+      checkClaim(result, claim);
+    };
+    if (promote) {
+      await this.transaction(async (client) => {
+        await this.lockCommandLicense(client, id);
+        await update(client);
+      });
+    } else {
+      await update(owner && 'query' in owner ? owner : this.pool);
+    }
   }
 
-  async markReverted(id: string, receipt: ChainReceipt, client: Pick<PoolClient, 'query'> = this.pool): Promise<void> {
-    await client.query(
+  async markReverted(id: string, receipt: ChainReceipt, owner?: PoolClient | ChainCommandClaim): Promise<void> {
+    const claim = owner && 'claimedAt' in owner ? owner : undefined;
+    const client = owner && 'query' in owner ? owner : this.pool;
+    const values: unknown[] = [id, receipt.blockNumber ?? null, receipt.blockHash ?? null, receipt.transactionHash];
+    const result = await client.query(
       `UPDATE chain_commands
        SET status = 'DEAD_LETTER', receipt_status = 'REVERTED',
            receipt_block_number = $2, receipt_block_hash = $3,
@@ -583,74 +730,95 @@ export class ChainCommandRepository {
            locked_by = NULL, locked_at = NULL, updated_at = now()
        WHERE id = $1 AND transaction_hash = $4
          AND status IN ('SUBMITTED','SUBMITTED_UNKNOWN')
-         AND (receipt_status IS NULL OR receipt_status='PENDING')`,
-      [
-        id,
-        receipt.blockNumber ?? null,
-        receipt.blockHash ?? null,
-        receipt.transactionHash,
-      ],
+         AND (receipt_status IS NULL OR receipt_status='PENDING') ${claimPredicate(values, claim)}`,
+      values,
     );
+    checkClaim(result, claim);
   }
 
   async markFailure(
     id: string,
     attemptCount: number,
     message: string,
+    claim?: ChainCommandClaim,
   ): Promise<void> {
     const terminal = attemptCount >= 5;
     const status = terminal ? 'DEAD_LETTER' : 'RETRYABLE_FAILED';
     const reason = message.slice(0, 500);
     await this.transaction(async (client) => {
-      await client.query(
+      const values: unknown[] = [id, status, reason, attemptCount];
+      const result = await client.query(
         `UPDATE chain_commands SET status = $2::varchar, last_error = $3,
            next_attempt_at = CASE WHEN $2::varchar = 'RETRYABLE_FAILED'
              THEN now() + make_interval(secs => LEAST(300, power(2, $4)::int)) END,
            locked_by = NULL, locked_at = NULL, updated_at = now()
-         WHERE id = $1 RETURNING id`,
-        [id, status, reason, attemptCount],
+         WHERE id = $1 AND status IN ('PENDING','RETRYABLE_FAILED') ${claimPredicate(values, claim)}`,
+        values,
       );
+      checkClaim(result, claim);
     });
   }
 
-  async releaseUnknown(id: string): Promise<void> {
-    await this.pool.query(
-      `UPDATE chain_commands SET locked_by = NULL, locked_at = NULL,
-         updated_at = now() WHERE id = $1`,
-      [id],
-    );
+  async releaseUnknown(id: string, claim?: ChainCommandClaim): Promise<void> {
+    return this.releaseReceiptClaim(id, 'SUBMITTED_UNKNOWN', claim);
   }
 
-  async releaseSubmitted(id: string): Promise<void> {
-    await this.pool.query(
+  async releaseSubmitted(id: string, claim?: ChainCommandClaim): Promise<void> {
+    return this.releaseReceiptClaim(id, 'SUBMITTED', claim);
+  }
+
+  private async releaseReceiptClaim(id: string, status: 'SUBMITTED' | 'SUBMITTED_UNKNOWN', claim?: ChainCommandClaim) {
+    const values: unknown[] = [id, status];
+    const result = await this.pool.query(
       `UPDATE chain_commands SET locked_by = NULL, locked_at = NULL,
-         receipt_checked_at = now(), updated_at = now()
-       WHERE id = $1 AND status = 'SUBMITTED' AND receipt_status IS DISTINCT FROM 'SUCCESS'`,
-      [id],
+         receipt_checked_at = CASE WHEN receipt_status='SUCCESS' THEN receipt_checked_at ELSE now() END,
+         updated_at = now()
+       WHERE id = $1 AND status = $2
+         ${claimPredicate(values, claim)}`,
+      values,
     );
+    checkClaim(result, claim);
   }
 
   private async claimStatus(
     workerId: string,
-    status: ChainCommandStatus,
-    excludeSuccessfulReceipt = false,
+    status: 'SUBMITTED' | 'SUBMITTED_UNKNOWN',
   ): Promise<ChainCommandRecord | null> {
     return this.transaction(async (client) => {
+      // The normal branch can use ix_chain_commands_receipt_work. The separate
+      // success branch uses updated_at because definitive receipt evidence is immutable.
+      const candidates = (reorgedSuccess: boolean) => `SELECT id, updated_at FROM chain_commands WHERE status = '${status}'
+             AND verified_historical_nonce IS NULL
+             AND ${reorgedSuccess
+               ? "receipt_status = 'SUCCESS' AND updated_at <= now() - interval '15 seconds'"
+               : `receipt_status IS DISTINCT FROM 'SUCCESS'
+             AND (receipt_checked_at IS NULL OR receipt_checked_at <= now() - interval '15 seconds')`}
+             AND (locked_at IS NULL OR locked_at < now() - interval '2 minutes')
+           ORDER BY updated_at, id FOR UPDATE SKIP LOCKED LIMIT 1`;
+      const candidate = status === 'SUBMITTED_UNKNOWN'
+        ? `WITH normal AS (${candidates(false)}), reorged AS (${candidates(true)})
+           SELECT id FROM (SELECT * FROM normal UNION ALL SELECT * FROM reorged) work ORDER BY updated_at, id LIMIT 1`
+        : candidates(false);
       const result = await client.query<Record<string, unknown>>(
         `WITH candidate AS (
-           SELECT id FROM chain_commands WHERE status = $2
-             AND verified_historical_nonce IS NULL
-             AND receipt_status IS DISTINCT FROM 'SUCCESS'
-             AND (NOT $3::boolean OR receipt_checked_at IS NULL
-               OR receipt_checked_at <= now() - interval '15 seconds')
-             AND (locked_at IS NULL OR locked_at < now() - interval '2 minutes')
-           ORDER BY updated_at FOR UPDATE SKIP LOCKED LIMIT 1
+           ${candidate}
          )
          UPDATE chain_commands c SET locked_by = $1, locked_at = now(), updated_at = now()
-         FROM candidate WHERE c.id = candidate.id RETURNING c.*`,
-        [workerId, status, excludeSuccessfulReceipt],
+         FROM candidate WHERE c.id = candidate.id RETURNING c.*, c.locked_at::text AS claimed_at`,
+        [workerId],
       );
       return result.rows[0] ? mapCommand(result.rows[0]) : null;
+    });
+  }
+
+  private async lockCommandLicense(client: PoolClient, id: string, noWait = false): Promise<void> {
+    await client.query(
+      `SELECT license.id FROM chain_commands command JOIN licenses license ON license.id=command.license_id
+       WHERE command.id=$1 FOR UPDATE OF license ${noWait ? 'NOWAIT' : ''}`,
+      [id],
+    ).catch((error: unknown) => {
+      if (noWait && postgresErrorCode(error) === '55P03') throw new ChainCommandBusyError();
+      throw error;
     });
   }
 

@@ -11,9 +11,10 @@ import {
 import type { AuthPrincipal } from '../../identity-access/identity.types.js';
 import type { PoolClient } from 'pg';
 import { activationCommitment } from '../../../platform/crypto/license-crypto.js';
+import type { Pagination } from '../../../platform/http/cursor-pagination.js';
 import { NotificationWriter } from '../../operations/application/notification-writer.js';
 import { ProviderDeliveryRepository } from '../infrastructure/provider-delivery.repository.js';
-import { ProviderIntegrationRepository } from '../infrastructure/provider-integration.repository.js';
+import { ProviderIntegrationRepository, type ProviderIntegrationRow } from '../infrastructure/provider-integration.repository.js';
 import { LicenseSecretCodec } from '../infrastructure/license-secret-codec.js';
 import {
   ProviderTransportError,
@@ -41,17 +42,44 @@ export class ProviderHandoffService {
     readonly enabled = true,
   ) {}
 
-  async requireReady(tx: PoolClient, providerId: string, probe = false): Promise<void> {
+  async requireReady(tx: PoolClient, providerId: string): Promise<void> {
     if (!this.enabled)
       throw new ConflictException({ code: 'PROVIDER_HANDOFF_DISABLED' });
     const integration = await this.deliveries.requireReady(tx, providerId);
+    await this.validateReadiness(integration, false);
+  }
+
+  async probeCheckout(providerId: string): Promise<number> {
+    if (!this.enabled) throw new ConflictException({ code: 'PROVIDER_HANDOFF_DISABLED' });
+    const integration = await this.integrations.find(providerId);
+    if (!integration || integration.status !== 'ENABLED' || integration.verified_config_version !== integration.config_version) {
+      throw new Error('PROVIDER_INTEGRATION_NOT_READY');
+    }
+    await this.validateReadiness(integration, true);
+    return integration.config_version;
+  }
+
+  async checkoutVersionIsCurrent(tx: PoolClient, providerId: string, version: number): Promise<boolean> {
+    if (!this.enabled) throw new ConflictException({ code: 'PROVIDER_HANDOFF_DISABLED' });
+    const { rows: [integration] } = await tx.query<Pick<ProviderIntegrationRow, 'status' | 'config_version' | 'verified_config_version'>>(
+      `SELECT status, config_version, verified_config_version FROM provider_integrations
+       WHERE provider_user_id = $1 FOR SHARE`, [providerId],
+    );
+    if (integration && integration.config_version !== version) return false;
+    if (!integration || integration.status !== 'ENABLED' || integration.verified_config_version !== version) {
+      throw new Error('PROVIDER_INTEGRATION_NOT_READY');
+    }
+    return true;
+  }
+
+  private async validateReadiness(integration: ProviderIntegrationRow, probe: boolean): Promise<void> {
     try {
       if (probe) await this.config.probe(integration);
       else this.config.connection(integration);
     } catch (error) {
       this.logger.warn({
         event: 'provider.checkout.not_ready',
-        providerId,
+        providerId: integration.provider_user_id,
         configVersion: integration.config_version,
         code: error instanceof ProviderTransportError ? error.code : 'PROVIDER_DELIVERY_INTERNAL_ERROR',
       });
@@ -137,16 +165,14 @@ export class ProviderHandoffService {
     }
   }
 
-  listDeliveries(actor: AuthPrincipal, status?: string, offset = 0) {
+  async listDeliveries(actor: AuthPrincipal, status?: string, offset = 0, page?: Pagination) {
     if (
       !['PROVIDER_ADMIN', 'SYSTEM_ADMIN', 'SUPPORT_STAFF'].includes(actor.role)
     )
       throw new ForbiddenException();
-    return this.deliveries.list(
-      actor.role === 'PROVIDER_ADMIN' ? actor.sub : undefined,
-      status,
-      offset,
-    );
+    const providerId = actor.role === 'PROVIDER_ADMIN' ? actor.sub : undefined;
+    if (page?.mode === 'page') return this.deliveries.listPage(providerId, status, page);
+    return { items: await this.deliveries.list(providerId, status, offset), nextCursor: null };
   }
 
   async retryDelivery(actor: AuthPrincipal, id: string, reason: string) {

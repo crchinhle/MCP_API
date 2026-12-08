@@ -7,6 +7,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import type { Redis } from 'ioredis';
+import { enforceFixedWindowRateLimit } from '../../../platform/redis/fixed-window-rate-limit.js';
 import {
   AiAdvisorService,
   boundedHistory,
@@ -112,7 +113,19 @@ export class PublicAssistantService {
           ...state.requests,
           { id: input.clientMessageId, questionHash, answer },
         ].slice(-16);
-      await this.redis.set(key, JSON.stringify(state), 'EX', ttl);
+      const published = await this.redis.eval(
+        `if redis.call('get', KEYS[1]) ~= ARGV[1] then return 0 end
+         redis.call('set', KEYS[2], ARGV[2], 'EX', ARGV[3])
+         return 1`,
+        2,
+        lockKey,
+        key,
+        lockId,
+        JSON.stringify(state),
+        ttl,
+      );
+      if (published !== 1)
+        throw new ConflictException({ code: 'AI_REQUEST_IN_PROGRESS' });
       return { ...answer, sessionId };
     } finally {
       await this.redis.eval(
@@ -126,9 +139,10 @@ export class PublicAssistantService {
 
   async limit(scope: string, maximum = 15, code = 'AI_RATE_LIMITED') {
     const key = `ai:rate:${scope}:${Math.floor(Date.now() / 60000)}`;
-    const count = await this.redis.incr(key);
-    if (count === 1) await this.redis.expire(key, 120);
-    if (count > maximum)
+    try {
+      await enforceFixedWindowRateLimit(this.redis, key, maximum, 120);
+    } catch (error) {
+      if (!(error instanceof HttpException) || error.getStatus() !== 429) throw error;
       throw new HttpException(
         {
           code,
@@ -136,6 +150,7 @@ export class PublicAssistantService {
         },
         429,
       );
+    }
   }
 
   async exclusive<T>(scope: string, work: () => Promise<T>): Promise<T> {

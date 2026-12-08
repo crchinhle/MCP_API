@@ -5,9 +5,10 @@
   SendOutlined,
 } from '@ant-design/icons';
 import { Button, FloatButton } from 'antd';
-import { useEffect, useRef, useState, type ComponentRef } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import { Link } from 'react-router-dom';
 import {
+  mergeMessagePages,
   useAskAi,
   useAskPublicAi,
   useConversation,
@@ -183,14 +184,18 @@ function AssistantSession() {
   const input = useRef<HTMLTextAreaElement>(null);
   const launcher = useRef<ComponentRef<typeof FloatButton>>(null);
   const messageArea = useRef<HTMLDivElement>(null);
+  const prependAnchor = useRef<{ scrollHeight: number; scrollTop: number; firstId: string | undefined } | null>(null);
+  const previousLastId = useRef<string | undefined>(undefined);
   const composing = useRef(false);
   const create = useCreateConversation();
   const askCustomer = useAskAi();
   const askPublic = useAskPublicAi();
   const support = useRequestSupport();
-  const conversation = useConversation(customer ? conversationId : undefined);
+  const activeConversationId = open && customer ? conversationId : undefined;
+  const conversation = useConversation(activeConversationId);
   const history = useConversationMessages(
-    customer ? conversationId : undefined,
+    activeConversationId,
+    conversation.data?.status,
   );
   const handed =
     handedOff ||
@@ -200,8 +205,9 @@ function AssistantSession() {
     customer &&
     Boolean(conversationId) &&
     (history.isPending || conversation.isPending);
-  const serverMessages = [...(history.data ?? [])].sort(
-    (a, b) => a.serverSequence - b.serverSequence,
+  const serverMessages = useMemo(
+    () => mergeMessagePages(history.data?.pages),
+    [history.data?.pages],
   );
   const messages = customer
     ? [
@@ -229,10 +235,29 @@ function AssistantSession() {
   useEffect(() => {
     if (open && !busy) input.current?.focus();
   }, [open, busy]);
+  const firstMessageId = messages[0]?.id;
+  const lastMessageId = messages.at(-1)?.id;
+  useLayoutEffect(() => {
+    const anchor = prependAnchor.current;
+    if (!anchor || !messageArea.current) return;
+    if (firstMessageId && firstMessageId !== anchor.firstId) {
+      const delta = messageArea.current.scrollHeight - anchor.scrollHeight;
+      messageArea.current.scrollTop = anchor.scrollTop + Math.max(0, delta);
+      prependAnchor.current = null;
+    } else if (!history.isFetchingNextPage) {
+      prependAnchor.current = null;
+    }
+  }, [firstMessageId, messages.length, history.isFetchingNextPage]);
   useEffect(() => {
     const area = messageArea.current;
-    if (area) area.scrollTop = area.scrollHeight;
-  }, [messages.length, busy, open]);
+    if (!area) return;
+    if (lastMessageId !== previousLastId.current || busy || open) {
+      if (!prependAnchor.current) {
+        area.scrollTop = area.scrollHeight;
+      }
+      previousLastId.current = lastMessageId;
+    }
+  }, [lastMessageId, busy, open]);
   useEffect(() => {
     if (!open || !window.visualViewport) return;
     const viewport = window.visualViewport;
@@ -527,6 +552,26 @@ function AssistantSession() {
               </div>
             ) : null}
             {restoring ? <p role="status">Đang khôi phục hội thoại…</p> : null}
+            {customer && history.hasNextPage ? (
+              <div className="emu-ai-load-older">
+                <Button
+                  size="small"
+                  loading={history.isFetchingNextPage}
+                  onClick={() => {
+                    if (messageArea.current) {
+                      prependAnchor.current = {
+                        scrollHeight: messageArea.current.scrollHeight,
+                        scrollTop: messageArea.current.scrollTop,
+                        firstId: firstMessageId,
+                      };
+                    }
+                    void history.fetchNextPage();
+                  }}
+                >
+                  Tải tin cũ hơn
+                </Button>
+              </div>
+            ) : null}
             {messages.map((message) => (
               <MessageBubble
                 key={`${message.id}:${message.senderType}`}

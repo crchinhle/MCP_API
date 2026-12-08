@@ -4,26 +4,39 @@ import {
   cancelOrder as apiCancelOrder,
   getOrder,
   listLicenses,
-  listOrders,
+  listOrdersPage,
   MobileApiError,
   type MobileLicense,
   type MobileOrderDetail,
   type MobileOrderSummary,
 } from '../../infrastructure/api/client';
+import { markFocusRefreshStale } from '../navigation/useSafeFocusRefresh';
 import { describeRequestError } from '../requestError';
+
+export const ORDERS_PAGE_LIMIT = 20;
 
 export function useOrders() {
   const [orders, setOrders] = useState<MobileOrderSummary[]>([]);
   const [licenses, setLicenses] = useState<MobileLicense[]>([]);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [refreshError, setRefreshError] = useState<string | null>(null);
+  const [loadMoreError, setLoadMoreError] = useState<string | null>(null);
   const generationRef = useRef(0);
   const hasLoadedRef = useRef(false);
+  const inFlightFirstPageRef = useRef(false);
+  const loadingMoreRef = useRef(false);
+  const nextCursorRef = useRef<string | null>(null);
 
   const load = useCallback(async (isRefresh = false) => {
     const gen = ++generationRef.current;
+    inFlightFirstPageRef.current = true;
+    loadingMoreRef.current = false;
+    setLoadingMore(false);
+    setLoadMoreError(null);
     if (isRefresh) {
       setRefreshing(true);
       setRefreshError(null);
@@ -33,16 +46,19 @@ export function useOrders() {
       setRefreshError(null);
     }
     try {
-      const [orderRows, licenseRows] = await Promise.all([
-        listOrders(),
+      const [orderPage, licenseRows] = await Promise.all([
+        listOrdersPage({ limit: ORDERS_PAGE_LIMIT }),
         listLicenses().catch(() => [] as MobileLicense[]),
       ]);
       if (gen !== generationRef.current) return;
       hasLoadedRef.current = true;
-      setOrders(orderRows);
+      nextCursorRef.current = orderPage.nextCursor;
+      setOrders(orderPage.items);
+      setNextCursor(orderPage.nextCursor);
       setLicenses(licenseRows);
       setError(null);
       setRefreshError(null);
+      setLoadMoreError(null);
     } catch (cause) {
       if (gen !== generationRef.current) return;
       const message = describeRequestError(cause, 'Không thể tải danh sách đơn hàng.');
@@ -53,14 +69,48 @@ export function useOrders() {
       }
     } finally {
       if (gen === generationRef.current) {
+        inFlightFirstPageRef.current = false;
         setLoading(false);
         setRefreshing(false);
       }
     }
   }, []);
 
+  const loadMore = useCallback(async () => {
+    const cursor = nextCursorRef.current;
+    if (!cursor || loadingMoreRef.current || inFlightFirstPageRef.current) {
+      return;
+    }
+    const gen = generationRef.current;
+    loadingMoreRef.current = true;
+    setLoadingMore(true);
+    setLoadMoreError(null);
+    try {
+      const page = await listOrdersPage({ limit: ORDERS_PAGE_LIMIT, cursor });
+      if (gen !== generationRef.current) return;
+      nextCursorRef.current = page.nextCursor;
+      setNextCursor(page.nextCursor);
+      setOrders((current) => {
+        const seen = new Set(current.map((item) => item.id));
+        const appended = page.items.filter((item) => !seen.has(item.id));
+        return appended.length > 0 ? [...current, ...appended] : current;
+      });
+    } catch (cause) {
+      if (gen !== generationRef.current) return;
+      setLoadMoreError(describeRequestError(cause, 'Không thể tải thêm đơn hàng.'));
+    } finally {
+      if (gen === generationRef.current) {
+        loadingMoreRef.current = false;
+        setLoadingMore(false);
+      }
+    }
+  }, []);
+
   useEffect(() => {
     void load();
+    return () => {
+      generationRef.current += 1;
+    };
   }, [load]);
 
   return {
@@ -68,10 +118,14 @@ export function useOrders() {
     licenses,
     loading,
     refreshing,
+    loadingMore,
+    hasMore: Boolean(nextCursor),
     error,
     refreshError,
+    loadMoreError,
     reload: () => load(false),
     refresh: () => load(true),
+    loadMore,
   };
 }
 
@@ -101,6 +155,9 @@ export function useOrderDetail(orderId: string) {
 
   useEffect(() => {
     void load();
+    return () => {
+      generationRef.current += 1;
+    };
   }, [load]);
 
   const cancel = useCallback(async (): Promise<MobileOrderDetail | null> => {
@@ -109,6 +166,7 @@ export function useOrderDetail(orderId: string) {
     setCancelError(null);
     try {
       const updated = await apiCancelOrder(order.id);
+      markFocusRefreshStale();
       setOrder(updated);
       return updated;
     } catch (cause) {

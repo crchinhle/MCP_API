@@ -1978,3 +1978,124 @@
     align-items: stretch;
   }
 }
+
+
+/* ==========================================================================
+   Promotion Code Box & Order Discount Breakdown
+   ========================================================================== */
+
+.promo-code-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.promo-code-box__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.promo-code-box__label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.promo-code-box__controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.promo-code-box__controls .ant-input {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.promo-code-box__error {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--error-text);
+}
+
+.promo-code-box__summary {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--success-border);
+  border-radius: 10px;
+  background: var(--success-surface);
+}
+
+.promo-code-box__applied-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  color: var(--success-text);
+}
+
+.promo-code-box__breakdown {
+  margin: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.promo-code-box__breakdown > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 14px;
+}
+
+.promo-code-box__breakdown dt {
+  color: var(--text-secondary);
+}
+
+.promo-code-box__breakdown dd {
+  margin: 0;
+  color: var(--text);
+}
+
+.promo-code-box__discount-row dd {
+  color: var(--success-text);
+  font-weight: 500;
+}
+
+.promo-code-box__payable-row {
+  padding-top: 6px;
+  border-top: 1px solid var(--success-border);
+  font-weight: 600;
+}
+
+.order-summary__discount-breakdown {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  font-size: 14px;
+}
+
+.order-summary__subtotal-row,
+.order-summary__discount-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--text-secondary);
+}
+
+.order-summary__discount-amount {
+  color: var(--success-text);
+  font-weight: 500;
+}

@@ -57,10 +57,15 @@ it('shows a single recovery status and offers the new key only after the provide
   vi.mocked(fetch).mockImplementation(async(input,init)=>{
     if(String(input).endsWith('/commands/recovery-handoff'))return Response.json({commandId:'recovery-handoff',status:'CONFIRMED'});
     const response=await original(input,init);
-    if(String(input).endsWith('/licenses'))return Response.json((await response.json()).map((row:Record<string,unknown>)=>({
-      ...row, fulfillmentMode:'PROVIDER_HANDOFF', keyVersion:2, finality:'CHAIN_CONFIRMED',
-      providerDeliveryStatus:delivered?'DELIVERED':'PENDING', activationKeyAvailable:delivered,
-    })));
+    const url = String(input);
+    if(url.endsWith('/licenses') || /\/licenses\/[^/]+$/.test(url)) {
+      const data = await response.json();
+      const patch = (row:Record<string,unknown>)=>({
+        ...row, fulfillmentMode:'PROVIDER_HANDOFF', keyVersion:2, finality:'CHAIN_CONFIRMED',
+        providerDeliveryStatus:delivered?'DELIVERED':'PENDING', activationKeyAvailable:delivered,
+      });
+      return Response.json(Array.isArray(data) ? data.map(patch) : patch(data));
+    }
     return response;
   });
   try {

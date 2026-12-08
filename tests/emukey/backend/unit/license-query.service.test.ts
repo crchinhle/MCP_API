@@ -120,19 +120,17 @@ describe('LicenseQueryService boundaries', () => {
       status: 'ACTIVE',
     };
     const repository = {
-      listCustomer: vi.fn().mockResolvedValue([license]),
-      activationCommand: vi.fn().mockResolvedValue({ command_id: 'command-1' }),
+      listCustomer: vi.fn().mockResolvedValue({
+        items: [{ license, activationCommandId: 'command-1', receiptAvailable: true }],
+        nextCursor: null,
+      }),
     } as unknown as Mocked<LicenseProjectionRepository>;
-    const envelopes = {
-      exists: vi.fn().mockResolvedValue(true),
-    } as unknown as Mocked<ActivationEnvelopePort>;
-    const service = new LicenseQueryService(repository, envelopes, {} as Redis);
-
-    await expect(service.list(customer)).resolves.toEqual([
-      { ...license, activationKeyAvailable: true },
-    ]);
-    const existsCalls = (envelopes.exists as unknown as { mock: { calls: unknown[][] } }).mock.calls;
-    expect(existsCalls).toEqual([['command-1']]);
+    const mget = vi.fn().mockResolvedValue(['encrypted-envelope']);
+    const service = new LicenseQueryService(repository, {} as ActivationEnvelopePort, { mget } as unknown as Redis);
+    await expect(service.list(customer)).resolves.toEqual({
+      items: [{ ...license, activationKeyAvailable: true }], nextCursor: null,
+    });
+    expect(mget).toHaveBeenCalledExactlyOnceWith('activation-envelope:command-1');
   });
 
   it('allows public verification by either publicLicenseId or 32-byte hex activation key and enriches live on-chain verification', async () => {
@@ -192,8 +190,7 @@ describe('LicenseQueryService boundaries', () => {
     } as unknown as Mocked<LicenseProjectionRepository>;
 
     const redis = {
-      incr: vi.fn().mockResolvedValue(1),
-      expire: vi.fn().mockResolvedValue(1),
+      eval: vi.fn().mockResolvedValue(1),
     } as unknown as Redis;
 
     const chainRpc = {

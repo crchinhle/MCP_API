@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 
 import { CustomerSessionProvider } from '../../../../EmuKey/mobile/src/application/auth/useCustomerSession';
+import { resetProductCatalogCacheForTests } from '../../../../EmuKey/mobile/src/application/catalog/useCatalog';
 import { CartProvider, useCart } from '../../../../EmuKey/mobile/src/application/cart/cartContext';
 import { cartReducer, initialCartState } from '../../../../EmuKey/mobile/src/application/cart/cartReducer';
 import { useCheckoutOrder } from '../../../../EmuKey/mobile/src/application/orders/useCheckout';
@@ -49,6 +50,7 @@ jest.mock('../../../../EmuKey/mobile/src/infrastructure/api/client', () => {
 describe('mobile home selectors, cart persistence, purchase config & checkout review', () => {
   beforeEach(async () => {
     jest.clearAllMocks();
+    resetProductCatalogCacheForTests();
     await AsyncStorage.clear();
     jest.mocked(subscribeSession).mockImplementation(() => () => {});
     jest.mocked(restoreSession).mockResolvedValue(null);

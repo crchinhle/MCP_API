@@ -6,6 +6,7 @@ import {
   ApiProperty,
 } from '@nestjs/swagger';
 import { Redis } from 'ioredis';
+import { SkipGlobalRateLimit } from '../../../platform/http/global-rate-limit.js';
 import { Roles } from '../../identity-access/security.decorators.js';
 import {
   AuthGuard,
@@ -37,6 +38,7 @@ export class OperationsHealthDto {
 
 @ApiTags('operations')
 @Controller('operations/health')
+@SkipGlobalRateLimit()
 @UseGuards(AuthGuard, RolesGuard)
 @Roles('SYSTEM_ADMIN', 'SUPPORT_STAFF')
 @ApiBearerAuth()

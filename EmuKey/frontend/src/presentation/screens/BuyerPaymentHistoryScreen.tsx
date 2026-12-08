@@ -1,6 +1,6 @@
 import { ArrowLeftOutlined } from '@ant-design/icons';
 import { Alert, Button, Pagination, Table } from 'antd';
-import { useState, useSyncExternalStore } from 'react';
+import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 
 import { describeApiError } from '../../application/auth/authContext';
@@ -22,14 +22,10 @@ import {
   Section,
   StatusChip,
 } from '../components/WorkspacePrimitives';
+import { useMediaQuery } from '../hooks/useMediaQuery';
 import { paginationTextControls } from '../theme';
 
 const mobileQuery = '(max-width: 767px)';
-const subscribeMobile = (notify: () => void) => {
-  const media = window.matchMedia(mobileQuery);
-  media.addEventListener('change', notify);
-  return () => media.removeEventListener('change', notify);
-};
 
 function formatPaymentTime(value: string) {
   return Number.isFinite(Date.parse(value))
@@ -38,11 +34,7 @@ function formatPaymentTime(value: string) {
 }
 
 export function BuyerPaymentHistoryScreen() {
-  const isMobile = useSyncExternalStore(
-    subscribeMobile,
-    () => window.matchMedia(mobileQuery).matches,
-    () => false,
-  );
+  const isMobile = useMediaQuery(mobileQuery);
   const navigate = useNavigate();
   const payments = usePaymentHistory();
   const rows = payments.data ?? [];

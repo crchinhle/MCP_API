@@ -30,6 +30,7 @@ export interface CitationDetail {
 }
 
 export interface GroundedQuestion {
+  signal?: AbortSignal;
   history?: Array<{ role: 'user' | 'assistant'; content: string }>;
   question: string;
   sources: GroundingSource[];
@@ -44,6 +45,7 @@ export interface GroundedAnswer {
 
 export interface AiGatewayPort {
   understandQuestion?(input: {
+    signal?: AbortSignal;
     question: string;
     history?: Array<{ role: 'user' | 'assistant'; content: string }>;
   }): Promise<QuestionUnderstanding>;

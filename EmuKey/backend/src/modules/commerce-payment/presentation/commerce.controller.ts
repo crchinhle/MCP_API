@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Get,
@@ -8,6 +9,8 @@ import {
   Param,
   ParseUUIDPipe,
   Post,
+  Query,
+  Res,
   UseGuards,
 } from '@nestjs/common';
 import {
@@ -19,10 +22,16 @@ import {
   ApiNoContentResponse,
   ApiOkResponse,
   ApiOperation,
+  ApiQuery,
   ApiTags,
+  ApiUnprocessableEntityResponse,
 } from '@nestjs/swagger';
+import { isUUID } from 'class-validator';
+import type { Response } from 'express';
 
+import { ApiCursorPagination, cursorTimestampKey, parsePagination, setNextCursorHeader } from '../../../platform/http/cursor-pagination.js';
 import type { AuthPrincipal } from '../../identity-access/identity.types.js';
+import { SkipGlobalRateLimit } from '../../../platform/http/global-rate-limit.js';
 import { CurrentUser, Roles } from '../../identity-access/security.decorators.js';
 import { AuthGuard, RolesGuard } from '../../identity-access/security.guards.js';
 import { CommerceService } from '../application/commerce.service.js';
@@ -41,6 +50,17 @@ import {
   RenewalPreviewDto,
 } from './commerce.dto.js';
 
+interface CommercePageQuery {
+  cursor?: unknown;
+  limit?: unknown;
+}
+
+function parseCommercePage(query: CommercePageQuery) {
+  const page = parsePagination(query);
+  if (page.cursor) cursorTimestampKey(page.cursor);
+  return page;
+}
+
 @ApiTags('commerce')
 @Controller('orders')
 @UseGuards(AuthGuard, RolesGuard)
@@ -53,6 +73,7 @@ export class CommerceController {
   @ApiHeader({ name: 'Idempotency-Key', required: true })
   @ApiOperation({ summary: 'Create a purchase or resume an account-owned renewal. No license secret required.' })
   @ApiCreatedResponse({ type: OrderDto })
+  @ApiUnprocessableEntityResponse()
   create(
     @CurrentUser() actor: AuthPrincipal,
     @Headers('idempotency-key') idempotencyKey: string | undefined,
@@ -62,9 +83,15 @@ export class CommerceController {
   }
 
   @Get()
-  @ApiOkResponse({ type: OrderDto, isArray: true })
-  list(@CurrentUser() actor: AuthPrincipal) {
-    return this.service.listOrders(actor);
+  @ApiCursorPagination({ type: OrderDto, isArray: true })
+  async list(
+    @CurrentUser() actor: AuthPrincipal,
+    @Query() query: CommercePageQuery,
+    @Res({ passthrough: true }) response: Response,
+  ) {
+    const page = await this.service.listOrders(actor, parseCommercePage(query));
+    setNextCursorHeader(response, page.nextCursor);
+    return page.items;
   }
 
   @Get('renewal-preview/:licenseId')
@@ -156,6 +183,7 @@ export class PaymentController {
   constructor(private readonly service: CommerceService) {}
 
   @Post('sepay-bank/webhook')
+  @SkipGlobalRateLimit()
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Receive an authenticated SePay bank transfer webhook' })
   @ApiOkResponse({ schema: { type: 'object', required: ['success'], properties: { success: { type: 'boolean' } } } })
@@ -164,6 +192,7 @@ export class PaymentController {
   }
 
   @Post('ipn')
+  @SkipGlobalRateLimit()
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Ingest an idempotent payment provider event' })
   @ApiOkResponse({ type: PaymentIngestResultDto })
@@ -179,19 +208,36 @@ export class PaymentController {
   @Roles('CUSTOMER', 'PROVIDER_ADMIN', 'SYSTEM_ADMIN', 'SUPPORT_STAFF')
   @ApiBearerAuth()
   @ApiOperation({ summary: 'List role-scoped durable payment evidence' })
-  @ApiOkResponse({ type: PaymentHistoryDto, isArray: true })
-  history(@CurrentUser() actor: AuthPrincipal) {
-    return this.service.listPaymentHistory(actor);
+  @ApiCursorPagination({ type: PaymentHistoryDto, isArray: true })
+  @ApiQuery({ name: 'orderId', required: false, schema: { type: 'string', format: 'uuid' } })
+  async history(
+    @CurrentUser() actor: AuthPrincipal,
+    @Query() query: CommercePageQuery & { orderId?: unknown },
+    @Res({ passthrough: true }) response: Response,
+  ) {
+    const { orderId } = query;
+    if (orderId !== undefined && (typeof orderId !== 'string' || !isUUID(orderId, 'loose'))) {
+      throw new BadRequestException({ code: 'VALIDATION', message: 'orderId must be a UUID.' });
+    }
+    const page = await this.service.listPaymentHistory(actor, parseCommercePage(query), orderId);
+    setNextCursorHeader(response, page.nextCursor);
+    return page.items;
   }
 
   @Get('review')
   @UseGuards(AuthGuard, RolesGuard)
   @Roles('SYSTEM_ADMIN')
   @ApiBearerAuth()
-  @ApiOkResponse({ type: PaymentReviewDto, isArray: true })
+  @ApiCursorPagination({ type: PaymentReviewDto, isArray: true })
   @ApiForbiddenResponse()
-  reviewQueue(@CurrentUser() actor: AuthPrincipal) {
-    return this.service.listPaymentReview(actor);
+  async reviewQueue(
+    @CurrentUser() actor: AuthPrincipal,
+    @Query() query: CommercePageQuery,
+    @Res({ passthrough: true }) response: Response,
+  ) {
+    const page = await this.service.listPaymentReview(actor, parseCommercePage(query));
+    setNextCursorHeader(response, page.nextCursor);
+    return page.items;
   }
 
   @Post('review/:id')

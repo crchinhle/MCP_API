@@ -2,10 +2,14 @@ import { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { useCart } from '../../../application/cart/cartContext';
-import { useCheckoutOrder } from '../../../application/orders/useCheckout';
+import {
+  useCheckoutOrder,
+  usePromotionQuote,
+} from '../../../application/orders/useCheckout';
 import { orderStatusLabel } from '../../../application/orders/orderPresentation';
-import type { CreateOrderDto } from '../../../infrastructure/api/generated';
+import type { MobileCreateOrderInput } from '../../../infrastructure/api/client';
 import { KeyValueList } from '../../components/KeyValueList';
+import { PromotionCodeBox } from '../../components/PromotionCodeBox';
 import { TermsAcceptance } from '../../components/TermsAcceptance';
 import { AppHeader } from '../../components/layout/AppHeader';
 import { BottomActionBar } from '../../components/layout/BottomActionBar';
@@ -50,6 +54,15 @@ export function CheckoutReviewScreen({
   const { attachOrderToDraft } = useCart();
   const { order, busy, recovering, recoveryError, error, prepareOrder, recoverPendingIntent } =
     useCheckoutOrder(orderId);
+  const promotion = usePromotionQuote(
+    planId
+      ? {
+          planId,
+          ...(customized && deviceQuantity ? { deviceQuantity } : {}),
+          ...(customized && durationMonths ? { durationMonths } : {}),
+        }
+      : null,
+  );
   const [priceAckRequired, setPriceAckRequired] = useState(false);
 
   useEffect(() => {
@@ -58,8 +71,9 @@ export function CheckoutReviewScreen({
     }
   }, [customized, deviceQuantity, draftId, durationMonths, orderId, planId, recoverPendingIntent]);
 
+  const expectedPriceVnd = promotion.quote ? promotion.quote.payableVnd : priceVnd;
   const priceChanged = Boolean(
-    order && typeof priceVnd === 'number' && order.priceVndSnapshot !== priceVnd,
+    order && typeof expectedPriceVnd === 'number' && order.priceVndSnapshot !== expectedPriceVnd,
   );
 
   useEffect(() => {
@@ -76,17 +90,18 @@ export function CheckoutReviewScreen({
       return;
     }
     if (!planId) return;
-    const payload: CreateOrderDto = {
+    const payload: MobileCreateOrderInput = {
       planId,
       ...(customized && deviceQuantity ? { deviceQuantity } : {}),
       ...(customized && durationMonths ? { durationMonths } : {}),
+      ...(promotion.quote ? { promotionCode: promotion.quote.code } : {}),
     };
     const created = await prepareOrder(payload, draftId);
     if (!created) return;
     if (draftId) {
       await attachOrderToDraft(draftId, created.id);
     }
-    if (typeof priceVnd === 'number' && created.priceVndSnapshot !== priceVnd) {
+    if (typeof expectedPriceVnd === 'number' && created.priceVndSnapshot !== expectedPriceVnd) {
       // Price changed on server: pause here so buyer explicitly reviews new snapshot.
       setPriceAckRequired(true);
       return;
@@ -100,6 +115,14 @@ export function CheckoutReviewScreen({
       onOpenPayment(created.id);
     }
   };
+
+  const orderDiscountVnd =
+    order && typeof order.discountVnd === 'number' && order.discountVnd > 0
+      ? order.discountVnd
+      : 0;
+  const orderListPriceVnd = order
+    ? (order.listPriceVnd ?? order.priceVndSnapshot + orderDiscountVnd)
+    : undefined;
 
   const snapshot = order?.purchaseSnapshot;
   const basePlanPrice = snapshot?.basePriceVnd ?? priceVnd;
@@ -135,20 +158,25 @@ export function CheckoutReviewScreen({
           summaryLabel={
             order
               ? 'Tổng thanh toán chính thức'
-              : customized
-                ? `Tổng theo ${deviceQuantity ?? '—'} thiết bị · ${durationMonths ?? '—'} tháng xác nhận khi tạo đơn`
-                : 'Giá gói tham khảo'
+              : promotion.quote
+                ? 'Cần thanh toán'
+                : customized
+                  ? `Tổng theo ${deviceQuantity ?? '—'} thiết bị · ${durationMonths ?? '—'} tháng xác nhận khi tạo đơn`
+                  : 'Giá gói tham khảo'
           }
           summaryValue={
             order
               ? formatVnd(order.priceVndSnapshot)
-              : !customized && typeof priceVnd === 'number'
-                ? formatVnd(priceVnd)
-                : undefined
+              : promotion.quote
+                ? formatVnd(promotion.quote.payableVnd)
+                : !customized && typeof priceVnd === 'number'
+                  ? formatVnd(priceVnd)
+                  : undefined
           }
         />
       }
       header={<AppHeader onBack={onBack} title="Xác nhận đơn hàng" />}
+      keyboardAware={!order}
     >
       <SurfaceCard variant="inverse">
         <AppText tone="inverse" variant="cardTitle">
@@ -158,9 +186,34 @@ export function CheckoutReviewScreen({
           {formatPlanDisplayName(order ? order.planNameSnapshot : planName ?? 'Gói đã chọn')}
         </AppText>
         {order ? (
-          <AppText tone="inverse" variant="priceDetail">
-            {formatVnd(order.priceVndSnapshot)}
-          </AppText>
+          <View style={styles.priceStack}>
+            {orderDiscountVnd > 0 && typeof orderListPriceVnd === 'number' ? (
+              <>
+                <AppText style={styles.strikethrough} tone="inverseMuted" variant="secondary">
+                  {formatVnd(orderListPriceVnd)}
+                </AppText>
+                <AppText tone="inverseMuted" variant="secondary">
+                  Giảm giá: -{formatVnd(orderDiscountVnd)}
+                  {order.promotionCode ? ` (${order.promotionCode})` : ''}
+                </AppText>
+              </>
+            ) : null}
+            <AppText tone="inverse" variant="priceDetail">
+              {formatVnd(order.priceVndSnapshot)}
+            </AppText>
+          </View>
+        ) : promotion.quote ? (
+          <View style={styles.priceStack}>
+            <AppText style={styles.strikethrough} tone="inverseMuted" variant="secondary">
+              {formatVnd(promotion.quote.listPriceVnd)}
+            </AppText>
+            <AppText tone="inverseMuted" variant="secondary">
+              Giảm giá: -{formatVnd(promotion.quote.discountVnd)} ({promotion.quote.code})
+            </AppText>
+            <AppText tone="inverse" variant="priceDetail">
+              {formatVnd(promotion.quote.payableVnd)}
+            </AppText>
+          </View>
         ) : !customized && typeof priceVnd === 'number' ? (
           <AppText tone="inverse" variant="priceDetail">
             {formatVnd(priceVnd)}
@@ -179,6 +232,16 @@ export function CheckoutReviewScreen({
                   { label: 'Hạn thanh toán', value: formatDateTimeVi(order.paymentDueAt) },
                 ]
               : []),
+            ...(order && orderDiscountVnd > 0 && typeof orderListPriceVnd === 'number'
+              ? [
+                  { label: 'Giá gốc', value: formatVnd(orderListPriceVnd) },
+                  {
+                    label: 'Giảm giá',
+                    value: `-${formatVnd(orderDiscountVnd)}${order.promotionCode ? ` (${order.promotionCode})` : ''}`,
+                  },
+                  { label: 'Cần thanh toán', value: formatVnd(order.priceVndSnapshot) },
+                ]
+              : []),
             ...(snapshot
               ? [
                   { label: 'Người mua', value: `${snapshot.buyerName} (${snapshot.buyerEmail})` },
@@ -194,6 +257,19 @@ export function CheckoutReviewScreen({
           ]}
         />
       </SurfaceCard>
+
+      {!order && planId ? (
+        <PromotionCodeBox
+          applying={promotion.applying}
+          code={promotion.codeInput}
+          disabled={busy || recovering}
+          error={promotion.error}
+          onApply={() => void promotion.apply()}
+          onChangeCode={promotion.setCodeInput}
+          onRemove={promotion.remove}
+          quote={promotion.quote}
+        />
+      ) : null}
 
       {priceAckRequired && order ? (
         <InlineNotice
@@ -275,11 +351,17 @@ export function CheckoutScreen({
     resumeOrder,
     acceptTerms,
   } = useCheckoutOrder();
+  const promotion = usePromotionQuote(
+    route.params.orderId ? null : { planId: route.params.planId },
+  );
 
   const startOrder = async () => {
     const result = route.params.orderId
       ? await resumeOrder(route.params.orderId)
-      : await prepareOrder({ planId: route.params.planId });
+      : await prepareOrder({
+          planId: route.params.planId,
+          ...(promotion.quote ? { promotionCode: promotion.quote.code } : {}),
+        });
     if (
       result &&
       (result.orderStatus === 'WAITING_PAYMENT' ||
@@ -337,15 +419,35 @@ export function CheckoutScreen({
           {order ? order.planNameSnapshot : route.params.planName}
         </AppText>
         <AppText tone="primaryText" variant="priceDetail">
-          {formatVnd(order ? order.priceVndSnapshot : route.params.priceVnd)}
+          {formatVnd(
+            order
+              ? order.priceVndSnapshot
+              : promotion.quote
+                ? promotion.quote.payableVnd
+                : route.params.priceVnd,
+          )}
         </AppText>
-        {order && order.priceVndSnapshot !== route.params.priceVnd ? (
+        {order &&
+        order.priceVndSnapshot !== (promotion.quote?.payableVnd ?? route.params.priceVnd) ? (
           <InlineNotice
             message={`Tổng thanh toán đã cập nhật theo đơn hàng: ${formatVnd(order.priceVndSnapshot)}.`}
             tone="warning"
           />
         ) : null}
       </SurfaceCard>
+
+      {!order && !route.params.orderId ? (
+        <PromotionCodeBox
+          applying={promotion.applying}
+          code={promotion.codeInput}
+          disabled={busy}
+          error={promotion.error}
+          onApply={() => void promotion.apply()}
+          onChangeCode={promotion.setCodeInput}
+          onRemove={promotion.remove}
+          quote={promotion.quote}
+        />
+      ) : null}
 
       {!order ? null : order.orderStatus === 'WAITING_SERVICE_TERMS_ACCEPTANCE' ? (
         <View style={styles.termsBlock}>
@@ -368,6 +470,12 @@ export function CheckoutScreen({
 }
 
 const styles = StyleSheet.create({
+  priceStack: {
+    gap: spacing.xxs,
+  },
+  strikethrough: {
+    textDecorationLine: 'line-through',
+  },
   termsBlock: {
     gap: spacing.md,
   },

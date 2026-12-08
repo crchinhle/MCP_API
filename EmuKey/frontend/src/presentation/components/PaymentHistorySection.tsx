@@ -1,14 +1,15 @@
 import { Button, DatePicker, Drawer, Input, Pagination, Select, Table } from 'antd';
-import { useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { useLayoutEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 
 import {
   paymentNeedsReview,
+  useInfinitePaymentReviews,
   usePaymentHistory,
-  usePaymentReviews,
 } from '../../application/orders/orderQueries';
 import type { PaymentHistoryDto } from '../../infrastructure/api/generated';
 import { paginationTextControls } from '../theme';
+import { useMediaQuery } from '../hooks/useMediaQuery';
 import {
   CodeValue,
   DataTableFrame,
@@ -27,11 +28,6 @@ import {
 } from './WorkspacePrimitives';
 
 const mobileQuery = '(max-width: 767px)';
-const subscribeMobile = (notify: () => void) => {
-  const media = window.matchMedia(mobileQuery);
-  media.addEventListener('change', notify);
-  return () => media.removeEventListener('change', notify);
-};
 
 function formatPaymentTime(value: string) {
   return Number.isFinite(Date.parse(value))
@@ -64,13 +60,9 @@ export function PaymentHistorySection({
   isSystem = false,
   filterLabels,
 }: PaymentHistorySectionProps) {
-  const isMobile = useSyncExternalStore(
-    subscribeMobile,
-    () => window.matchMedia(mobileQuery).matches,
-    () => false,
-  );
+  const isMobile = useMediaQuery(mobileQuery);
   const payments = usePaymentHistory();
-  const reviews = usePaymentReviews(isSystem);
+  const reviews = useInfinitePaymentReviews(isSystem);
   const [query, setQuery] = useState('');
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedClassification = searchParams.get('classification') ?? '';
@@ -123,7 +115,10 @@ export function PaymentHistorySection({
   const ownedByReview = Boolean(
     isSystem &&
       requestedTransactionId &&
-      (reviews.isLoading || reviews.data?.some((row) => row.id === requestedTransactionId)),
+      (reviews.isLoading ||
+        reviews.data?.pages.some((page) =>
+          page.items.some((row) => row.id === requestedTransactionId),
+        )),
   );
   const selected = requestedTransactionId
     ? ownedByReview

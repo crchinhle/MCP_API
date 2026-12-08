@@ -17,6 +17,9 @@ interface ConversationPanelProps {
   readonly loading?: boolean;
   readonly loadError?: boolean;
   readonly onRetryLoad?: () => void;
+  readonly hasOlderMessages?: boolean;
+  readonly loadingOlderMessages?: boolean;
+  readonly onLoadOlderMessages?: () => void;
   readonly submitLabel: string;
   readonly author: ConversationMessage['author'];
   readonly suggestion?: string;
@@ -34,6 +37,9 @@ export function ConversationPanel({
   loading = false,
   loadError = false,
   onRetryLoad,
+  hasOlderMessages = false,
+  loadingOlderMessages = false,
+  onLoadOlderMessages,
   submitLabel,
   suggestion,
   quickReplies,
@@ -59,8 +65,10 @@ export function ConversationPanel({
   const area = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
   const previousLast = useRef<string | undefined>(undefined);
+  const prependAnchor = useRef<{ scrollHeight: number; scrollTop: number; firstId: string | undefined } | null>(null);
   const [newMessages, setNewMessages] = useState(false);
   const [online, setOnline] = useState(navigator.onLine);
+  const firstMessageId = initialMessages[0]?.id;
   const lastMessageId = initialMessages.at(-1)?.id;
   const maxLength = onAskAi ? 4000 : 8000;
 
@@ -75,11 +83,34 @@ export function ConversationPanel({
   }, []);
 
   useLayoutEffect(() => {
+    const anchor = prependAnchor.current;
+    if (!anchor || !area.current) return;
+    if (firstMessageId && firstMessageId !== anchor.firstId) {
+      const delta = area.current.scrollHeight - anchor.scrollHeight;
+      area.current.scrollTop = anchor.scrollTop + Math.max(0, delta);
+      prependAnchor.current = null;
+    } else if (!loadingOlderMessages) {
+      prependAnchor.current = null;
+    }
+  }, [firstMessageId, initialMessages.length, loadingOlderMessages]);
+
+  useLayoutEffect(() => {
     if (!lastMessageId || lastMessageId === previousLast.current) return;
     if (area.current && atBottom.current) area.current.scrollTop = area.current.scrollHeight;
     else if (previousLast.current) setNewMessages(true);
     previousLast.current = lastMessageId;
   }, [lastMessageId]);
+
+  const handleLoadOlder = () => {
+    if (area.current) {
+      prependAnchor.current = {
+        scrollHeight: area.current.scrollHeight,
+        scrollTop: area.current.scrollTop,
+        firstId: firstMessageId,
+      };
+    }
+    onLoadOlderMessages?.();
+  };
 
   const scrollToLatest = () => {
     if (area.current) area.current.scrollTop = area.current.scrollHeight;
@@ -178,6 +209,18 @@ export function ConversationPanel({
             if (atBottom.current) setNewMessages(false);
           }}
         >
+          {hasOlderMessages && onLoadOlderMessages ? (
+            <div className="conversation-load-older">
+              <Button
+                size="small"
+                loading={loadingOlderMessages}
+                onClick={handleLoadOlder}
+              >
+                Tải tin cũ hơn
+              </Button>
+            </div>
+          ) : null}
+
           {initialMessages.length === 0 && !loadError ? (
             loading ? (
               <p className="conversation-empty">Đang tải tin nhắn…</p>

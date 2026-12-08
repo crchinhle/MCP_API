@@ -7,14 +7,16 @@ import {
   askConversationAi,
   closeConversation,
   getConversation,
-  listConversationMessages,
+  listConversationMessagesPage,
   MobileApiError,
   requestConversationSupport,
   type MobileConversation,
   type MobileConversationMessage,
 } from '../../infrastructure/api/client';
+import { useSafeIsFocused } from '../navigation/useSafeFocusRefresh';
 
 const POLL_INTERVAL_MS = 5_000;
+export const MESSAGES_PAGE_LIMIT = 30;
 
 function mergeSortedMessages(
   incoming: readonly MobileConversationMessage[],
@@ -30,18 +32,24 @@ function mergeSortedMessages(
 export function useConversationThread(conversationId: string | undefined) {
   const [conversation, setConversation] = useState<MobileConversation | null>(null);
   const [messages, setMessages] = useState<MobileConversationMessage[]>([]);
+  const [olderCursor, setOlderCursor] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(Boolean(conversationId));
+  const [loadingOlder, setLoadingOlder] = useState(false);
   const [sending, setSending] = useState(false);
   const [closing, setClosing] = useState(false);
   const [escalating, setEscalating] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [loadOlderError, setLoadOlderError] = useState<string | null>(null);
   const [syncWarning, setSyncWarning] = useState<string | null>(null);
 
+  const isFocused = useSafeIsFocused();
   const requestGenerationRef = useRef(0);
   const nextLoadRef = useRef(0);
   const appliedLoadRef = useRef(0);
   const loadedGenerationRef = useRef<number | null>(null);
+  const olderCursorRef = useRef<string | null>(null);
+  const loadingOlderRef = useRef(false);
   const outgoingIdsRef = useRef<Record<string, { body: string; id: string }>>({});
   const sendLockRef = useRef(false);
 
@@ -64,15 +72,26 @@ export function useConversationThread(conversationId: string | undefined) {
         gen === requestGenerationRef.current && load > appliedLoadRef.current;
       if (isInitial) setLoading(true);
       try {
-        const [conv, msgs] = await Promise.all([
+        const [conv, page] = await Promise.all([
           getConversation(targetId),
-          listConversationMessages(targetId),
+          listConversationMessagesPage(targetId, { limit: MESSAGES_PAGE_LIMIT }),
         ]);
-        if (!canApply()) return;
+        if (gen !== requestGenerationRef.current) return;
+        if (load <= appliedLoadRef.current) {
+          setMessages((current) => mergeSortedMessages([...page.items, ...current]));
+          return;
+        }
+        const isFirstSuccessForGen = loadedGenerationRef.current !== gen;
         appliedLoadRef.current = load;
         loadedGenerationRef.current = gen;
         setConversation(conv);
-        setMessages(mergeSortedMessages(msgs));
+        if (isFirstSuccessForGen) {
+          olderCursorRef.current = page.nextCursor;
+          setOlderCursor(page.nextCursor);
+          setMessages(mergeSortedMessages(page.items));
+        } else {
+          setMessages((current) => mergeSortedMessages([...current, ...page.items]));
+        }
         setError(null);
         setSyncWarning(null);
       } catch {
@@ -94,9 +113,14 @@ export function useConversationThread(conversationId: string | undefined) {
 
   useEffect(() => {
     const gen = ++requestGenerationRef.current;
+    olderCursorRef.current = null;
+    loadingOlderRef.current = false;
     setConversation(null);
     setMessages([]);
+    setOlderCursor(null);
+    setLoadingOlder(false);
     setError(null);
+    setLoadOlderError(null);
     setSyncWarning(null);
     if (!conversationId) {
       setLoading(false);
@@ -109,21 +133,37 @@ export function useConversationThread(conversationId: string | undefined) {
   }, [conversationId, loadThread]);
 
   useEffect(() => {
-    if (!conversationId || conversation?.status === 'CLOSED') return;
+    if (!conversationId || !isFocused || conversation?.status === 'CLOSED') {
+      return undefined;
+    }
     const gen = requestGenerationRef.current;
-    const timer = setInterval(() => {
-      if (AppState.currentState !== 'background') {
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const scheduleNext = () => {
+      if (cancelled) return;
+      timer = setTimeout(() => {
+        if (cancelled) return;
+        if (AppState.currentState !== 'background') {
+          void loadThread(conversationId, gen, false);
+        }
+        scheduleNext();
+      }, POLL_INTERVAL_MS);
+    };
+
+    scheduleNext();
+
+    const appSub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') {
         void loadThread(conversationId, gen, false);
       }
-    }, POLL_INTERVAL_MS);
-    const appSub = AppState.addEventListener('change', (state) => {
-      if (state === 'active') void loadThread(conversationId, gen, false);
     });
     return () => {
-      clearInterval(timer);
+      cancelled = true;
+      if (timer) clearTimeout(timer);
       appSub?.remove?.();
     };
-  }, [conversation?.status, conversationId, loadThread]);
+  }, [conversation?.status, conversationId, isFocused, loadThread]);
 
   const sendMessage = useCallback(async (): Promise<boolean> => {
     const target = conversation;
@@ -259,21 +299,57 @@ export function useConversationThread(conversationId: string | undefined) {
     }
   }, [closing, conversation]);
 
+  const loadOlderMessages = useCallback(async (): Promise<boolean> => {
+    const cursor = olderCursorRef.current;
+    if (!activeId || !cursor || loadingOlderRef.current) {
+      return false;
+    }
+    const gen = requestGenerationRef.current;
+    loadingOlderRef.current = true;
+    setLoadingOlder(true);
+    setLoadOlderError(null);
+    try {
+      const page = await listConversationMessagesPage(activeId, {
+        limit: MESSAGES_PAGE_LIMIT,
+        cursor,
+      });
+      if (gen !== requestGenerationRef.current) return false;
+      olderCursorRef.current = page.nextCursor;
+      setOlderCursor(page.nextCursor);
+      setMessages((current) => mergeSortedMessages([...page.items, ...current]));
+      return true;
+    } catch {
+      if (gen === requestGenerationRef.current) {
+        setLoadOlderError('Không thể tải tin nhắn cũ hơn. Vui lòng thử lại.');
+      }
+      return false;
+    } finally {
+      if (gen === requestGenerationRef.current) {
+        loadingOlderRef.current = false;
+        setLoadingOlder(false);
+      }
+    }
+  }, [activeId]);
+
   return {
     conversation,
     messages,
     draft,
     setDraft,
     loading,
+    loadingOlder,
+    hasOlderMessages: Boolean(olderCursor),
     sending,
     closing,
     escalating,
     error,
+    loadOlderError,
     syncWarning,
     reload: () => {
       if (!conversationId) return Promise.resolve();
       return loadThread(conversationId, requestGenerationRef.current, !conversation);
     },
+    loadOlderMessages,
     sendMessage,
     askAi,
     escalateToSupport,

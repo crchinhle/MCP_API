@@ -2,7 +2,7 @@ import { Button } from 'antd';
 import { useEffect, useState } from 'react';
 import { Navigate, useLocation, useNavigate, useOutletContext, useSearchParams } from 'react-router-dom';
 
-import type { useLicenses } from '../../application/licenses/licenseQueries';
+import type { useLicense } from '../../application/licenses/licenseQueries';
 import type { LicenseProjectionDto } from '../../infrastructure/api/generated';
 import { BuyerLicenseDetail, BuyerLicenseStatus } from '../components/BuyerLicenseDetail';
 import { PageHeader } from '../components/WorkspacePrimitives';
@@ -26,7 +26,7 @@ function ManageLicense({
   licenses,
 }: {
   readonly license: LicenseProjectionDto;
-  readonly licenses: ReturnType<typeof useLicenses>;
+  readonly licenses: ReturnType<typeof useLicense>;
 }) {
   const location = useLocation();
   const navigate = useNavigate();

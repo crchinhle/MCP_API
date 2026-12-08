@@ -2,7 +2,7 @@ import { paginationTextControls } from '../theme';
 import { LoadingOverlay } from '../components/WorkspacePrimitives';
 import { Button, Collapse, Form, Input, InputNumber, Modal, Pagination, Popconfirm, Select, Switch, Table, message, Dropdown } from 'antd';
 import { DownOutlined } from '@ant-design/icons';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { mergePlanEntitlements, splitPlanEntitlements } from './planEntitlements.js';
 
@@ -56,7 +56,6 @@ export function ProviderCatalogScreen() {
   const compact = useCompactViewport();
   const [productPage, setProductPage] = useState(1);
   const [planPage, setPlanPage] = useState(1);
-  const matches = (value: string) => value.toLocaleLowerCase('vi').includes(query.trim().toLocaleLowerCase('vi'));
   const [productOpen, setProductOpen] = useState(createRequested);
   const [planOpen, setPlanOpen] = useState(false);
   const [productDirty, setProductDirty] = useState(false);
@@ -125,7 +124,7 @@ export function ProviderCatalogScreen() {
     setPlanDirty(false);
     planForm.resetFields();
   };
-  const openProduct = (product?: AdminProduct) => {
+  const openProduct = useCallback((product?: AdminProduct) => {
     setProductDirty(false);
     mutations.createProduct.reset();
     mutations.updateProduct.reset();
@@ -133,8 +132,8 @@ export function ProviderCatalogScreen() {
     productForm.resetFields();
     productForm.setFieldsValue(product ? { code: product.code, name: product.name, description: product.description ?? '', imageUrl: product.imageUrl ?? '' } : {});
     setProductOpen(true);
-  };
-  const openPlan = (plan?: AdminPlan, productId?: string) => {
+  }, [mutations.createProduct, mutations.updateProduct, productForm]);
+  const openPlan = useCallback((plan?: AdminPlan, productId?: string) => {
     setPlanDirty(false);
     mutations.createPlan.reset();
     mutations.updatePlan.reset();
@@ -144,7 +143,7 @@ export function ProviderCatalogScreen() {
     const entitlements = splitPlanEntitlements(plan?.entitlements);
     planForm.setFieldsValue(plan ? { productId: plan.productId, code: plan.code, name: plan.name, billingCycle: plan.billingCycle, durationMonths: plan.durationMonths, priceVnd: plan.priceVnd, maxActiveDevices: plan.maxActiveDevices, desktopEntitlement: entitlements.desktop, advancedEntitlementsText: Object.keys(entitlements.advanced).length ? JSON.stringify(entitlements.advanced, null, 2) : '' } : { ...(productId ? { productId } : {}), desktopEntitlement: false, advancedEntitlementsText: '' });
     setPlanOpen(true);
-  };
+  }, [mutations.createPlan, mutations.updatePlan, planForm]);
   const submitProduct = (values: ProductFormValues) => {
     const common = {
       name: values.name.trim(),
@@ -178,19 +177,60 @@ export function ProviderCatalogScreen() {
     const request = editingPlan ? mutations.updatePlan.mutateAsync({ id: editingPlan.id, input: updateInput }) : mutations.createPlan.mutateAsync(createInput);
     void request.then(() => { closePlan(true); void messageApi.success(editingPlan ? 'Đã cập nhật gói.' : 'Đã tạo gói nháp.'); }).catch(() => undefined);
   };
-  const run = (action: 'publishProduct' | 'archiveProduct' | 'publishPlan' | 'archivePlan', id: string) => {
+  const run = useCallback((action: 'publishProduct' | 'archiveProduct' | 'publishPlan' | 'archivePlan', id: string) => {
     if (mutationPending) return;
     const mutation = mutations[action];
     void mutation.mutateAsync(id).then(() => void messageApi.success('Đã cập nhật danh mục.')).catch(() => undefined);
-  };
-  const deleteDraft = (product: AdminProduct) => {
+  }, [messageApi, mutationPending, mutations]);
+  const deleteDraft = useCallback((product: AdminProduct) => {
     if (product.status !== 'DRAFT' || mutationPending) return;
     mutations.deleteProduct.reset();
     setDeletingProduct(product);
-  };
-  const planActions = (record: AdminPlan) => <div className="table-actions">{record.status === 'DRAFT' ? <Button disabled={mutationPending} size="small" onClick={() => openPlan(record)}>Sửa</Button> : null}{record.status === 'DRAFT' ? <Button disabled={mutationPending} size="small" onClick={() => run('publishPlan', record.id)}>Công bố</Button> : null}{record.status === 'PUBLISHED' ? <Button disabled={mutationPending} size="small" onClick={() => run('archivePlan', record.id)}>Lưu trữ</Button> : null}{record.status === 'DRAFT' ? <Popconfirm title="Xóa gói nháp?" description="Thao tác này không thể hoàn tác." okText="Xóa" cancelText="Giữ lại" onConfirm={() => { void mutations.deletePlan.mutateAsync(record.id).then(() => { void messageApi.success('Đã xóa gói nháp.'); }).catch(() => undefined); }}><Button disabled={mutationPending} danger size="small">Xóa</Button></Popconfirm> : null}</div>;
-  const productActions = (record: AdminProduct) => <Dropdown trigger={['click']} menu={{ items: [{key:'detail',label:'Xem gói'},{key:'edit',label:'Sửa',disabled:record.status !== 'DRAFT'},{key:'publish',label:'Công bố',disabled:record.status !== 'DRAFT'},{key:'archive',label:'Lưu trữ',disabled:record.status !== 'PUBLISHED'}, ...(record.status === 'DRAFT' ? [{key:'delete',label:'Xóa bản nháp',danger:true}] : [])], onClick: ({key}) => {if(key==='detail')setFocusedProductId(record.id); if(key==='edit')openProduct(record); if(key==='publish')run('publishProduct',record.id); if(key==='archive')run('archiveProduct',record.id); if(key==='delete')deleteDraft(record);}}}><Button disabled={mutationPending} size="small" aria-label={`Thao tác sản phẩm ${record.name}`}>Thao tác <DownOutlined aria-hidden="true" /></Button></Dropdown>;
-  const visibleProducts = (products.data ?? []).filter((product) => (!statusFilter || product.status === statusFilter) && (matches(`${product.name} ${product.code}`) || plans.data?.some((plan) => plan.productId === product.id && matches(`${plan.name} ${plan.code}`)))).sort((a,b) => sortBy === 'status' ? a.status.localeCompare(b.status) : sortBy === 'name-desc' ? b.name.localeCompare(a.name,'vi') : a.name.localeCompare(b.name,'vi'));
+  }, [mutationPending, mutations.deleteProduct]);
+  const planActions = useCallback((record: AdminPlan) => <div className="table-actions">{record.status === 'DRAFT' ? <Button disabled={mutationPending} size="small" onClick={() => openPlan(record)}>Sửa</Button> : null}{record.status === 'DRAFT' ? <Button disabled={mutationPending} size="small" onClick={() => run('publishPlan', record.id)}>Công bố</Button> : null}{record.status === 'PUBLISHED' ? <Button disabled={mutationPending} size="small" onClick={() => run('archivePlan', record.id)}>Lưu trữ</Button> : null}{record.status === 'DRAFT' ? <Popconfirm title="Xóa gói nháp?" description="Thao tác này không thể hoàn tác." okText="Xóa" cancelText="Giữ lại" onConfirm={() => { void mutations.deletePlan.mutateAsync(record.id).then(() => { void messageApi.success('Đã xóa gói nháp.'); }).catch(() => undefined); }}><Button disabled={mutationPending} danger size="small">Xóa</Button></Popconfirm> : null}</div>, [messageApi, mutationPending, mutations.deletePlan, openPlan, run]);
+  const productActions = useCallback((record: AdminProduct) => <Dropdown trigger={['click']} menu={{ items: [{key:'detail',label:'Xem gói'},{key:'edit',label:'Sửa',disabled:record.status !== 'DRAFT'},{key:'publish',label:'Công bố',disabled:record.status !== 'DRAFT'},{key:'archive',label:'Lưu trữ',disabled:record.status !== 'PUBLISHED'}, ...(record.status === 'DRAFT' ? [{key:'delete',label:'Xóa bản nháp',danger:true}] : [])], onClick: ({key}) => {if(key==='detail')setFocusedProductId(record.id); if(key==='edit')openProduct(record); if(key==='publish')run('publishProduct',record.id); if(key==='archive')run('archiveProduct',record.id); if(key==='delete')deleteDraft(record);}}}><Button disabled={mutationPending} size="small" aria-label={`Thao tác sản phẩm ${record.name}`}>Thao tác <DownOutlined aria-hidden="true" /></Button></Dropdown>, [deleteDraft, mutationPending, openProduct, run]);
+  const plansByProductId = useMemo(() => {
+    const map = new Map<string, AdminPlan[]>();
+    for (const plan of plans.data ?? []) {
+      const list = map.get(plan.productId);
+      if (list) list.push(plan);
+      else map.set(plan.productId, [plan]);
+    }
+    return map;
+  }, [plans.data]);
+  const visibleProducts = useMemo(() => {
+    const normalized = query.trim().toLocaleLowerCase('vi');
+    const matchesQuery = (value: string) => value.toLocaleLowerCase('vi').includes(normalized);
+    return (products.data ?? [])
+      .filter((product) =>
+        (!statusFilter || product.status === statusFilter) &&
+        (matchesQuery(`${product.name} ${product.code}`) ||
+          (plansByProductId.get(product.id)?.some((plan) => matchesQuery(`${plan.name} ${plan.code}`)) ?? false)),
+      )
+      .sort((a, b) =>
+        sortBy === 'status'
+          ? a.status.localeCompare(b.status)
+          : sortBy === 'name-desc'
+            ? b.name.localeCompare(a.name, 'vi')
+            : a.name.localeCompare(b.name, 'vi'),
+      );
+  }, [plansByProductId, products.data, query, sortBy, statusFilter]);
+  const planColumns = useMemo(() => [
+    { title: 'Mã', dataIndex: 'code', render: (value: string) => <CodeValue value={value} /> },
+    { title: 'Tên gói', dataIndex: 'name' },
+    { title: 'Chu kỳ', dataIndex: 'billingCycle', render: (value: string) => value === 'MONTHLY' ? 'Hàng tháng' : 'Hàng năm' },
+    { title: 'Giá', dataIndex: 'priceVnd', align: 'right' as const, render: (value: number) => <MoneyValue amount={value} /> },
+    { title: 'Thiết bị', dataIndex: 'maxActiveDevices', align: 'right' as const },
+    { title: 'Trạng thái', dataIndex: 'status', render: (value: string) => <StatusChip tone={productStatusTone(value)}>{value === 'PUBLISHED' ? 'Đã công bố' : value === 'DRAFT' ? 'Bản nháp' : 'Đã lưu trữ'}</StatusChip> },
+    { title: 'Thao tác', render: (_: unknown, record: AdminPlan) => planActions(record) },
+  ], [planActions]);
+  const productColumns = useMemo(() => [
+    { title: 'Sản phẩm', render: (_: unknown, product: AdminProduct) => <Button type="link" className="provider-product-link" onClick={() => setFocusedProductId(product.id)}>{product.name}</Button> },
+    { title: 'Mã', dataIndex: 'code', render: (value: string) => <CodeValue value={value} /> },
+    { title: 'Số gói', align: 'right' as const, render: (_: unknown, product: AdminProduct) => plansByProductId.get(product.id)?.length ?? 0 },
+    { title: 'Trạng thái', dataIndex: 'status', render: (value: string) => <StatusChip tone={productStatusTone(value)}>{productStatusLabel(value)}</StatusChip> },
+    { title: 'Thao tác', render: (_: unknown, record: AdminProduct) => productActions(record) },
+  ], [plansByProductId, productActions]);
   const currentProductPage = clampPage(productPage, visibleProducts.length);
   const renderPlanCards = (productPlans: AdminPlan[]) => {
     const page = clampPage(planPage, productPlans.length);
@@ -215,16 +255,16 @@ export function ProviderCatalogScreen() {
       <Pagination className="provider-card-pagination" {...paginationTextControls} current={page} total={productPlans.length} pageSize={cardPageSize} showSizeChanger={false} hideOnSinglePage onChange={setPlanPage} />
     </>;
   };
-  const renderPlans = (product: AdminProduct) => (
+  const renderPlans = (product: AdminProduct) => {
+      const productPlans = plansByProductId.get(product.id) ?? [];
+      return (
       <Section className="provider-plans-section" title={<>Gói của {product.name}</>} actions={<Button onClick={() => openPlan(undefined, product.id)} disabled={product.status === 'ARCHIVED' || mutationPending}>Tạo gói</Button>}>
-        {!plans.isLoading && !plans.isError && !plans.data?.some((plan) => plan.productId === product.id) ? <EmptyState title="Chưa có gói sản phẩm" /> : null}
-        {compact && !plans.isLoading && !plans.isError && plans.data?.some((plan) => plan.productId === product.id) ? renderPlanCards(plans.data.filter((plan) => plan.productId === product.id)) : null}
-        {!compact && !plans.isLoading && !plans.isError && plans.data?.some((plan) => plan.productId === product.id) ? <DataTableFrame ariaLabel="Danh sách gói"><Table dataSource={plans.data.filter((plan) => plan.productId === product.id)} pagination={{ ...paginationTextControls, pageSize: 10, showSizeChanger: false, hideOnSinglePage: true }} rowKey="id" scroll={{ x: 760 }} columns={[
-          { title: 'Mã', dataIndex: 'code', render: (value: string) => <CodeValue value={value} /> }, { title: 'Tên gói', dataIndex: 'name' }, { title: 'Chu kỳ', dataIndex: 'billingCycle', render: (value: string) => value === 'MONTHLY' ? 'Hàng tháng' : 'Hàng năm' }, { title: 'Giá', dataIndex: 'priceVnd', align: 'right', render: (value: number) => <MoneyValue amount={value} /> }, { title: 'Thiết bị', dataIndex: 'maxActiveDevices', align: 'right' }, { title: 'Trạng thái', dataIndex: 'status', render: (value: string) => <StatusChip tone={productStatusTone(value)}>{value === 'PUBLISHED' ? 'Đã công bố' : value === 'DRAFT' ? 'Bản nháp' : 'Đã lưu trữ'}</StatusChip> },
-          { title: 'Thao tác', render: (_: unknown, record: AdminPlan) => planActions(record) },
-        ]} /></DataTableFrame> : null}
+        {!plans.isLoading && !plans.isError && productPlans.length === 0 ? <EmptyState title="Chưa có gói sản phẩm" /> : null}
+        {compact && !plans.isLoading && !plans.isError && productPlans.length > 0 ? renderPlanCards(productPlans) : null}
+        {!compact && !plans.isLoading && !plans.isError && productPlans.length > 0 ? <DataTableFrame ariaLabel="Danh sách gói"><Table dataSource={productPlans} pagination={{ ...paginationTextControls, pageSize: 10, showSizeChanger: false, hideOnSinglePage: true }} rowKey="id" scroll={{ x: 760 }} columns={planColumns} /></DataTableFrame> : null}
       </Section>
-  );
+      );
+  };
   if (products.isLoading || plans.isLoading) return <LoadingState variant="table" label="Đang tải danh mục" />;
 
   return (
@@ -250,7 +290,7 @@ export function ProviderCatalogScreen() {
                 </div>
                 <dl className="provider-card-grid">
                   <div className="provider-card-grid-full"><dt>Mã</dt><dd><CodeValue value={product.code} /></dd></div>
-                  <div className="provider-card-grid-inline"><dt>Số gói</dt><dd className="provider-nowrap">{plans.data?.filter((plan) => plan.productId === product.id).length ?? 0}</dd></div>
+                  <div className="provider-card-grid-inline"><dt>Số gói</dt><dd className="provider-nowrap">{plansByProductId.get(product.id)?.length ?? 0}</dd></div>
                 </dl>
                 <div className="provider-card-actions">{productActions(product)}</div>
               </li>
@@ -258,12 +298,7 @@ export function ProviderCatalogScreen() {
           </ul>
           <Pagination className="provider-card-pagination" {...paginationTextControls} current={currentProductPage} total={visibleProducts.length} pageSize={cardPageSize} showSizeChanger={false} hideOnSinglePage onChange={setProductPage} />
         </> : null}
-        {!compact && !products.isLoading && !products.isError && products.data?.length ? <DataTableFrame ariaLabel="Danh sách sản phẩm"><Table dataSource={visibleProducts} pagination={{ ...paginationTextControls, pageSize: 10, showSizeChanger: false, hideOnSinglePage: true }} rowKey="id" scroll={{ x: 640 }} columns={[
-          { title: 'Sản phẩm', render: (_: unknown, product: AdminProduct) => <Button type="link" className="provider-product-link" onClick={() => setFocusedProductId(product.id)}>{product.name}</Button> }, { title: 'Mã', dataIndex: 'code', render: (value: string) => <CodeValue value={value} /> },
-          { title: 'Số gói', align: 'right', render: (_: unknown, product: AdminProduct) => plans.data?.filter((plan) => plan.productId === product.id).length ?? 0 },
-          { title: 'Trạng thái', dataIndex: 'status', render: (value: string) => <StatusChip tone={productStatusTone(value)}>{productStatusLabel(value)}</StatusChip> },
-          { title: 'Thao tác', render: (_: unknown, record: AdminProduct) => productActions(record) },
-        ]} /></DataTableFrame> : null}
+        {!compact && !products.isLoading && !products.isError && products.data?.length ? <DataTableFrame ariaLabel="Danh sách sản phẩm"><Table dataSource={visibleProducts} pagination={{ ...paginationTextControls, pageSize: 10, showSizeChanger: false, hideOnSinglePage: true }} rowKey="id" scroll={{ x: 640 }} columns={productColumns} /></DataTableFrame> : null}
       </div>}
       </Section>
 

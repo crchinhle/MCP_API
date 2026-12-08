@@ -1,3 +1,4 @@
+import { BrevoError } from '@getbrevo/brevo';
 import { createHash } from 'node:crypto';
 
 import type {
@@ -24,12 +25,14 @@ export interface BrevoEmailClient {
   transactionalEmails: {
     sendTransacEmail(
       request: BrevoSendEmailRequest,
+      options?: { abortSignal: AbortSignal },
     ): PromiseLike<BrevoSendEmailResponse>;
   };
 }
 
 interface BrevoEmailDeliveryOptions {
   publicWebUrl: string;
+  timeoutMs?: number;
   sender: { email: string; name: string };
 }
 
@@ -143,7 +146,7 @@ export class BrevoEmailDelivery implements EmailDeliveryPort {
 
   async deliver(input: EmailDeliveryInput): Promise<DeliveryReceipt> {
     const rendered = this.render(input);
-    const response = await this.client.transactionalEmails.sendTransacEmail({
+    const request: BrevoSendEmailRequest = {
       headers: {
         idempotencyKey: deterministicUuid(
           `${input.eventKey}\0${input.template}\0${rendered.token}`,
@@ -154,7 +157,24 @@ export class BrevoEmailDelivery implements EmailDeliveryPort {
       subject: rendered.subject,
       textContent: rendered.textContent,
       to: [{ email: input.to }],
-    });
+    };
+    const signal = this.options.timeoutMs === undefined ? undefined : AbortSignal.timeout(this.options.timeoutMs);
+    let response: BrevoSendEmailResponse;
+    try {
+      response = signal
+        ? await this.client.transactionalEmails.sendTransacEmail(request, { abortSignal: signal })
+        : await this.client.transactionalEmails.sendTransacEmail(request);
+    } catch (error) {
+      signal?.throwIfAborted();
+      if (!(error instanceof BrevoError)) throw error;
+      const retryAfter = error.rawResponse?.headers?.get('retry-after')?.trim();
+      const seconds = retryAfter && /^\d+$/.test(retryAfter) ? Number(retryAfter)
+        : retryAfter ? Math.ceil((Date.parse(retryAfter) - Date.now()) / 1000) : NaN;
+      if (Number.isSafeInteger(seconds) && seconds > 0) {
+        throw Object.assign(new Error('BREVO_RETRY_AFTER'), { retryAfterSeconds: seconds });
+      }
+      throw error;
+    }
     const providerMessageId = response.messageId ?? response.messageIds?.[0];
     if (!providerMessageId) {
       throw new Error('Brevo did not return a message ID');

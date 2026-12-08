@@ -34,12 +34,12 @@ describe('CatalogAdminService', () => {
 
   it('publishes stable product and provider identity independently of a provider-scoped code', async () => {
     const service = new CatalogService({ listPublished: async () => [
-      { id: 'product-a', provider_user_id: 'provider-a', provider_display_name: 'Provider A', code: 'SHARED', name: 'Product A' },
-      { id: 'product-b', provider_user_id: 'provider-b', provider_display_name: 'Provider B', code: 'SHARED', name: 'Product B' },
+      { id: 'product-a', provider_user_id: 'provider-a', provider_display_name: 'Provider A', code: 'SHARED', name: 'Product A', plans: [] },
+      { id: 'product-b', provider_user_id: 'provider-b', provider_display_name: 'Provider B', code: 'SHARED', name: 'Product B', plans: [] },
     ] } as never);
     expect(await service.list()).toMatchObject([
-      { id: 'product-a', providerId: 'provider-a', providerDisplayName: 'Provider A' },
-      { id: 'product-b', providerId: 'provider-b', providerDisplayName: 'Provider B' },
+      { id: 'product-a', providerId: 'provider-a', providerDisplayName: 'Provider A', plans: [] },
+      { id: 'product-b', providerId: 'provider-b', providerDisplayName: 'Provider B', plans: [] },
     ]);
   });
   it('explains the disabled namespace issuance capability', async () => {
@@ -83,7 +83,7 @@ describe('CatalogAdminService', () => {
 
   it('rejects an unsafe stored image in both public catalog reads', async () => {
     const row = { id: product.id, code: product.code, name: product.name, image_url: 'javascript:alert(1)' };
-    const service = new CatalogService({ listPublished: async () => [row], findPublished: async () => [row] } as never);
+    const service = new CatalogService({ listPublished: async () => [{ ...row, plans: [] }], findPublished: async () => [row] } as never);
     await expect(service.list()).rejects.toMatchObject({ response: { code: 'INVALID_PRODUCT_IMAGE_URL' } });
     await expect(service.find(product.code)).rejects.toMatchObject({ response: { code: 'INVALID_PRODUCT_IMAGE_URL' } });
   });

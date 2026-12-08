@@ -24,6 +24,11 @@ export class CreateOrderDto {
   @IsOptional()
   @IsUUID()
   targetLicenseId?: string;
+
+  @ApiPropertyOptional({ maxLength: 32 })
+  @ValidateIf((value: CreateOrderDto) => value.promotionCode !== undefined)
+  @IsString()
+  promotionCode?: string;
 }
 
 export class AcceptServiceTermsDto {
@@ -116,6 +121,9 @@ export class OrderDto {
   @ApiProperty() planNameSnapshot!: string;
   @ApiProperty() planVersionSnapshot!: number;
   @ApiProperty() priceVndSnapshot!: number;
+  @ApiProperty() listPriceVnd!: number;
+  @ApiProperty() discountVnd!: number;
+  @ApiProperty({ type: String, nullable: true }) promotionCode!: string | null;
   @ApiProperty({ format: 'uuid' }) productId!: string;
   @ApiProperty() productNameSnapshot!: string;
   @ApiProperty() providerNameSnapshot!: string;

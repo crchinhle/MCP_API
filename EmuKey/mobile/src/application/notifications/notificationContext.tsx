@@ -64,6 +64,30 @@ function dedupById(items: readonly MobileNotification[]): MobileNotification[] {
   return out;
 }
 
+function notificationsEqual(
+  left: readonly MobileNotification[],
+  right: readonly MobileNotification[],
+): boolean {
+  if (left.length !== right.length) return false;
+  for (let i = 0; i < left.length; i += 1) {
+    const a = left[i];
+    const b = right[i];
+    if (
+      a.id !== b.id ||
+      a.title !== b.title ||
+      a.content !== b.content ||
+      a.isRead !== b.isRead ||
+      a.createdAt !== b.createdAt ||
+      a.readAt !== b.readAt ||
+      (a.target?.kind ?? null) !== (b.target?.kind ?? null) ||
+      (a.target?.id ?? null) !== (b.target?.id ?? null)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function NotificationProvider({ children }: { readonly children: ReactNode }) {
   const { user, isAuthenticated } = useCustomerSession();
   const userId = isAuthenticated ? user?.id ?? null : null;
@@ -79,24 +103,39 @@ export function NotificationProvider({ children }: { readonly children: ReactNod
   const [readError, setReadError] = useState<string | null>(null);
   const generationRef = useRef(0);
   const refreshingRef = useRef(false);
+  const inFlightPollRef = useRef(false);
+  const activePollSeqRef = useRef<number | null>(null);
+  const requestSeqRef = useRef(0);
+  const appliedSeqRef = useRef(0);
+  const itemsRef = useRef<MobileNotification[]>([]);
+  itemsRef.current = items;
 
   const fetchFirstPage = useCallback(
-    async (mode: 'initial' | 'refresh' | 'poll') => {
+    async (mode: 'initial' | 'refresh' | 'poll', forcePoll = false) => {
       if (!userId) return;
       if (mode === 'refresh' && refreshingRef.current) return;
+      if (mode === 'poll' && !forcePoll && inFlightPollRef.current) return;
       const gen = generationRef.current;
+      const seq = ++requestSeqRef.current;
       if (mode === 'initial') setLoading(true);
       if (mode === 'refresh') {
         refreshingRef.current = true;
         setRefreshing(true);
       }
+      if (mode === 'poll') {
+        inFlightPollRef.current = true;
+        activePollSeqRef.current = seq;
+      }
       if (mode !== 'poll') setError(null);
       try {
         const page = normalizePage(await listNotifications());
-        if (gen !== generationRef.current) return;
-        setItems((current) =>
-          mode === 'poll' ? dedupById([...page.items, ...current]) : dedupById(page.items),
-        );
+        if (gen !== generationRef.current || seq < appliedSeqRef.current) return;
+        appliedSeqRef.current = seq;
+        setItems((current) => {
+          const next =
+            mode === 'poll' ? dedupById([...page.items, ...current]) : dedupById(page.items);
+          return notificationsEqual(current, next) ? current : next;
+        });
         setUnreadCount(
           Number.isFinite(page.unreadCount) ? Math.max(0, Number(page.unreadCount)) : 0,
         );
@@ -106,7 +145,7 @@ export function NotificationProvider({ children }: { readonly children: ReactNod
         }
         setError(null);
       } catch (cause) {
-        if (gen !== generationRef.current) return;
+        if (gen !== generationRef.current || seq < appliedSeqRef.current) return;
         if (mode !== 'poll') {
           setError(
             describeRequestError(cause, 'Không thể tải thông báo. Vui lòng thử lại.'),
@@ -115,6 +154,10 @@ export function NotificationProvider({ children }: { readonly children: ReactNod
       } finally {
         if (mode === 'refresh') {
           refreshingRef.current = false;
+        }
+        if (mode === 'poll' && activePollSeqRef.current === seq) {
+          inFlightPollRef.current = false;
+          activePollSeqRef.current = null;
         }
         if (gen === generationRef.current) {
           setLoading(false);
@@ -128,6 +171,10 @@ export function NotificationProvider({ children }: { readonly children: ReactNod
   useEffect(() => {
     generationRef.current += 1;
     refreshingRef.current = false;
+    inFlightPollRef.current = false;
+    activePollSeqRef.current = null;
+    requestSeqRef.current = 0;
+    appliedSeqRef.current = 0;
     setItems([]);
     setUnreadCount(0);
     setNextCursor(null);
@@ -138,7 +185,7 @@ export function NotificationProvider({ children }: { readonly children: ReactNod
     setRefreshing(false);
     setLoadingMore(false);
 
-    if (!userId) return;
+    if (!userId) return undefined;
 
     void fetchFirstPage('initial');
     const timer = setInterval(() => {
@@ -152,6 +199,9 @@ export function NotificationProvider({ children }: { readonly children: ReactNod
       }
     });
     return () => {
+      generationRef.current += 1;
+      inFlightPollRef.current = false;
+      activePollSeqRef.current = null;
       clearInterval(timer);
       appSub?.remove?.();
     };
@@ -187,12 +237,14 @@ export function NotificationProvider({ children }: { readonly children: ReactNod
     async (notificationId: string) => {
       if (!userId) return;
       const gen = generationRef.current;
-      const target = items.find((item) => item.id === notificationId);
+      const target = itemsRef.current.find((item) => item.id === notificationId);
       const wasUnread = target ? !target.isRead : false;
       setReadError(null);
       try {
         const updated = await markNotificationRead(notificationId);
         if (gen !== generationRef.current) return;
+        // Advance appliedSeq so any older in-flight poll cannot overwrite this read state.
+        appliedSeqRef.current = ++requestSeqRef.current;
         setItems((current) =>
           current.map((item) =>
             item.id === notificationId ? { ...item, ...updated, isRead: true } : item,
@@ -202,13 +254,13 @@ export function NotificationProvider({ children }: { readonly children: ReactNod
           setUnreadCount((current) => Math.max(0, current - 1));
         }
         // Sync canonical global unreadCount from server without flashing loading spinner.
-        void fetchFirstPage('poll');
+        void fetchFirstPage('poll', true);
       } catch {
         if (gen !== generationRef.current) return;
         setReadError('Không thể đánh dấu thông báo đã đọc. Vui lòng thử lại.');
       }
     },
-    [fetchFirstPage, items, userId],
+    [fetchFirstPage, userId],
   );
 
   const clearReadError = useCallback(() => setReadError(null), []);

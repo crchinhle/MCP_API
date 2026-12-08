@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { memo, useCallback, useMemo, useState } from 'react';
 import {
   FlatList,
   Pressable,
@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 
 import { usePublicKnowledgeList } from '../../../application/knowledge/useKnowledge';
+import type { PublicKnowledgeItemDto } from '../../../infrastructure/api/generated';
 import { FilterSheet, type FilterOption } from '../../components/FilterSheet';
 import { AppHeader } from '../../components/layout/AppHeader';
 import { Screen } from '../../components/layout/Screen';
@@ -20,6 +21,39 @@ import { FeedbackState } from '../../components/ui/FeedbackState';
 import { StatusBadge } from '../../components/ui/StatusBadge';
 import { SurfaceCard } from '../../components/ui/SurfaceCard';
 import { colors, radius, sizes, spacing, typography } from '../../theme/tokens';
+
+const HelpDocumentCard = memo(function HelpDocumentCard({
+  item,
+  onOpenDocument,
+}: {
+  readonly item: PublicKnowledgeItemDto;
+  readonly onOpenDocument: (documentId: string) => void;
+}) {
+  return (
+    <SurfaceCard
+      accessibilityLabel={`${item.productName} · ${item.title}`}
+      onPress={() => onOpenDocument(item.id)}
+    >
+      <AppText tone="primary" variant="secondarySemibold">
+        {item.productName}
+        {item.planName ? ` · ${item.planName}` : ''}
+      </AppText>
+      <AppText variant="cardTitle">{item.title}</AppText>
+      {item.summary ? (
+        <AppText numberOfLines={2} tone="secondary" variant="secondary">
+          {item.summary}
+        </AppText>
+      ) : null}
+      {item.tags.length > 0 ? (
+        <View style={styles.tagsRow}>
+          {item.tags.map((t) => (
+            <StatusBadge key={t} label={t} tone="neutral" />
+          ))}
+        </View>
+      ) : null}
+    </SurfaceCard>
+  );
+});
 
 export interface HelpListScreenProps {
   readonly initialProductId?: string;
@@ -87,6 +121,13 @@ export function HelpListScreen({
     setSelectedProductId('');
     setPage(1);
   };
+
+  const renderHelpItem = useCallback(
+    ({ item }: { item: PublicKnowledgeItemDto }) => (
+      <HelpDocumentCard item={item} onOpenDocument={onOpenDocument} />
+    ),
+    [onOpenDocument],
+  );
 
   return (
     <Screen
@@ -260,30 +301,7 @@ export function HelpListScreen({
               tintColor={colors.primary}
             />
           }
-          renderItem={({ item }) => (
-            <SurfaceCard
-              accessibilityLabel={`${item.productName} · ${item.title}`}
-              onPress={() => onOpenDocument(item.id)}
-            >
-              <AppText tone="primary" variant="secondarySemibold">
-                {item.productName}
-                {item.planName ? ` · ${item.planName}` : ''}
-              </AppText>
-              <AppText variant="cardTitle">{item.title}</AppText>
-              {item.summary ? (
-                <AppText numberOfLines={2} tone="secondary" variant="secondary">
-                  {item.summary}
-                </AppText>
-              ) : null}
-              {item.tags.length > 0 ? (
-                <View style={styles.tagsRow}>
-                  {item.tags.map((t) => (
-                    <StatusBadge key={t} label={t} tone="neutral" />
-                  ))}
-                </View>
-              ) : null}
-            </SurfaceCard>
-          )}
+          renderItem={renderHelpItem}
         />
       )}
 

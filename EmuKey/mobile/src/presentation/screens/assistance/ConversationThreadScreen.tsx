@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { FlatList, Pressable, StyleSheet, View } from 'react-native';
 
 import type { MobileConversationMessage } from '../../../infrastructure/api/client';
@@ -6,6 +6,7 @@ import { useConversationThread } from '../../../application/assistance/useConver
 import {
   conversationContextLabels,
   conversationStatusLabels,
+  conversationStatusTone,
 } from '../../../application/assistance/useSupportRequests';
 import { MessageBubble } from '../../components/MessageBubble';
 import { MessageComposer } from '../../components/MessageComposer';
@@ -40,12 +41,16 @@ export function ConversationThreadScreen({
     draft,
     setDraft,
     loading,
+    loadingOlder,
+    hasOlderMessages,
     sending,
     closing,
     escalating,
     error,
+    loadOlderError,
     syncWarning,
     reload,
+    loadOlderMessages,
     sendMessage,
     askAi,
     escalateToSupport,
@@ -57,18 +62,43 @@ export function ConversationThreadScreen({
   const nearBottomRef = useRef(true);
   const justSentRef = useRef(false);
   const prevCountRef = useRef(0);
+  const prevLastIdRef = useRef<string | null>(null);
   const listRef = useRef<FlatList<MobileConversationMessage>>(null);
 
+  const lastMessageId = messages.length > 0 ? messages[messages.length - 1]?.id ?? null : null;
+
   useEffect(() => {
-    if (messages.length > prevCountRef.current && !nearBottomRef.current && !justSentRef.current) {
+    if (
+      messages.length > prevCountRef.current &&
+      lastMessageId !== prevLastIdRef.current &&
+      !nearBottomRef.current &&
+      !justSentRef.current
+    ) {
       setHasUnreadBelow(true);
     }
     prevCountRef.current = messages.length;
-  }, [messages.length]);
+    prevLastIdRef.current = lastMessageId;
+  }, [lastMessageId, messages.length]);
 
   const isClosed = conversation?.status === 'CLOSED';
   const isAiActive = conversation?.status === 'AI_ACTIVE';
   const maxLength = isAiActive ? 4000 : 8000;
+
+  const handleRequestSupport = useCallback(() => {
+    void escalateToSupport();
+  }, [escalateToSupport]);
+
+  const renderMessageItem = useCallback(
+    ({ item }: { item: MobileConversationMessage }) => (
+      <MessageBubble
+        message={item}
+        onOpenDocument={onOpenDocument}
+        onOpenProduct={onOpenProduct}
+        onRequestSupport={isAiActive ? handleRequestSupport : undefined}
+      />
+    ),
+    [handleRequestSupport, isAiActive, onOpenDocument, onOpenProduct],
+  );
 
   const title =
     conversation && typeof conversation.title === 'string' && conversation.title.trim()
@@ -99,13 +129,7 @@ export function ConversationThreadScreen({
         <View style={styles.metaBar}>
           <StatusBadge
             label={conversationStatusLabels[conversation.status] ?? conversation.status}
-            tone={
-              isClosed
-                ? 'neutral'
-                : conversation.status === 'SUPPORT_ACTIVE'
-                  ? 'success'
-                  : 'info'
-            }
+            tone={conversationStatusTone(conversation.status)}
           />
           <AppText tone="muted" variant="secondary">
             {conversationContextLabels[conversation.contextType] ?? conversation.contextType}
@@ -142,6 +166,35 @@ export function ConversationThreadScreen({
             data={messages}
             keyboardShouldPersistTaps="handled"
             keyExtractor={(item) => `${item.id}:${item.senderType}`}
+            ListHeaderComponent={
+              hasOlderMessages || loadOlderError ? (
+                <View style={styles.olderHeader}>
+                  {loadOlderError ? (
+                    <InlineNotice
+                      actionLabel="Thử lại"
+                      actionLoading={loadingOlder}
+                      message={loadOlderError}
+                      onAction={() => {
+                        nearBottomRef.current = false;
+                        void loadOlderMessages();
+                      }}
+                      tone="warning"
+                    />
+                  ) : (
+                    <AppButton
+                      disabled={loadingOlder}
+                      label={loadingOlder ? 'Đang tải tin cũ hơn...' : 'Tải tin cũ hơn'}
+                      loading={loadingOlder}
+                      onPress={() => {
+                        nearBottomRef.current = false;
+                        void loadOlderMessages();
+                      }}
+                      variant="secondary"
+                    />
+                  )}
+                </View>
+              ) : null
+            }
             ListEmptyComponent={
               <FeedbackState
                 description="Gửi câu hỏi hoặc mô tả vấn đề ở khung bên dưới."
@@ -175,16 +228,7 @@ export function ConversationThreadScreen({
               }
             }}
             scrollEventThrottle={100}
-            renderItem={({ item }) => (
-              <MessageBubble
-                message={item}
-                onOpenDocument={onOpenDocument}
-                onOpenProduct={onOpenProduct}
-                onRequestSupport={
-                  isAiActive ? () => void escalateToSupport() : undefined
-                }
-              />
-            )}
+            renderItem={renderMessageItem}
           />
           {hasUnreadBelow ? (
             <Pressable
@@ -303,6 +347,10 @@ const styles = StyleSheet.create({
     flexGrow: 1,
     gap: spacing.sm,
     padding: spacing.md,
+  },
+  olderHeader: {
+    alignItems: 'center',
+    paddingBottom: spacing.xs,
   },
   footerNotices: {
     gap: spacing.xs,

@@ -13,7 +13,7 @@ import {
   cancelOrder,
   getOrder,
   listLicenses,
-  listOrders,
+  listOrdersPage,
   type MobileOrderDetail,
   type MobileOrderSummary,
 } from '../../../../EmuKey/mobile/src/infrastructure/api/client';
@@ -38,6 +38,7 @@ jest.mock('../../../../EmuKey/mobile/src/infrastructure/api/client', () => {
   return {
     MobileApiError: actual.MobileApiError,
     listOrders: jest.fn(),
+    listOrdersPage: jest.fn(),
     listLicenses: jest.fn(),
     getOrder: jest.fn(),
     cancelOrder: jest.fn(),
@@ -103,7 +104,7 @@ const detailFixture: MobileOrderDetail = {
 describe('mobile orders management & CSV export', () => {
   beforeEach(() => {
     jest.resetAllMocks();
-    jest.mocked(listOrders).mockResolvedValue(ordersFixture);
+    jest.mocked(listOrdersPage).mockResolvedValue({ items: ordersFixture, nextCursor: null });
     jest.mocked(listLicenses).mockResolvedValue([]);
   });
 
@@ -168,7 +169,7 @@ describe('mobile orders management & CSV export', () => {
   });
 
   it('does not display misleading 0/0 order stats while initial load is in flight', async () => {
-    jest.mocked(listOrders).mockImplementation(() => new Promise(() => {}));
+    jest.mocked(listOrdersPage).mockImplementation(() => new Promise(() => {}));
     await render(
       <OrdersScreen
         onOpenNotifications={jest.fn()}
@@ -243,8 +244,8 @@ describe('mobile orders management & CSV export', () => {
 
   it('keeps existing orders visible and shows warning refreshError when pull-to-refresh fails', async () => {
     jest
-      .mocked(listOrders)
-      .mockResolvedValueOnce(ordersFixture)
+      .mocked(listOrdersPage)
+      .mockResolvedValueOnce({ items: ordersFixture, nextCursor: null })
       .mockRejectedValueOnce(new TypeError('Network request failed'));
 
     await render(
@@ -265,12 +266,75 @@ describe('mobile orders management & CSV export', () => {
     ).toBeOnTheScreen();
     expect(screen.getByText('ORD-001')).toBeOnTheScreen();
 
-    jest.mocked(listOrders).mockResolvedValueOnce(ordersFixture);
+    jest.mocked(listOrdersPage).mockResolvedValueOnce({ items: ordersFixture, nextCursor: null });
     await act(async () => fireEvent.press(screen.getByText('Thử lại')));
     await waitFor(() =>
       expect(
         screen.queryByText('Không thể kết nối máy chủ. Kiểm tra kết nối mạng và thử lại.'),
       ).toBeNull(),
     );
+  });
+
+  it('loads next orders page onEndReached without duplicate requests and resets on pull-to-refresh', async () => {
+    const page2Order: MobileOrderSummary = {
+      ...ordersFixture[0],
+      id: 'o4',
+      orderNumber: 'ORD-004',
+      productNameSnapshot: 'Page 2 App',
+    };
+    let resolvePage2!: (value: { items: MobileOrderSummary[]; nextCursor: string | null }) => void;
+
+    jest
+      .mocked(listOrdersPage)
+      .mockResolvedValueOnce({ items: ordersFixture.slice(0, 2), nextCursor: 'cur-page-2' })
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolvePage2 = resolve;
+          }),
+      )
+      .mockResolvedValueOnce({ items: ordersFixture.slice(0, 1), nextCursor: null });
+
+    await render(
+      <OrdersScreen
+        onOpenNotifications={jest.fn()}
+        onOpenOrderDetail={jest.fn()}
+        onOpenPayment={jest.fn()}
+        onOpenTerms={jest.fn()}
+      />,
+    );
+
+    expect(await screen.findByText('ORD-001')).toBeOnTheScreen();
+    expect(listOrdersPage).toHaveBeenCalledWith({ limit: 20 });
+
+    const list = screen.getByTestId('orders-list');
+    // Trigger onEndReached twice rapidly while page 2 is still in flight.
+    await act(async () => {
+      list.props.onEndReached?.();
+      list.props.onEndReached?.();
+    });
+
+    expect(screen.getByTestId('orders-loading-more')).toBeOnTheScreen();
+    expect(listOrdersPage).toHaveBeenCalledTimes(2);
+    expect(listOrdersPage).toHaveBeenLastCalledWith({ limit: 20, cursor: 'cur-page-2' });
+
+    await act(async () => {
+      resolvePage2({ items: [page2Order], nextCursor: null });
+    });
+
+    expect(await screen.findByText('ORD-004')).toBeOnTheScreen();
+    expect(screen.queryByTestId('orders-loading-more')).toBeNull();
+
+    // Another onEndReached when nextCursor is null does not call API.
+    await act(async () => {
+      list.props.onEndReached?.();
+    });
+    expect(listOrdersPage).toHaveBeenCalledTimes(2);
+
+    // Pull-to-refresh reloads page 1 without cursor.
+    await fireEvent(screen.getByTestId('orders-refresh-control'), 'refresh');
+    await waitFor(() => expect(listOrdersPage).toHaveBeenCalledTimes(3));
+    expect(listOrdersPage).toHaveBeenLastCalledWith({ limit: 20 });
+    expect(screen.queryByText('ORD-004')).toBeNull();
   });
 });

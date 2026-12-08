@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { memo, useCallback, useMemo, useState } from 'react';
 import { FlatList, RefreshControl, StyleSheet, View } from 'react-native';
 
 import { useCart } from '../../../application/cart/cartContext';
@@ -15,6 +15,115 @@ import { StatusBadge } from '../../components/ui/StatusBadge';
 import { SurfaceCard } from '../../components/ui/SurfaceCard';
 import { formatPlanDisplayName, formatVnd } from '../../formatters';
 import { colors, spacing } from '../../theme/tokens';
+
+interface LivePlanInfo {
+  readonly priceVnd: number;
+  readonly productName: string;
+  readonly planName: string;
+  readonly maxActiveDevices: number;
+  readonly durationMonths: number;
+}
+
+interface CartItemCardProps {
+  readonly item: CartDraft;
+  readonly livePlan: LivePlanInfo | undefined;
+  readonly catalogReady: boolean;
+  readonly onEditDraft: (draft: CartDraft) => void;
+  readonly onCheckoutDraft: (draft: CartDraft, customized?: boolean) => void;
+  readonly onResumeOrder: (orderId: string) => void;
+  readonly onRemoveDraft: (draftId: string) => Promise<void>;
+}
+
+const CartItemCard = memo(function CartItemCard({
+  item,
+  livePlan,
+  catalogReady,
+  onEditDraft,
+  onCheckoutDraft,
+  onResumeOrder,
+  onRemoveDraft,
+}: CartItemCardProps) {
+  const unavailable = catalogReady && !livePlan;
+  const isCustomized = Boolean(
+    livePlan &&
+      (item.deviceQuantity !== livePlan.maxActiveDevices ||
+        item.durationMonths !== livePlan.durationMonths),
+  );
+  const priceChanged = Boolean(livePlan && livePlan.priceVnd !== item.referencePriceVnd);
+
+  return (
+    <SurfaceCard>
+      <View style={styles.cardHeader}>
+        <View style={styles.cardTitleCol}>
+          <AppText variant="cardTitle">{item.productName}</AppText>
+          <AppText tone="secondary" variant="secondary">
+            {formatPlanDisplayName(item.planName)} · {item.deviceQuantity} thiết bị · {item.durationMonths} tháng
+          </AppText>
+        </View>
+        {item.orderId ? (
+          <StatusBadge label="Đã tạo đơn" tone="info" />
+        ) : unavailable ? (
+          <StatusBadge label="Không khả dụng" tone="error" />
+        ) : null}
+      </View>
+
+      <View style={styles.priceBlock}>
+        <AppText tone="secondary" variant="secondary">
+          {isCustomized ? 'Giá gói gốc (tham khảo)' : 'Giá tham khảo'}
+        </AppText>
+        <AppText tone="primary" variant="priceCard">
+          {formatVnd(livePlan?.priceVnd ?? item.referencePriceVnd)}
+        </AppText>
+        {isCustomized ? (
+          <AppText tone="muted" variant="secondary">
+            Tổng thanh toán theo {item.deviceQuantity} thiết bị · {item.durationMonths} tháng sẽ được xác nhận khi tạo đơn.
+          </AppText>
+        ) : null}
+      </View>
+
+      {unavailable ? (
+        <InlineNotice
+          message="Gói không còn khả dụng. Hãy chọn lại gói khác hoặc xóa khỏi giỏ."
+          tone="warning"
+        />
+      ) : priceChanged && livePlan ? (
+        <InlineNotice
+          message={`Giá danh mục mới nhất là ${formatVnd(livePlan.priceVnd)}. Giá chính thức được xác nhận khi tạo đơn.`}
+          tone="info"
+        />
+      ) : null}
+
+      <View style={styles.actions}>
+        {item.orderId ? (
+          <AppButton
+            label="Đơn đã tạo — tiếp tục"
+            onPress={() => onResumeOrder(item.orderId!)}
+            variant="primary"
+          />
+        ) : (
+          <AppButton
+            disabled={unavailable}
+            label="Tiếp tục"
+            onPress={() => onCheckoutDraft(item, isCustomized)}
+            variant="primary"
+          />
+        )}
+        {!item.orderId ? (
+          <AppButton
+            label="Sửa"
+            onPress={() => onEditDraft(item)}
+            variant="secondary"
+          />
+        ) : null}
+        <AppButton
+          label="Xóa"
+          onPress={() => void onRemoveDraft(item.id)}
+          variant="tertiary"
+        />
+      </View>
+    </SurfaceCard>
+  );
+});
 
 export interface CartScreenProps {
   readonly onOpenNotifications: () => void;
@@ -68,6 +177,21 @@ export function CartScreen({
         return sum + (livePlan?.priceVnd ?? item.referencePriceVnd);
       }, 0),
     [items, planLookup],
+  );
+
+  const renderCartItem = useCallback(
+    ({ item }: { item: CartDraft }) => (
+      <CartItemCard
+        catalogReady={catalogReady}
+        item={item}
+        livePlan={planLookup.get(item.planId)}
+        onCheckoutDraft={onCheckoutDraft}
+        onEditDraft={onEditDraft}
+        onRemoveDraft={removeDraft}
+        onResumeOrder={onResumeOrder}
+      />
+    ),
+    [catalogReady, onCheckoutDraft, onEditDraft, onResumeOrder, planLookup, removeDraft],
   );
 
   return (
@@ -146,96 +270,7 @@ export function CartScreen({
               tintColor={colors.primary}
             />
           }
-          renderItem={({ item }) => {
-            const livePlan = planLookup.get(item.planId);
-            const unavailable = catalogReady && !livePlan;
-            const isCustomized = Boolean(
-              livePlan &&
-                (item.deviceQuantity !== livePlan.maxActiveDevices ||
-                  item.durationMonths !== livePlan.durationMonths),
-            );
-            const priceChanged = Boolean(livePlan && livePlan.priceVnd !== item.referencePriceVnd);
-
-            return (
-              <SurfaceCard>
-                <View style={styles.cardHeader}>
-                  <View style={styles.cardTitleCol}>
-                    <AppText variant="cardTitle">{item.productName}</AppText>
-                    <AppText tone="secondary" variant="secondary">
-                      {formatPlanDisplayName(item.planName)} · {item.deviceQuantity} thiết bị · {item.durationMonths} tháng
-                    </AppText>
-                  </View>
-                  {item.orderId ? (
-                    <StatusBadge label="Đã tạo đơn" tone="info" />
-                  ) : unavailable ? (
-                    <StatusBadge label="Không khả dụng" tone="error" />
-                  ) : null}
-                </View>
-
-                <View style={styles.priceBlock}>
-                  <AppText tone="secondary" variant="secondary">
-                    {isCustomized ? 'Giá gói gốc (tham khảo)' : 'Giá tham khảo'}
-                  </AppText>
-                  <AppText tone="primary" variant="priceCard">
-                    {formatVnd(livePlan?.priceVnd ?? item.referencePriceVnd)}
-                  </AppText>
-                  {isCustomized ? (
-                    <AppText tone="muted" variant="secondary">
-                      Tổng thanh toán theo {item.deviceQuantity} thiết bị · {item.durationMonths} tháng sẽ được xác nhận khi tạo đơn.
-                    </AppText>
-                  ) : null}
-                </View>
-
-                {unavailable ? (
-                  <InlineNotice
-                    message="Gói không còn khả dụng. Hãy chọn lại gói khác hoặc xóa khỏi giỏ."
-                    tone="warning"
-                  />
-                ) : priceChanged && livePlan ? (
-                  <InlineNotice
-                    message={`Giá danh mục mới nhất là ${formatVnd(livePlan.priceVnd)}. Giá chính thức được xác nhận khi tạo đơn.`}
-                    tone="info"
-                  />
-                ) : null}
-
-                <View style={styles.actions}>
-                  {item.orderId ? (
-                    <AppButton
-                      label="Đơn đã tạo — tiếp tục"
-                      onPress={() => onResumeOrder(item.orderId!)}
-                      variant="primary"
-                    />
-                  ) : (
-                    <AppButton
-                      disabled={unavailable}
-                      label="Tiếp tục"
-                      onPress={() => {
-                        const isCustomized = Boolean(
-                          livePlan &&
-                            (item.deviceQuantity !== livePlan.maxActiveDevices ||
-                              item.durationMonths !== livePlan.durationMonths),
-                        );
-                        onCheckoutDraft(item, isCustomized);
-                      }}
-                      variant="primary"
-                    />
-                  )}
-                  {!item.orderId ? (
-                    <AppButton
-                      label="Sửa"
-                      onPress={() => onEditDraft(item)}
-                      variant="secondary"
-                    />
-                  ) : null}
-                  <AppButton
-                    label="Xóa"
-                    onPress={() => void removeDraft(item.id)}
-                    variant="tertiary"
-                  />
-                </View>
-              </SurfaceCard>
-            );
-          }}
+          renderItem={renderCartItem}
         />
       )}
 

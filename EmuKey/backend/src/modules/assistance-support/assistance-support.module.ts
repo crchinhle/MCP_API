@@ -19,6 +19,7 @@ import { GeminiEmbeddingGateway } from './infrastructure/gemini-embedding.gatewa
 import { AssistanceSupportController } from './assistance-support.controller.js';
 import { AssistanceSupportService } from './assistance-support.service.js';
 import { AssistanceSupportRepository } from './infrastructure/assistance-support.repository.js';
+import type { InboxNotificationWriter } from '../operations/application/notification.service.js';
 import { NotificationWriter } from '../operations/application/notification-writer.js';
 import { OperationsModule } from '../operations/operations.module.js';
 import { IdentityModule } from '../identity-access/identity.module.js';
@@ -36,9 +37,9 @@ import { PRIVATE_STORAGE, type PrivateStoragePort } from '../../platform/storage
     { provide: CatalogAiRepository, inject: [AiRetrievalDatabase, ConfigService], useFactory: (pool: AiRetrievalDatabase, config: ConfigService) => new CatalogAiRepository(pool,
       config.get<string>('AI_ADAPTER') === 'gemini' ? new GeminiEmbeddingGateway({ apiKey: config.getOrThrow<string>('GEMINI_API_KEY'), model: config.get<string>('GEMINI_EMBEDDING_MODEL') ?? 'gemini-embedding-001', dimensions: config.get<number>('GEMINI_EMBEDDING_DIMENSIONS') ?? 768, timeoutMs: Math.min(config.get<number>('GEMINI_TIMEOUT_MS') ?? 15000, 10_000) }) : undefined) },
     { provide: KnowledgeAiRepository, inject: [AiRetrievalDatabase], useFactory: (pool: AiRetrievalDatabase) => new KnowledgeAiRepository(pool) },
-    { provide: AiAdvisorService, inject: [AI_GATEWAY, CatalogAiRepository, KnowledgeAiRepository], useFactory: (gateway: AiGatewayPort, catalog: CatalogAiRepository, knowledge: KnowledgeAiRepository) => new AiAdvisorService(gateway, catalog, knowledge) },
+    { provide: AiAdvisorService, inject: [AI_GATEWAY, CatalogAiRepository, KnowledgeAiRepository, ConfigService], useFactory: (gateway: AiGatewayPort, catalog: CatalogAiRepository, knowledge: KnowledgeAiRepository, config: ConfigService) => new AiAdvisorService(gateway, catalog, knowledge, Math.min(config.get<number>('GEMINI_TIMEOUT_MS') ?? 15_000, 20_000)) },
     { provide: PublicAssistantService, inject: [Redis, AiAdvisorService], useFactory: (redis: Redis, advisor: AiAdvisorService) => new PublicAssistantService(redis, advisor) },
-    { provide: AssistanceSupportRepository, inject: [Pool, NotificationWriter], useFactory: (pool: Pool, notifications: NotificationWriter) => new AssistanceSupportRepository(pool, notifications) },
+    { provide: AssistanceSupportRepository, inject: [Pool, NotificationWriter], useFactory: (pool: Pool, notifications: InboxNotificationWriter) => new AssistanceSupportRepository(pool, notifications) },
      { provide: KnowledgeRepository, inject: [Pool, PRIVATE_STORAGE, ConfigService], useFactory: (pool: Pool, storage: PrivateStoragePort, config: ConfigService) => new KnowledgeRepository(pool, storage, {
        maxFileBytes: config.get<number>('KNOWLEDGE_MAX_FILE_BYTES') ?? 10_485_760,
        maxChunks: config.get<number>('KNOWLEDGE_MAX_CHUNKS') ?? 500,

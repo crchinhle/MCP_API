@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Platform, StyleSheet } from 'react-native';
 
 import { useUnsavedChangesGuard } from '../../../application/navigation/useUnsavedChangesGuard';
@@ -41,26 +41,38 @@ export function ProfileScreen({
     tone: 'success' | 'error';
     message: string;
   } | null>(null);
+  const mountedRef = useRef(true);
+  const loadGenRef = useRef(0);
 
-  const load = async () => {
+  const load = useCallback(async () => {
+    const gen = ++loadGenRef.current;
     setLoading(true);
     setNotice(null);
     try {
       const value = await getProfile();
+      if (!mountedRef.current || gen !== loadGenRef.current) return;
       setProfile(value);
       setDisplayName(value.displayName);
       setPhone(value.phone ?? '');
       setAddress(value.address ?? '');
     } catch {
+      if (!mountedRef.current || gen !== loadGenRef.current) return;
       setNotice({ tone: 'error', message: 'Không thể tải hồ sơ.' });
     } finally {
-      setLoading(false);
+      if (mountedRef.current && gen === loadGenRef.current) {
+        setLoading(false);
+      }
     }
-  };
+  }, []);
 
   useEffect(() => {
+    mountedRef.current = true;
     void load();
-  }, []);
+    return () => {
+      mountedRef.current = false;
+      loadGenRef.current += 1;
+    };
+  }, [load]);
 
   const dirty = profile
     ? displayName.trim() !== profile.displayName.trim() ||
@@ -103,6 +115,7 @@ export function ProfileScreen({
         ...(trimmedPhone || profile?.phone ? { phone: trimmedPhone } : {}),
         ...(trimmedAddress || profile?.address ? { address: trimmedAddress } : {}),
       });
+      if (!mountedRef.current) return;
       setProfile(updated);
       setDisplayName(updated.displayName);
       setPhone(updated.phone ?? '');
@@ -111,9 +124,12 @@ export function ProfileScreen({
       onProfileUpdated(updated);
       setNotice({ tone: 'success', message: 'Đã cập nhật hồ sơ.' });
     } catch {
+      if (!mountedRef.current) return;
       setNotice({ tone: 'error', message: 'Không thể cập nhật hồ sơ.' });
     } finally {
-      setSaving(false);
+      if (mountedRef.current) {
+        setSaving(false);
+      }
     }
   };
 

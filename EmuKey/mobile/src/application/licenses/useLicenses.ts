@@ -13,10 +13,12 @@ import {
   type MobileDevice,
   type MobileLicense,
 } from '../../infrastructure/api/client';
+import { markFocusRefreshStale, useSafeIsFocused } from '../navigation/useSafeFocusRefresh';
 import { describeRequestError } from '../requestError';
 import { activationKeyErrorLabel } from './licensePresentation';
 
 export function useLicensesList() {
+  const isFocused = useSafeIsFocused();
   const [licenses, setLicenses] = useState<MobileLicense[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -59,14 +61,18 @@ export function useLicensesList() {
 
   useEffect(() => {
     void load();
+    return () => {
+      generationRef.current += 1;
+    };
   }, [load]);
 
   useEffect(() => {
+    if (!isFocused) return undefined;
     const sub = AppState.addEventListener('change', (state) => {
       if (state === 'active') void load(true);
     });
     return () => sub?.remove?.();
-  }, [load]);
+  }, [isFocused, load]);
 
   return {
     licenses,
@@ -80,6 +86,7 @@ export function useLicensesList() {
 }
 
 export function useLicenseDetail(licenseId: string) {
+  const isFocused = useSafeIsFocused();
   const [license, setLicense] = useState<MobileLicense | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -138,14 +145,18 @@ export function useLicenseDetail(licenseId: string) {
 
   useEffect(() => {
     void load();
+    return () => {
+      generationRef.current += 1;
+    };
   }, [load]);
 
   useEffect(() => {
+    if (!isFocused) return undefined;
     const sub = AppState.addEventListener('change', (state) => {
       if (state === 'active') void load(true);
     });
     return () => sub?.remove?.();
-  }, [load]);
+  }, [isFocused, load]);
 
   const sendEmailAction = useCallback(
     async (
@@ -269,6 +280,7 @@ export function useActivationKeyAccess(license: MobileLicense | null) {
 }
 
 export function useLicenseDevicesList(licenseId: string, enabled: boolean) {
+  const isFocused = useSafeIsFocused();
   const [devices, setDevices] = useState<MobileDevice[]>([]);
   const [loading, setLoading] = useState(enabled);
   const [error, setError] = useState<string | null>(null);
@@ -297,18 +309,22 @@ export function useLicenseDevicesList(licenseId: string, enabled: boolean) {
     if (enabled) {
       void load();
     } else {
+      generationRef.current += 1;
       setDevices([]);
       setLoading(false);
     }
+    return () => {
+      generationRef.current += 1;
+    };
   }, [enabled, load]);
 
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled || !isFocused) return undefined;
     const sub = AppState.addEventListener('change', (state) => {
       if (state === 'active') void load();
     });
     return () => sub?.remove?.();
-  }, [enabled, load]);
+  }, [enabled, isFocused, load]);
 
   const renameDevice = useCallback(
     async (deviceId: string, displayName: string): Promise<boolean> => {
@@ -317,6 +333,7 @@ export function useLicenseDevicesList(licenseId: string, enabled: boolean) {
       setSaveError(null);
       try {
         await updateDeviceMetadata(licenseId, deviceId, displayName.trim());
+        markFocusRefreshStale();
         await load();
         return true;
       } catch {

@@ -43,9 +43,11 @@ describe('Customer hub', { timeout: 90_000 }, () => {
     const original = vi.mocked(fetch).getMockImplementation()!;
     vi.mocked(fetch).mockImplementation(async (input, init) => {
       const response = await original(input, init);
-      if (String(input).endsWith('/licenses') && !init?.method) {
-        const [license] = await response.json();
-        return Response.json([{ ...license, activeDeviceCount: 2 }]);
+      const url = String(input);
+      if ((url.endsWith('/licenses') || /\/licenses\/[^/]+$/.test(url)) && !init?.method) {
+        const data = await response.json();
+        const patch = (entry: Record<string, unknown>) => ({ ...entry, activeDeviceCount: 2 });
+        return Response.json(Array.isArray(data) ? data.map(patch) : patch(data));
       }
       return response;
     });
@@ -141,11 +143,14 @@ describe('Customer hub', { timeout: 90_000 }, () => {
 
   it('marks the selected conversation and keeps its actions in the chat panel', async () => {
     const original = vi.mocked(fetch).getMockImplementation()!;
-    vi.mocked(fetch).mockImplementation(async (input, init) => String(input).endsWith('/conversations') && !init?.method
-      ? Response.json([
-        { id: 'ai-only', title: 'AI thread', status: 'AI_ACTIVE', contextType: 'GENERAL' },
-        { id: 'staff-thread', title: 'Yêu cầu đơn hàng', status: 'WAITING_SUPPORT', contextType: 'ORDER' },
-      ]) : original(input, init));
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const pathname = new URL(String(input), 'http://localhost').pathname;
+      return pathname.endsWith('/conversations') && (!init?.method || init.method === 'GET')
+        ? Response.json([
+          { id: 'ai-only', title: 'AI thread', status: 'AI_ACTIVE', contextType: 'GENERAL' },
+          { id: 'staff-thread', title: 'Yêu cầu đơn hàng', status: 'WAITING_SUPPORT', contextType: 'ORDER' },
+        ]) : original(input, init);
+    });
     try {
       render(<App initialEntries={['/buyer/support']} />);
       await screen.findByRole('heading', { name: 'AI thread' });
@@ -337,7 +342,8 @@ describe('Customer hub', { timeout: 90_000 }, () => {
     let attempts = 0;
     vi.mocked(fetch).mockImplementation(async (input, init) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-      if (url.endsWith('/conversations')) {
+      const pathname = new URL(url, 'http://localhost').pathname;
+      if (pathname.endsWith('/conversations')) {
         if (init?.method === 'POST') {
           if (++attempts === 1) throw new TypeError('Offline');
           created = true;
@@ -345,7 +351,7 @@ describe('Customer hub', { timeout: 90_000 }, () => {
         }
         return Response.json(created ? [closed, opened] : [closed]);
       }
-      if (/\/conversations\/(closed|opened)\/messages$/.test(url)) return Response.json([]);
+      if (/\/conversations\/(closed|opened)\/messages$/.test(pathname)) return Response.json([]);
       return original(input, init);
     });
     try {
@@ -458,7 +464,7 @@ describe('Customer hub', { timeout: 90_000 }, () => {
     const original = vi.mocked(fetch).getMockImplementation()!;
     vi.mocked(fetch).mockImplementation(async (input, init) => {
       const response = await original(input, init);
-      if (String(input).endsWith('/conversations') && (!init?.method || init.method === 'GET')) {
+      if (new URL(String(input), 'http://localhost').pathname.endsWith('/conversations') && (!init?.method || init.method === 'GET')) {
         const conversations = await response.json();
         return Response.json(conversations.map((item: Record<string, unknown>) => ({ ...item, status: 'WAITING_SUPPORT' })));
       }

@@ -1,6 +1,8 @@
 import { useState } from 'react';
+import { StyleSheet, View } from 'react-native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 
+import { useSafeIsFocused } from '../../../application/navigation/useSafeFocusRefresh';
 import { usePaymentStatus } from '../../../application/orders/usePaymentStatus';
 import type { RootStackParamList } from '../../navigation/navigationTypes';
 import { orderStatusLabel, orderStatusTone } from '../../../application/orders/orderPresentation';
@@ -16,6 +18,7 @@ import { InlineNotice } from '../../components/ui/InlineNotice';
 import { StatusBadge } from '../../components/ui/StatusBadge';
 import { SurfaceCard } from '../../components/ui/SurfaceCard';
 import { formatDateTimeVi, formatDateVi, formatVnd } from '../../formatters';
+import { spacing } from '../../theme/tokens';
 import { PaymentGatewayScreen } from './PaymentGatewayScreen';
 
 export interface PaymentScreenProps {
@@ -32,6 +35,7 @@ export interface PaymentScreenProps {
 
 export function PaymentScreen({ navigation, route }: PaymentScreenProps) {
   const { orderId } = route.params;
+  const isFocused = useSafeIsFocused();
   const {
     order,
     license,
@@ -47,7 +51,7 @@ export function PaymentScreen({ navigation, route }: PaymentScreenProps) {
     openCheckout,
     closeCheckout,
     handlePaymentReturn,
-  } = usePaymentStatus(orderId, true);
+  } = usePaymentStatus(orderId, isFocused);
   const [refreshing, setRefreshing] = useState(false);
 
   const handleRefresh = async () => {
@@ -95,6 +99,13 @@ export function PaymentScreen({ navigation, route }: PaymentScreenProps) {
   const paymentAccepted = order?.orderStatus === 'PAYMENT_ACCEPTED';
   const isTerminal =
     order?.orderStatus === 'CANCELLED' || order?.orderStatus === 'EXPIRED';
+  const discountVnd =
+    order && typeof order.discountVnd === 'number' && order.discountVnd > 0
+      ? order.discountVnd
+      : 0;
+  const listPriceVnd = order
+    ? (order.listPriceVnd ?? order.priceVndSnapshot + discountVnd)
+    : 0;
 
   const openOrderSupport = () => {
     navigation.navigate('CustomerTabs', {
@@ -273,9 +284,22 @@ export function PaymentScreen({ navigation, route }: PaymentScreenProps) {
               label={orderStatusLabel(order.orderStatus)}
               tone={orderStatusTone(order.orderStatus)}
             />
-            <AppText tone="inverse" variant="priceDetail">
-              {formatVnd(order.priceVndSnapshot)}
-            </AppText>
+            <View style={styles.priceStack}>
+              {discountVnd > 0 ? (
+                <>
+                  <AppText style={styles.strikethrough} tone="inverseMuted" variant="secondary">
+                    {formatVnd(listPriceVnd)}
+                  </AppText>
+                  <AppText tone="inverseMuted" variant="secondary">
+                    Giảm giá: -{formatVnd(discountVnd)}
+                    {order.promotionCode ? ` (${order.promotionCode})` : ''}
+                  </AppText>
+                </>
+              ) : null}
+              <AppText tone="inverse" variant="priceDetail">
+                {formatVnd(order.priceVndSnapshot)}
+              </AppText>
+            </View>
           </>
         ) : (
           <>
@@ -293,6 +317,16 @@ export function PaymentScreen({ navigation, route }: PaymentScreenProps) {
         <SurfaceCard>
           <KeyValueList
             rows={[
+              ...(discountVnd > 0
+                ? [
+                    { label: 'Giá gốc', value: formatVnd(listPriceVnd) },
+                    {
+                      label: 'Giảm giá',
+                      value: `-${formatVnd(discountVnd)}${order.promotionCode ? ` (${order.promotionCode})` : ''}`,
+                    },
+                    { label: 'Cần thanh toán', value: formatVnd(order.priceVndSnapshot) },
+                  ]
+                : []),
               { label: 'Hạn thanh toán', value: formatDateTimeVi(order.paymentDueAt) },
             ]}
           />
@@ -366,3 +400,12 @@ export function PaymentScreen({ navigation, route }: PaymentScreenProps) {
     </Screen>
   );
 }
+
+const styles = StyleSheet.create({
+  priceStack: {
+    gap: spacing.xxs,
+  },
+  strikethrough: {
+    textDecorationLine: 'line-through',
+  },
+});

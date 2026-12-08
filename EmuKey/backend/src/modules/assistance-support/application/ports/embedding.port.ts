@@ -6,6 +6,7 @@ export interface EmbeddingPort {
   readonly dimensions: number;
   embed(input: {
     text: string;
+    signal?: AbortSignal;
     taskType: 'RETRIEVAL_QUERY' | 'RETRIEVAL_DOCUMENT';
   }): Promise<number[]>;
 }

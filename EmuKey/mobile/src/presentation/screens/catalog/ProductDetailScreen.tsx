@@ -1,9 +1,14 @@
-import { useEffect, useState } from 'react';
+import * as Clipboard from 'expo-clipboard';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Image, StyleSheet, View } from 'react-native';
 
 import { useCatalogProduct } from '../../../application/catalog/useCatalog';
 import { usePublicKnowledgeList } from '../../../application/knowledge/useKnowledge';
 import { formatEntitlementsList } from '../../../application/orders/orderPresentation';
+import {
+  getProductPromotions,
+  type MobileProductPromotion,
+} from '../../../infrastructure/api/client';
 import { PlanOptionCard } from '../../components/PlanOptionCard';
 import { AppHeader } from '../../components/layout/AppHeader';
 import { BottomActionBar } from '../../components/layout/BottomActionBar';
@@ -12,9 +17,35 @@ import { AppButton } from '../../components/ui/AppButton';
 import { AppText } from '../../components/ui/AppText';
 import { FeedbackState } from '../../components/ui/FeedbackState';
 import { InlineNotice } from '../../components/ui/InlineNotice';
+import { StatusBadge } from '../../components/ui/StatusBadge';
 import { SurfaceCard } from '../../components/ui/SurfaceCard';
-import { formatVnd, getInitials } from '../../formatters';
+import { formatDateVi, formatVnd, getInitials } from '../../formatters';
 import { colors, radius, sizes, spacing } from '../../theme/tokens';
+
+function formatPromotionDiscount(promo: MobileProductPromotion): string {
+  if (promo.discountType === 'PERCENT') {
+    return promo.maxDiscountVnd
+      ? `Giảm ${promo.discountValue}% (tối đa ${formatVnd(promo.maxDiscountVnd)})`
+      : `Giảm ${promo.discountValue}%`;
+  }
+  return `Giảm ${formatVnd(promo.discountValue)}`;
+}
+
+function formatPromotionConditions(promo: MobileProductPromotion): string[] {
+  const conditions: string[] = [];
+  if (promo.minOrderVnd > 0) {
+    conditions.push(`Đơn tối thiểu ${formatVnd(promo.minOrderVnd)}`);
+  }
+  if (promo.appliesTo === 'NEW_PURCHASE') {
+    conditions.push('Áp dụng cho đơn mua mới');
+  } else if (promo.appliesTo === 'RENEWAL') {
+    conditions.push('Áp dụng cho đơn gia hạn');
+  }
+  if (promo.endsAt) {
+    conditions.push(`Hết hạn: ${formatDateVi(promo.endsAt)}`);
+  }
+  return conditions;
+}
 
 export interface ProductDetailScreenProps {
   readonly productId: string;
@@ -41,11 +72,37 @@ export function ProductDetailScreen({
   const [compareIds, setCompareIds] = useState<string[]>([]);
   const [imageFailed, setImageFailed] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [promotions, setPromotions] = useState<MobileProductPromotion[]>([]);
+  const [copiedPromoCode, setCopiedPromoCode] = useState<string | null>(null);
+  const promoGenRef = useRef(0);
+
+  const loadPromotions = useCallback(async () => {
+    const gen = ++promoGenRef.current;
+    if (typeof getProductPromotions !== 'function') {
+      setPromotions([]);
+      return;
+    }
+    try {
+      const list = await getProductPromotions(productId);
+      if (gen !== promoGenRef.current) return;
+      setPromotions(Array.isArray(list) ? list : []);
+    } catch {
+      if (gen !== promoGenRef.current) return;
+      setPromotions([]);
+    }
+  }, [productId]);
+
+  useEffect(() => {
+    void loadPromotions();
+    return () => {
+      promoGenRef.current += 1;
+    };
+  }, [loadPromotions]);
 
   const handleRefresh = async () => {
     setRefreshing(true);
     try {
-      await reload();
+      await Promise.all([reload(), loadPromotions()]);
     } finally {
       setRefreshing(false);
     }
@@ -192,6 +249,52 @@ export function ProductDetailScreen({
         />
       ) : null}
 
+      {promotions.length > 0 ? (
+        <View style={styles.section}>
+          <AppText accessibilityRole="header" variant="sectionTitle">
+            Ưu đãi đang có
+          </AppText>
+          {promotions.map((promo) => {
+            const conditions = formatPromotionConditions(promo);
+            const isCopied = copiedPromoCode === promo.code;
+            return (
+              <SurfaceCard key={promo.code} variant="accent">
+                <View style={styles.promoHeader}>
+                  <View style={styles.promoCodeCol}>
+                    <StatusBadge label={promo.code} tone="info" />
+                    <AppText tone="primaryText" variant="bodySemibold">
+                      {formatPromotionDiscount(promo)}
+                    </AppText>
+                  </View>
+                  <AppButton
+                    accessibilityLabel={`Sao chép mã ${promo.code}`}
+                    icon={isCopied ? 'check' : 'copy'}
+                    label={isCopied ? 'Đã sao chép' : 'Sao chép mã'}
+                    onPress={() => {
+                      void Clipboard.setStringAsync(promo.code).then(() => {
+                        setCopiedPromoCode(promo.code);
+                      });
+                    }}
+                    variant="secondary"
+                  />
+                </View>
+                <AppText variant="bodySemibold">{promo.name}</AppText>
+                {promo.description ? (
+                  <AppText tone="secondary" variant="secondary">
+                    {promo.description}
+                  </AppText>
+                ) : null}
+                {conditions.length > 0 ? (
+                  <AppText tone="muted" variant="secondary">
+                    {conditions.join(' · ')}
+                  </AppText>
+                ) : null}
+              </SurfaceCard>
+            );
+          })}
+        </View>
+      ) : null}
+
       <View style={styles.section}>
         <View style={styles.sectionHeader}>
           <AppText accessibilityRole="header" variant="sectionTitle">
@@ -326,5 +429,18 @@ const styles = StyleSheet.create({
   },
   entitlementList: {
     gap: spacing.xxs,
+  },
+  promoHeader: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.xs,
+    justifyContent: 'space-between',
+  },
+  promoCodeCol: {
+    alignItems: 'flex-start',
+    flex: 1,
+    gap: spacing.xxs,
+    minWidth: 140,
   },
 });

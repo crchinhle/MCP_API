@@ -1,6 +1,7 @@
 import {
   ApiOutlined,
   AppstoreOutlined,
+  BarChartOutlined,
   BlockOutlined,
   CheckCircleOutlined,
   ClockCircleOutlined,
@@ -12,6 +13,7 @@ import {
   KeyOutlined,
   ShoppingCartOutlined,
   ShoppingOutlined,
+  TagOutlined,
   TeamOutlined,
 } from '@ant-design/icons';
 import { Outlet, useLocation } from 'react-router-dom';
@@ -36,6 +38,8 @@ export const providerShell: RoleShellConfig = {
   items: [
     { label: 'Tổng quan', to: '/provider', end: true },
     { label: 'Sản phẩm & gói', to: '/provider/catalog' },
+    { label: 'Khuyến mãi', to: '/provider/promotions' },
+    { label: 'Thống kê', to: '/provider/statistics' },
     { label: 'Bản quyền', to: '/provider/licenses' },
     { label: 'Tích hợp', to: '/provider/integration' },
     { label: 'Thanh toán & đối soát', to: '/provider/operations' },
@@ -60,6 +64,8 @@ export const systemShell: RoleShellConfig = {
     { label: 'Người dùng', to: '/system/console?view=users' },
     { label: 'Thanh toán', to: '/system/console?view=payments' },
     { label: 'Blockchain', to: '/system/console?view=blockchain' },
+    { label: 'Khuyến mãi', to: '/system/console/promotions' },
+    { label: 'Thống kê', to: '/system/console/statistics' },
     { label: 'Duyệt tài liệu', to: '/system/console/knowledge' },
   ],
 };
@@ -81,6 +87,8 @@ function navIconForPath(to: string): ReactNode {
   if (to === '/provider/integration') return <ApiOutlined aria-hidden="true" />;
   if (to === '/provider/operations' || to === '/support/payments' || to === '/system/console?view=payments') return <CreditCardOutlined aria-hidden="true" />;
   if (to === '/provider/knowledge' || to === '/system/console/knowledge') return <FileTextOutlined aria-hidden="true" />;
+  if (to === '/provider/promotions' || to === '/system/console/promotions') return <TagOutlined aria-hidden="true" />;
+  if (to === '/provider/statistics' || to === '/system/console/statistics') return <BarChartOutlined aria-hidden="true" />;
   if (to === '/support') return <InboxOutlined aria-hidden="true" />;
   if (to === '/support?view=active') return <ClockCircleOutlined aria-hidden="true" />;
   if (to === '/support?view=resolved') return <CheckCircleOutlined aria-hidden="true" />;

@@ -175,10 +175,10 @@ describe('identity security flow', () => {
       sendProviderInvitation: async () => { throw new Error('Mail provider unavailable'); },
     });
     await expect(unavailable.inviteProvider(admin, input)).rejects.toMatchObject({ response: { code: 'INVITATION_EMAIL_FAILED' } });
-    expect((await repository.listProviderInvitations()).find((item) => item.email === input.email)).toMatchObject({ status: 'PENDING', sentAt: null });
+    expect((await repository.listProviderInvitations()).items.find((item) => item.email === input.email)).toMatchObject({ status: 'PENDING', sentAt: null });
     expect(await repository.findByEmail(input.email)).toBeNull();
     await service.inviteProvider(admin, input);
-    expect((await repository.listProviderInvitations()).find((item) => item.email === input.email)?.sentAt).not.toBeNull();
+    expect((await repository.listProviderInvitations()).items.find((item) => item.email === input.email)?.sentAt).not.toBeNull();
     await expect(service.acceptProviderInvitation(invitationToken, password, profile)).resolves.toMatchObject({ role: 'PROVIDER_ADMIN' });
   });
 

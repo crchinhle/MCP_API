@@ -1,4 +1,5 @@
 import type { Pool } from 'pg';
+import { withTransaction } from '../../../platform/database/with-transaction.js';
 import type { EncryptedLicenseSecret } from './license-secret-codec.js';
 
 export interface ProviderIntegrationRow {
@@ -34,9 +35,7 @@ export class ProviderIntegrationRepository {
     secret: EncryptedLicenseSecret | null,
     expectedVersion: number,
   ) {
-    const client = await this.pool.connect();
-    try {
-      await client.query('BEGIN');
+    return withTransaction(this.pool, async (client) => {
       const values = [
         providerId,
         url,
@@ -69,14 +68,8 @@ export class ProviderIntegrationRepository {
         AND status IN ('PENDING','RETRY_WAIT','SENDING')`,
           [providerId, row.config_version],
         );
-      await client.query('COMMIT');
       return row ?? null;
-    } catch (error) {
-      await client.query('ROLLBACK');
-      throw error;
-    } finally {
-      client.release();
-    }
+    });
   }
   async verify(providerId: string, version: number): Promise<boolean> {
     return (

@@ -18,6 +18,19 @@ interface StoredEnvelope {
   licenseId: string;
 }
 
+function envelopeKey(commandId: string): string {
+  return `activation-envelope:${commandId}`;
+}
+
+export async function existingActivationEnvelopes(
+  redis: Pick<Redis, 'mget'>,
+  commandIds: string[],
+): Promise<Set<string>> {
+  if (!commandIds.length) return new Set();
+  const values = await redis.mget(...commandIds.map(envelopeKey));
+  return new Set(commandIds.filter((_, index) => typeof values[index] === 'string'));
+}
+
 export class RedisActivationEnvelope implements ActivationEnvelopePort {
   private readonly key: Buffer;
 
@@ -54,7 +67,7 @@ export class RedisActivationEnvelope implements ActivationEnvelopePort {
       licenseId: data.licenseId,
     };
     await this.redis.set(
-      this.keyName(data.commandId),
+      envelopeKey(data.commandId),
       JSON.stringify(stored),
       'EX',
       ttlSeconds,
@@ -62,22 +75,22 @@ export class RedisActivationEnvelope implements ActivationEnvelopePort {
   }
 
   async exists(commandId: string): Promise<boolean> {
-    return (await this.redis.get(this.keyName(commandId))) !== null;
+    return (await this.redis.get(envelopeKey(commandId))) !== null;
   }
 
-  async remainingTtl(commandId: string): Promise<number> { return this.redis.ttl(this.keyName(commandId)); }
+  async remainingTtl(commandId: string): Promise<number> { return this.redis.ttl(envelopeKey(commandId)); }
 
   async consume(commandId: string): Promise<ActivationEnvelopeData | null> {
     const raw = await this.redis.eval(
       "local v=redis.call('GET',KEYS[1]); if v then redis.call('DEL',KEYS[1]); end; return v",
       1,
-      this.keyName(commandId),
+      envelopeKey(commandId),
     );
     return typeof raw === 'string' ? this.decrypt(commandId, raw) : null;
   }
 
   async read(commandId: string): Promise<ActivationEnvelopeData | null> {
-    const raw = await this.redis.get(this.keyName(commandId));
+    const raw = await this.redis.get(envelopeKey(commandId));
     return raw === null ? null : this.decrypt(commandId, raw);
   }
 
@@ -112,9 +125,5 @@ export class RedisActivationEnvelope implements ActivationEnvelopePort {
       `${data.commandId}:${data.licenseId}:${data.keyVersion}:${data.commitment}`,
       'utf8',
     );
-  }
-
-  private keyName(commandId: string): string {
-    return `activation-envelope:${commandId}`;
   }
 }

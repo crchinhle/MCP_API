@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { ConflictException, ForbiddenException, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { Pool } from 'pg';
-import { findChainRpcError } from '../../../platform/blockchain/viem-rpc-transport.js';
+import { chainRpcDeadline, findChainRpcError } from '../../../platform/blockchain/viem-rpc-transport.js';
 import { historicalNonceSchemaMissing } from '../../../platform/observability/error-diagnostics.js';
 import type { AuthPrincipal } from '../../identity-access/identity.types.js';
 import { ChainCommandService } from './chain-command.service.js';
@@ -9,8 +9,12 @@ import type { ReconciliationIndexer } from './rpc-chain-indexer.service.js';
 import type { ChainEventRepository } from '../infrastructure/chain-event.repository.js';
 
 const MAX_RECONCILIATION_STEPS = 25;
+const AUTOMATIC_BATCH_SIZE = 100;
+const AUTOMATIC_BUDGET_MS = 20_000;
 
 export class BlockchainReconciliationService {
+  private nextAutomaticPhase = 0;
+
   constructor(
     private readonly pool: Pool,
     private readonly commands: ChainCommandService,
@@ -33,7 +37,10 @@ export class BlockchainReconciliationService {
     if (actor.role !== 'SYSTEM_ADMIN' && actor.role !== 'SUPPORT_STAFF') {
       throw new ForbiddenException();
     }
-    return this.withHttpErrors(() => this.reconcile(`operations:${randomUUID()}`));
+    return this.withHttpErrors(async () => ({
+      ...await this.reconcile(`operations:${randomUUID()}`),
+      health: await this.readHealth(),
+    }));
   }
 
   listCommands(actor: AuthPrincipal, page: number, pageSize: number, licenseId?: string) {
@@ -88,8 +95,8 @@ export class BlockchainReconciliationService {
   }
 
   private async reconcileCommandOnChain(commandId: string) {
-    const { licenseId, transactionHash, registry, receipt } = await this.commands.reconcileCommandReceipt(commandId, async (target, client) => {
-      const indexer = await this.indexer.registry(target, client);
+    const { licenseId, transactionHash, registry, receipt } = await this.commands.reconcileCommandReceipt(commandId, async (target) => {
+      const indexer = await this.indexer.registry(target);
       if (!indexer) {
         throw new ConflictException({
           code: 'CHAIN_COMMAND_REGISTRY_UNSUPPORTED', message: 'The command registry is not configured.',
@@ -125,8 +132,8 @@ export class BlockchainReconciliationService {
     }
   }
 
-  runAutomatic(workerId: string) {
-    return this.reconcile(workerId);
+  runAutomatic(workerId: string, deadline = AbortSignal.timeout(AUTOMATIC_BUDGET_MS)) {
+    return chainRpcDeadline.run(deadline, () => this.reconcile(workerId, deadline));
   }
 
   async recoverDeadLetter(
@@ -155,44 +162,65 @@ export class BlockchainReconciliationService {
     }
   }
 
-  private async reconcile(workerId: string) {
+  private async reconcile(workerId: string, deadline?: AbortSignal) {
     const reconciledCommandIds: string[] = [];
     let indexedEvents = 0;
-    for (let index = 0; index < MAX_RECONCILIATION_STEPS; index += 1) {
-      const commandId = await this.commands.reconcileUnknown(workerId);
-      if (!commandId) break;
-      reconciledCommandIds.push(commandId);
+    let repaired: Awaited<ReturnType<BlockchainReconciliationService['repairProjections']>> | undefined;
+    const phases = [
+      () => this.reconcileCommands(() => this.commands.reconcileUnknown(workerId, async (command, receipt) => {
+        const registry = await this.indexer.registry(command);
+        await registry?.indexCommand(command.commandId, receipt.transactionHash, receipt.blockNumber);
+      }), reconciledCommandIds, deadline),
+      () => this.reconcileCommands(() => this.commands.reconcileReceipt(workerId), reconciledCommandIds, deadline),
+      async () => {
+        for (let index = 0; index < MAX_RECONCILIATION_STEPS && !deadline?.aborted; index += 1) {
+          const count = await this.indexer.poll(workerId);
+          if (count === null) break;
+          indexedEvents += count;
+        }
+      },
+      async () => { repaired = await this.repairProjections(deadline); },
+    ];
+    // Give every phase a turn at the start of a tick when another phase keeps exhausting the budget.
+    const start = deadline ? this.nextAutomaticPhase : 0;
+    if (deadline) this.nextAutomaticPhase = (start + 1) % phases.length;
+    for (let offset = 0; offset < phases.length; offset++) {
+      deadline?.throwIfAborted();
+      await phases[(start + offset) % phases.length]!();
     }
-    for (let index = 0; index < MAX_RECONCILIATION_STEPS; index += 1) {
-      const commandId = await this.commands.reconcileReceipt(workerId);
-      if (!commandId) break;
-      reconciledCommandIds.push(commandId);
-    }
-    for (let index = 0; index < MAX_RECONCILIATION_STEPS; index += 1) {
-      const count = await this.indexer.poll(workerId);
-      if (count === null) break;
-      indexedEvents += count;
-    }
-    const canonicalTime = await this.indexer.canonicalTime();
-    const { expiredLicenseIds: repairedExpiries, ...projection } =
-      await this.projections.reconcileCanonicalProjections(undefined, undefined, undefined, canonicalTime);
-    const expiredLicenseIds = [...repairedExpiries, ...await this.projections.deriveExpiredFromCanonicalChain(canonicalTime)];
-    const health = await this.readHealth();
-    const processed =
-      reconciledCommandIds.length > 0 ||
-      indexedEvents > 0 ||
-      projection.commandRepairs > 0 ||
-      projection.licenseRepairs > 0 ||
-      expiredLicenseIds.length > 0;
+    const { canonicalTime, expiredLicenseIds, projection } = repaired!;
     return {
-      health,
       indexedEvents,
       canonicalTime: canonicalTime.toISOString(),
       expiredLicenseIds,
-      processed,
+      processed: reconciledCommandIds.length > 0 || indexedEvents > 0 || projection.commandRepairs > 0 ||
+        projection.licenseRepairs > 0 || expiredLicenseIds.length > 0,
       projection,
       reconciledCommandIds,
     };
+  }
+
+  private async reconcileCommands(
+    reconcileOne: () => Promise<string | null>, ids: string[], deadline?: AbortSignal,
+  ) {
+    for (let index = 0; index < MAX_RECONCILIATION_STEPS && !deadline?.aborted; index += 1) {
+      const commandId = await reconcileOne();
+      if (!commandId) break;
+      ids.push(commandId);
+    }
+  }
+
+  private async repairProjections(deadline?: AbortSignal) {
+    deadline?.throwIfAborted();
+    const canonicalTime = await this.indexer.canonicalTime();
+    deadline?.throwIfAborted();
+    const { expiredLicenseIds: repairedExpiries, ...projection } = deadline
+      ? await this.projections.reconcileCanonicalProjections(AUTOMATIC_BATCH_SIZE, undefined, undefined, canonicalTime, true)
+      : await this.projections.reconcileCanonicalProjections(undefined, undefined, undefined, canonicalTime);
+    const derivedExpiries = deadline
+      ? (deadline.aborted ? [] : await this.projections.deriveExpiredFromCanonicalChain(canonicalTime, undefined, AUTOMATIC_BATCH_SIZE))
+      : await this.projections.deriveExpiredFromCanonicalChain(canonicalTime);
+    return { canonicalTime, expiredLicenseIds: [...repairedExpiries, ...derivedExpiries], projection };
   }
 
   private async readHealth() {

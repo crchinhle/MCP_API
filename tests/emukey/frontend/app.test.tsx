@@ -30,8 +30,8 @@ describe('Emukey public web screens', () => {
     vi.mocked(fetch).mockImplementation(async (input, init) => { await pending; return original(input, init); });
     try {
       render(<App initialEntries={[path]} />);
+      expect(await screen.findByRole('status', { name: 'Đang tải tổng quan tài khoản' })).toBeTruthy();
       expect(screen.queryByRole('heading', { name: heading })).toBeNull();
-      expect(screen.getByRole('status', { name: 'Đang tải tổng quan tài khoản' })).toBeTruthy();
       await act(async () => { release(); });
       expect(await screen.findByRole('heading', { name: heading })).toBeTruthy();
       expect(screen.queryByRole('status', { name: 'Đang tải tổng quan tài khoản' })).toBeNull();
@@ -48,7 +48,7 @@ describe('Emukey public web screens', () => {
     vi.mocked(fetch).mockImplementation(async (input, init) => { await pending; return original(input, init); });
     try {
       render(<App initialEntries={['/system/console']} />);
-      expect(screen.getByRole('heading', { name: 'Tổng quan hệ thống' })).toBeTruthy();
+      expect(await screen.findByRole('heading', { name: 'Tổng quan hệ thống' })).toBeTruthy();
       expect(screen.getByRole('status', { name: 'Đang tải tổng tài khoản' })).toBeTruthy();
       expect(screen.queryByRole('region', { name: 'Sức khỏe hệ thống' })).toBeNull();
       const work = screen.getByRole('region', { name: 'Công việc cần xử lý' });
@@ -66,7 +66,7 @@ describe('Emukey public web screens', () => {
     vi.mocked(fetch).mockImplementation(async (input, init) => { await pending; return original(input, init); });
     try {
       render(<App initialEntries={['/provider']} />);
-      expect(screen.getByRole('heading', { name: 'Tổng quan nhà cung cấp' })).toBeTruthy();
+      expect(await screen.findByRole('heading', { name: 'Tổng quan nhà cung cấp' })).toBeTruthy();
       const metrics = screen.getByRole('region', { name: 'Chỉ số hoạt động' });
       expect(metrics.querySelectorAll('.ant-skeleton').length).toBe(4);
       expect(metrics.textContent).not.toMatch(/\b0\b/);
@@ -127,16 +127,16 @@ describe('Emukey public web screens', () => {
     }
   });
 
-  it('provides public guides without requiring login to read them', () => {
+  it('provides public guides without requiring login to read them', async () => {
     render(<App initialEntries={['/help']} />);
-    expect(screen.getByRole('heading', { name: 'Trung tâm hướng dẫn' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Trung tâm hướng dẫn' })).toBeTruthy();
     expect(screen.getByPlaceholderText('Tìm tài liệu hướng dẫn...')).toBeTruthy();
     expect(screen.queryByText('Demo')).toBeNull();
   });
 
   it('prefills the reset token and confirms successful password reset', async () => {
     render(<App initialEntries={['/auth?mode=reset&token=reset-token-example']} />);
-    expect(screen.getByLabelText('Mã đặt lại mật khẩu')).toHaveProperty('value', 'reset-token-example');
+    expect(await screen.findByLabelText('Mã đặt lại mật khẩu')).toHaveProperty('value', 'reset-token-example');
     fireEvent.change(screen.getByLabelText('Mật khẩu mới'), { target: { value: 'SecurePassword@123' } });
     fireEvent.change(screen.getByLabelText('Xác nhận mật khẩu mới'), { target: { value: 'SecurePassword@123' } });
     fireEvent.click(screen.getByRole('button', { name: 'Đặt lại mật khẩu' }));

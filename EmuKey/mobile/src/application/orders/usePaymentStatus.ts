@@ -18,6 +18,7 @@ import type {
 import { clearCheckoutIntent } from '../../infrastructure/checkout-intent';
 import { useCustomerSession } from '../auth/useCustomerSession';
 import { providerHandoffLabel, providerLicenseReady } from '../licenses/licensePresentation';
+import { markFocusRefreshStale } from '../navigation/useSafeFocusRefresh';
 import { matchesPaymentReturn } from './sepayHelpers';
 
 const POLL_INTERVAL_MS = 5_000;
@@ -40,10 +41,14 @@ export function usePaymentStatus(orderId: string, activeScreen = true) {
   const generationRef = useRef(0);
   const nextRefresh = useRef(0);
   const appliedRefresh = useRef(0);
+  const inFlightRef = useRef(false);
+  const inFlightIdRef = useRef<number | null>(null);
 
   const refresh = useCallback(async () => {
     const gen = generationRef.current;
     const refreshId = ++nextRefresh.current;
+    inFlightRef.current = true;
+    inFlightIdRef.current = refreshId;
     const canApply = () =>
       gen === generationRef.current && refreshId > appliedRefresh.current;
     try {
@@ -54,7 +59,7 @@ export function usePaymentStatus(orderId: string, activeScreen = true) {
         value.orderStatus === 'WAITING_PAYMENT'
           ? await Promise.all([
               getPaymentRetryDecision(value.id),
-              listPaymentHistory().catch(() => [] as PaymentHistoryDto[]),
+              listPaymentHistory({ orderId: value.id }).catch(() => [] as PaymentHistoryDto[]),
             ])
           : [null, [] as PaymentHistoryDto[]];
       if (!canApply()) return;
@@ -111,13 +116,12 @@ export function usePaymentStatus(orderId: string, activeScreen = true) {
         value.orderStatus === 'EXPIRED'
       ) {
         void clearCheckoutIntent(user?.id, value.id);
+        markFocusRefreshStale();
       }
       appliedRefresh.current = refreshId;
       setOrder(value);
       setDecision(nextDecision);
-      setPaymentHistory(
-        historyRows.filter((item) => item.orderId === value.id),
-      );
+      setPaymentHistory(historyRows);
       setLicense(loadedLicense);
       setLicenseReady(ready);
       setLicenseProgress(progress);
@@ -128,6 +132,10 @@ export function usePaymentStatus(orderId: string, activeScreen = true) {
       setDecision(null);
       setError('Không thể cập nhật trạng thái đơn hàng.');
     } finally {
+      if (inFlightIdRef.current === refreshId) {
+        inFlightRef.current = false;
+        inFlightIdRef.current = null;
+      }
       if (gen === generationRef.current && refreshId === appliedRefresh.current) {
         setLoading(false);
       }
@@ -173,27 +181,32 @@ export function usePaymentStatus(orderId: string, activeScreen = true) {
     (order?.orderStatus === 'PAYMENT_ACCEPTED' && licenseReady);
 
   useEffect(() => {
-    const invalidateRefresh = () => {
-      generationRef.current += 1;
-    };
+    generationRef.current += 1;
     setLoading(true);
     void refresh();
-    if (!activeScreen || isTerminal) return invalidateRefresh;
+    return () => {
+      generationRef.current += 1;
+    };
+  }, [orderId, refresh]);
+
+  useEffect(() => {
+    if (!activeScreen || Boolean(checkout) || isTerminal) return undefined;
 
     const timer = setInterval(() => {
-      if (AppState.currentState !== 'background') {
+      if (AppState.currentState !== 'background' && !inFlightRef.current) {
         void refresh();
       }
     }, POLL_INTERVAL_MS);
     const foreground = AppState.addEventListener('change', (state) => {
-      if (state === 'active') void refresh();
+      if (state === 'active' && !inFlightRef.current) {
+        void refresh();
+      }
     });
     return () => {
-      invalidateRefresh();
       clearInterval(timer);
       foreground?.remove?.();
     };
-  }, [activeScreen, isTerminal, orderId, refresh]);
+  }, [activeScreen, checkout, isTerminal, orderId, refresh]);
 
   const openCheckout = useCallback(async (): Promise<MobileCheckoutSession | null> => {
     if (busy) return null;

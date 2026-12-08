@@ -4,19 +4,24 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
-  HttpException,
-  HttpStatus,
   Injectable,
   NotFoundException,
   ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
 import * as argon2 from 'argon2';
-import { jwtVerify, SignJWT } from 'jose';
+import type { Redis } from 'ioredis';
+import { errors as joseErrors, jwtVerify, SignJWT } from 'jose';
+
+import type { Pagination } from '../../platform/http/cursor-pagination.js';
+import { enforceFixedWindowRateLimit } from '../../platform/redis/fixed-window-rate-limit.js';
+import { Argon2Admission } from '../../platform/security/argon2-admission.js';
 
 import type {
   AuthPrincipal,
   IdentityUser,
+  PrincipalState,
+  PublicIdentityUser,
   UserState,
   ProviderInvitation,
   ProviderInvitationInput,
@@ -26,25 +31,28 @@ import type {
 
 export interface PasswordRepository {
   createProviderInvitation(actor: AuthPrincipal, input: ProviderInvitationInput, tokenHash: string): Promise<ProviderInvitation>;
-  listProviderInvitations(): Promise<ProviderInvitation[]>;
+  listProviderInvitations(pagination: Pagination): Promise<{ items: ProviderInvitation[]; nextCursor: string | null }>;
   markProviderInvitationSent(id: string, tokenHash: string): Promise<boolean>;
-  acceptProviderInvitation(tokenHash: string, passwordHash: string, profile: ProviderOnboardingInput & { providerChainNamespace: string }): Promise<IdentityUser | null>;
+  acceptProviderInvitation(tokenHash: string, passwordHash: string, profile: ProviderOnboardingInput & { providerChainNamespace: string }): Promise<PublicIdentityUser | null>;
   findPendingProviderInvitation(tokenHash: string): Promise<ProviderInvitationPreview | null>;
-  activateCustomer(id: string): Promise<IdentityUser | null>;
+  activateCustomer(id: string): Promise<PublicIdentityUser | null>;
   bumpSessionVersion(id: string): Promise<void>;
   changeStateByAdmin(
     targetId: string,
     status: UserState,
-  ): Promise<IdentityUser>;
+  ): Promise<PublicIdentityUser>;
   createCustomer(input: {
     customerType: 'BUSINESS' | 'INDIVIDUAL' | 'STUDENT';
     displayName: string;
     email: string;
     passwordHash: string;
-  }): Promise<IdentityUser | null>;
-  findByEmail(email: string): Promise<IdentityUser | null>;
-  findById(id: string): Promise<IdentityUser | null>;
-  listUsers(query?: string): Promise<IdentityUser[]>;
+  }): Promise<PublicIdentityUser | null>;
+  findByEmail(email: string): Promise<PublicIdentityUser | null>;
+  findById(id: string): Promise<PublicIdentityUser | null>;
+  findByEmailForLogin(email: string): Promise<IdentityUser | null>;
+  findPasswordHash(id: string): Promise<string | null>;
+  findPrincipal(id: string): Promise<PrincipalState | null>;
+  listUsers(query: string | undefined, pagination: Pagination): Promise<{ items: PublicIdentityUser[]; nextCursor: string | null }>;
   recordFailedLogin(
     email: string,
     threshold: number,
@@ -56,19 +64,12 @@ export interface PasswordRepository {
   updateProfile(
     id: string,
     fields: Record<string, string | null>,
-  ): Promise<IdentityUser | null>;
+  ): Promise<PublicIdentityUser | null>;
 }
 
-export interface IdentityRedis {
+export interface IdentityRedis extends Pick<Redis, 'eval'> {
   del(key: string): Promise<number>;
-  eval(
-    script: string,
-    numKeys: number,
-    ...args: (number | string)[]
-  ): Promise<unknown>;
-  expire(key: string, ttl: number): Promise<number>;
   get(key: string): Promise<string | null>;
-  incr(key: string): Promise<number>;
   set(key: string, value: string, mode: 'EX', ttl: number): Promise<unknown>;
 }
 
@@ -104,6 +105,7 @@ export class IdentityService {
     private readonly secret: Uint8Array,
     private readonly delivery: IdentityTokenDelivery,
     private readonly accessTtl = 900,
+    private readonly argon2Admission = new Argon2Admission(),
   ) {
     if (!delivery) throw new Error('IDENTITY_TOKEN_DELIVERY_REQUIRED');
   }
@@ -138,14 +140,7 @@ export class IdentityService {
 
   private async rateLimit(scope: string, subject: string, limit: number): Promise<void> {
     const key = `rate:${scope}:${this.digest(subject.toLowerCase())}`;
-    const count = await this.redis.incr(key);
-    if (count === 1) await this.redis.expire(key, LOGIN_RATE_WINDOW);
-    if (count > limit) {
-      throw new HttpException(
-        { code: 'RATE_LIMITED', message: 'Too many requests.' },
-        HttpStatus.TOO_MANY_REQUESTS,
-      );
-    }
+    await enforceFixedWindowRateLimit(this.redis, key, limit, LOGIN_RATE_WINDOW);
   }
 
   async inviteProvider(actor: AuthPrincipal, input: ProviderInvitationInput) {
@@ -170,9 +165,9 @@ export class IdentityService {
     return { ...invitation, sentAt: new Date().toISOString() };
   }
 
-  listProviderInvitations(actor: AuthPrincipal) {
+  listProviderInvitations(actor: AuthPrincipal, pagination: Pagination) {
     this.requireSystemAdmin(actor);
-    return this.repo.listProviderInvitations();
+    return this.repo.listProviderInvitations(pagination);
   }
 
   async inspectProviderInvitation(token: string, requester = 'internal') {
@@ -190,7 +185,7 @@ export class IdentityService {
     await this.rateLimit('provider-invitation-accept', requester, LOGIN_LIMIT);
     const tokenHash = this.digest(token);
     if (!(await this.repo.findPendingProviderInvitation(tokenHash))) throw this.invalidInvitation();
-    const passwordHash = await argon2.hash(password);
+    const passwordHash = await this.argon2Admission.run(() => argon2.hash(password));
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
         const user = await this.repo.acceptProviderInvitation(tokenHash, passwordHash, {
@@ -230,7 +225,7 @@ export class IdentityService {
       customerType: input.customerType,
       displayName: input.displayName,
       email,
-      passwordHash: await argon2.hash(input.password),
+      passwordHash: await this.argon2Admission.run(() => argon2.hash(input.password)),
     });
     if (!user) {
       throw new ConflictException({
@@ -325,21 +320,20 @@ export class IdentityService {
 
   async resetPassword(token: string, password: string): Promise<void> {
     await this.rateLimit('password-reset', token, RESET_LIMIT);
-    const id = await this.consume('reset', token);
-    if (!id) {
-      throw new BadRequestException({
-        code: 'INVALID_OR_EXPIRED_TOKEN',
-        message: 'Reset token is invalid or expired.',
-      });
-    }
-    const user = await this.repo.findById(id);
-    if (!user || user.role !== 'CUSTOMER' || user.status === 'DISABLED') {
-      throw new BadRequestException({
-        code: 'INVALID_OR_EXPIRED_TOKEN',
-        message: 'Reset token is invalid or expired.',
-      });
-    }
-    await this.repo.updatePassword(id, await argon2.hash(password));
+    const id = await this.redis.get(`reset:${this.digest(token)}`);
+    const user = id ? await this.repo.findById(id) : null;
+    const invalidReset = () => new BadRequestException({
+      code: 'INVALID_OR_EXPIRED_TOKEN',
+      message: 'Reset token is invalid or expired.',
+    });
+    if (!user || user.role !== 'CUSTOMER' || user.status === 'DISABLED') throw invalidReset();
+
+    const passwordHash = await this.argon2Admission.run(async () => {
+      // Consume only after admission so a full queue does not invalidate a reset link.
+      if (await this.consume('reset', token) !== user.id) throw invalidReset();
+      return argon2.hash(password);
+    });
+    await this.repo.updatePassword(user.id, passwordHash);
   }
 
   async changePassword(
@@ -347,25 +341,24 @@ export class IdentityService {
     currentPassword: string,
     password: string,
   ): Promise<void> {
-    const user = await this.repo.findById(userId);
-    if (!user || !(await argon2.verify(user.passwordHash, currentPassword))) {
+    if (!(await this.verifyCurrentPassword(userId, currentPassword))) {
       throw new UnauthorizedException({
         code: 'INVALID_CREDENTIALS',
         message: 'Current password is invalid.',
       });
     }
-    await this.repo.updatePassword(userId, await argon2.hash(password));
+    await this.repo.updatePassword(userId, await this.argon2Admission.run(() => argon2.hash(password)));
   }
 
   async verifyCurrentPassword(userId: string, password: string): Promise<boolean> {
-    const user = await this.repo.findById(userId);
-    return Boolean(user && (await argon2.verify(user.passwordHash, password)));
+    const passwordHash = await this.repo.findPasswordHash(userId);
+    return passwordHash !== null && this.argon2Admission.run(() => argon2.verify(passwordHash, password));
   }
 
   async login(email: string, password: string) {
     const normalizedEmail = email.trim().toLowerCase();
     await this.rateLimit('login', normalizedEmail, LOGIN_LIMIT);
-    let user = await this.repo.findByEmail(normalizedEmail);
+    let user = await this.repo.findByEmailForLogin(normalizedEmail);
     if (
       user?.status === 'LOCKED' &&
       user.lockedUntil &&
@@ -376,7 +369,8 @@ export class IdentityService {
     if (!user || user.status !== 'ACTIVE') {
       throw this.invalidCredentials();
     }
-    if (!(await argon2.verify(user.passwordHash, password))) {
+    const { passwordHash } = user;
+    if (!(await this.argon2Admission.run(() => argon2.verify(passwordHash, password)))) {
       await this.repo.recordFailedLogin(
         normalizedEmail,
         LOGIN_LOCK_THRESHOLD,
@@ -389,7 +383,7 @@ export class IdentityService {
   }
 
   private async prepareSession(
-    user: IdentityUser,
+    user: PublicIdentityUser,
     familyId: string,
     refreshToken = randomBytes(32).toString('base64url'),
   ) {
@@ -410,7 +404,7 @@ export class IdentityService {
     return { session, credentials: { accessToken, refreshToken, user: this.publicUser(user) } };
   }
 
-  async issue(user: IdentityUser, familyId: string = randomUUID()) {
+  async issue(user: PublicIdentityUser, familyId: string = randomUUID()) {
     const { session, credentials } = await this.prepareSession(user, familyId);
     await this.redis.set(
       `refresh:${this.digest(credentials.refreshToken)}`,
@@ -527,27 +521,26 @@ export class IdentityService {
   }
 
   async authenticate(token: string): Promise<AuthPrincipal> {
+    const unauthorized = () => new UnauthorizedException({
+      code: 'UNAUTHORIZED', message: 'Authentication is required.',
+    });
+    const unavailable = () => new ServiceUnavailableException({
+      code: 'AUTHENTICATION_UNAVAILABLE', message: 'Authentication is temporarily unavailable.',
+    });
+    let claims;
     try {
-      const result = await jwtVerify(token, this.secret);
-      const user = await this.repo.findById(String(result.payload.sub));
-      if (
-        !user ||
-        user.status !== 'ACTIVE' ||
-        user.sessionVersion !== result.payload.sessionVersion
-      ) {
-        throw new Error('INVALID_SESSION');
-      }
-      return {
-        role: user.role,
-        sessionVersion: user.sessionVersion,
-        sub: user.id,
-      };
-    } catch {
-      throw new UnauthorizedException({
-        code: 'UNAUTHORIZED',
-        message: 'Authentication is required.',
-      });
+      claims = (await jwtVerify(token, this.secret)).payload;
+    } catch (error) {
+      if (error instanceof joseErrors.JOSEError) throw unauthorized();
+      throw unavailable();
     }
+    const { sub, sessionVersion } = claims;
+    if (!sub || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(sub) || !Number.isInteger(sessionVersion)) {
+      throw unauthorized();
+    }
+    const user = await this.repo.findPrincipal(sub).catch(() => { throw unavailable(); });
+    if (!user || user.status !== 'ACTIVE' || user.sessionVersion !== sessionVersion) throw unauthorized();
+    return { role: user.role, sessionVersion: user.sessionVersion, sub: user.id };
   }
 
   async profile(id: string) {
@@ -561,8 +554,9 @@ export class IdentityService {
     return this.publicUser(user);
   }
 
-  async listUsers(query?: string) {
-    return (await this.repo.listUsers(query)).map((user) => this.publicUser(user));
+  async listUsers(query: string | undefined, pagination: Pagination) {
+    const { items, nextCursor } = await this.repo.listUsers(query, pagination);
+    return { items: items.map((user) => this.publicUser(user)), nextCursor };
   }
 
   async updateProfile(
@@ -627,7 +621,7 @@ export class IdentityService {
     }
   }
 
-  publicUser(user: IdentityUser) {
+  publicUser(user: PublicIdentityUser) {
     return {
       address: user.address,
       customerType: user.customerType,

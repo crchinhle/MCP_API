@@ -22,7 +22,9 @@ import { createProviderLicenseServer } from '../../../../../tooling/emukey/fixtu
 import { createProviderLicenseReceiver } from '../../../../../EmuKey/backend/provider-demo/receiver.mjs';
 import { prepareDemoSettings, configureDemoIntegrations } from '../../../../../EmuKey/backend/provider-demo/check-integrations.mjs';
 import { createHash, randomUUID, randomBytes } from 'node:crypto';
+import { privateKeyToAccount } from 'viem/accounts';
 import { LicensingRepository } from '../../../../../EmuKey/backend/src/modules/licensing/infrastructure/licensing.repository.js';
+import { LicensingService } from '../../../../../EmuKey/backend/src/modules/licensing/licensing.service.js';
 import { activationCommitment } from '../../../../../EmuKey/backend/src/platform/crypto/license-crypto.js';
 import type {ChainEventType} from '../../../../../EmuKey/backend/src/modules/blockchain/infrastructure/chain-event.repository.js';
 import { LicenseQueryService } from '../../../../../EmuKey/backend/src/modules/blockchain/application/license-query.service.js';
@@ -538,7 +540,23 @@ describe('durable provider handoff storage', () => {
       const licensing=new LicensingRepository(pool,handoff);
       const nextKey=`0x${randomBytes(32).toString('hex')}` as const;
       const rotation=await licensing.createRotationCommand(customer.sub,issued.licenseId!,activationCommitment(nextKey),2,chain,nextKey);
-      await confirm(rotation.commandId,'KEY_ROTATED');
+      const challenge = 'emukey:test-activation-during-rotation';
+      const deviceAccount = privateKeyToAccount(`0x${'22'.repeat(32)}`);
+      const activation = new LicensingService(licensing, projections, envelopes, {
+        get: async () => challenge,
+        eval: async () => {
+          // The signature has been checked. Commit the rotation before device admission.
+          await confirm(rotation.commandId, 'KEY_ROTATED');
+          return 1;
+        },
+      } as never, new TextEncoder().encode('test-secret'), chain);
+      await expect(activation.activate(null, {
+        activationKey: key.secret,
+        challenge,
+        devicePublicKey: deviceAccount.address,
+        deviceRef: 'stale-proof',
+        proof: await deviceAccount.signMessage({ message: challenge }),
+      })).rejects.toMatchObject({ status: 409, response: { code: 'INVALID_KEY_VERSION' } });
       await expect(handoff.readCustomerKey(customer.sub,issued.licenseId!)).rejects.toBeDefined();
       await handoff.runOne();
       expect((await handoff.readCustomerKey(customer.sub,issued.licenseId!)).secret).toBe(nextKey);
@@ -592,7 +610,20 @@ describe('durable provider handoff storage', () => {
       expect(concurrent.filter(Boolean)).toHaveLength(1);
       await repo.transaction((tx)=>handoff.publish(tx,issued.licenseId!,'TRUST_CHANGED'));
       const supersededLease=await repo.claim();
-      await repo.transaction((tx)=>handoff.publish(tx,issued.licenseId!,'TRUST_CHANGED'));
+      const configWriter = await pool.connect();
+      try {
+        await repo.transaction(async (publisher) => {
+          await handoff.publish(publisher, issued.licenseId!, 'TRUST_CHANGED');
+          await configWriter.query('BEGIN');
+          await expect(configWriter.query(
+            'SELECT id FROM provider_integrations WHERE provider_user_id=$1 FOR NO KEY UPDATE NOWAIT',
+            [providerId],
+          )).rejects.toMatchObject({ code: '55P03' });
+        });
+      } finally {
+        await configWriter.query('ROLLBACK');
+        configWriter.release();
+      }
       expect(await repo.complete(supersededLease!,'outdated-revision-receipt')).toBe(false);
       expect((await pool.query('SELECT status FROM provider_license_deliveries WHERE id=$1',[supersededLease!.id])).rows[0].status).toBe('SUPERSEDED');
       const pending=(await repo.list(providerId))[0];
@@ -602,7 +633,17 @@ describe('durable provider handoff storage', () => {
       expect((await repo.list(providerId))[0]).toMatchObject({status:'FAILED',lastErrorCode:'PROVIDER_CONFIG_CHANGED'});
       expect(await repo.retry(String(pending.id),providerId,'Configuration change',providerId)).toBe(false);
       await integration.test(providerId);await integration.state(providerId,2,true);
-      expect(await repo.retry(String(pending.id),providerId,'Configuration checked',providerId)).toBe(true);
+      for (const status of ['PENDING', 'RETRY_WAIT']) {
+        // Recreate an old-version row left behind by the original publication race.
+        await pool.query(
+          'UPDATE provider_license_deliveries SET status=$2, config_version=1 WHERE id=$1',
+          [pending.id, status],
+        );
+        expect(await repo.claim()).toBeNull();
+        await repo.reconcileQueue();
+        expect((await repo.list(providerId))[0]).toMatchObject({status:'FAILED',lastErrorCode:'PROVIDER_CONFIG_CHANGED'});
+        expect(await repo.retry(String(pending.id),providerId,'Configuration checked',providerId)).toBe(true);
+      }
       await handoff.runOne();
       expect((await pool.query('SELECT last_retry_reason,retried_by FROM provider_license_deliveries WHERE id=$1',[pending.id])).rows[0]).toMatchObject({last_retry_reason:'Configuration checked',retried_by:providerId});
       const staleDeliveryId=randomUUID();
@@ -614,7 +655,48 @@ describe('durable provider handoff storage', () => {
       const exhausted=await repo.claim();
       await pool.query("UPDATE provider_license_deliveries SET attempt_count=8,lease_expires_at=now()-interval '1 second' WHERE id=$1",[exhausted!.id]);
       expect(await repo.claim()).toBeNull();
+      expect((await repo.list(providerId))[0]).toMatchObject({status:'SENDING'});
+      await repo.reconcileQueue();
       expect((await repo.list(providerId))[0]).toMatchObject({status:'FAILED',lastErrorCode:'PROVIDER_LEASE_EXHAUSTED'});
+
+      const { rows: queueFixtures } = await pool.query<{ id: string; revision: string }>(
+        `INSERT INTO provider_license_deliveries
+           (license_id, provider_user_id, integration_id, config_version, revision, key_version, event_type, snapshot,
+            status, attempt_count, lease_token, lease_expires_at, created_at)
+         SELECT license_id, provider_user_id, integration_id, config_version, 1000+n, key_version, event_type, snapshot,
+                'SENDING', 8, gen_random_uuid(), now()-(200-n)*interval '1 second', now()
+         FROM provider_license_deliveries CROSS JOIN generate_series(1, 102) AS series(n) WHERE id=$1
+         RETURNING id, revision`,
+        [exhausted!.id],
+      );
+      const first = queueFixtures.find(({ revision }) => revision === '1001')!;
+      const last = queueFixtures.find(({ revision }) => revision === '1102')!;
+      const leaseLocker = await pool.connect();
+      try {
+        await leaseLocker.query('BEGIN');
+        await leaseLocker.query('SELECT id FROM provider_license_deliveries WHERE id=$1 FOR UPDATE', [first.id]);
+        await repo.reconcileQueue();
+        const { rows: skipped } = await pool.query(
+          "SELECT id FROM provider_license_deliveries WHERE license_id=$1 AND status='SENDING' ORDER BY revision",
+          [issued.licenseId!],
+        );
+        expect(skipped.map(({ id }) => id)).toEqual([first.id, last.id]);
+      } finally {
+        await leaseLocker.query('ROLLBACK');
+        leaseLocker.release();
+      }
+
+      const [olderId, newerId] = [first.id, last.id].sort();
+      await pool.query(
+        `UPDATE provider_license_deliveries
+         SET status='PENDING', attempt_count=0, lease_token=NULL, lease_expires_at=NULL
+         WHERE id=$1`,
+        [newerId],
+      );
+      await pool.query('UPDATE provider_license_deliveries SET attempt_count=1 WHERE id=$1', [olderId]);
+      const claims = [await repo.claim(), await repo.claim()];
+      expect(claims.map((claim) => claim?.id)).toEqual([olderId, newerId]);
+      for (const claim of claims) await repo.fail(claim!, 'TEST_COMPLETE', null);
     } finally {await receiver.close();await providerPool.end();}
   },180000);
 

@@ -3229,8 +3229,6 @@ CREATE INDEX ix_license_devices_license_status ON license_devices (license_id, s
 CREATE INDEX ix_chain_commands_retry ON chain_commands (status, next_attempt_at, created_at)
     WHERE status IN ('PENDING', 'SUBMITTED_UNKNOWN', 'RETRYABLE_FAILED');
 CREATE INDEX ix_chain_commands_subject ON chain_commands (license_id, license_device_id, created_at DESC);
-CREATE INDEX ix_chain_commands_causal_order
-    ON chain_commands (license_id, license_command_sequence DESC);
 CREATE INDEX ix_chain_commands_basis_event
     ON chain_commands (basis_chain_event_id) WHERE basis_chain_event_id IS NOT NULL;
 -- Forward-only creation guard for every rights mutation. SUBMITTED_UNKNOWN and
@@ -3254,7 +3252,6 @@ CREATE INDEX ix_knowledge_documents_product ON knowledge_documents (product_id, 
 CREATE INDEX ix_conversations_customer ON conversations (customer_user_id, updated_at DESC);
 CREATE INDEX ix_conversations_support_queue ON conversations (status, created_at)
     WHERE status IN ('WAITING_SUPPORT', 'SUPPORT_ACTIVE');
-CREATE INDEX ix_messages_timeline ON messages (conversation_id, server_sequence);
 CREATE INDEX ix_notifications_delivery ON notification_deliveries (delivery_status, next_attempt_at, created_at)
     WHERE delivery_status IN ('PENDING', 'RETRYABLE_FAILED');
 CREATE INDEX ix_notifications_inbox ON notifications (user_id, created_at DESC) WHERE inbox_visible AND read_at IS NULL;
@@ -3392,6 +3389,252 @@ CREATE TRIGGER trg_orders_fulfillment_mode BEFORE UPDATE ON orders
 CREATE TRIGGER trg_licenses_fulfillment_mode BEFORE UPDATE ON licenses
     FOR EACH ROW EXECUTE FUNCTION guard_fulfillment_mode();
 -- emukey:handoff-ddl:end
+
+-- Read by the online index migration. Keep each statement as plain CREATE INDEX.
+-- emukey:online-indexes:begin
+CREATE INDEX ix_notification_deliveries_push_token
+    ON public.notification_deliveries (push_token_id)
+    WHERE push_token_id IS NOT NULL;
+
+CREATE INDEX ix_notifications_visible_cursor
+    ON public.notifications (user_id, created_at DESC, id DESC)
+    WHERE inbox_visible;
+
+CREATE INDEX ix_notification_deliveries_claim_fifo
+    ON public.notification_deliveries (created_at, id)
+    WHERE delivery_status IN ('PENDING', 'RETRYABLE_FAILED');
+
+CREATE INDEX ix_notifications_chain_event
+    ON public.notifications ((data->>'chainEventId'))
+    WHERE type <> 'LICENSE_STATUS_RECHECK';
+
+CREATE INDEX ix_notifications_license_reminder
+    ON public.notifications ((data->>'licenseId'))
+    WHERE type = 'LICENSE_EXPIRING';
+
+CREATE INDEX ix_chain_commands_renewal_order_sequence
+    ON public.chain_commands (order_id, license_command_sequence DESC)
+    WHERE command_type = 'RENEW_LICENSE';
+
+CREATE INDEX ix_orders_renewal_lookup
+    ON public.orders (customer_user_id, target_license_id, created_at DESC, id DESC)
+    WHERE order_type = 'RENEWAL'
+      AND order_status IN ('WAITING_SERVICE_TERMS_ACCEPTANCE', 'WAITING_PAYMENT', 'PAYMENT_ACCEPTED');
+
+CREATE INDEX ix_orders_customer_cursor
+    ON public.orders (customer_user_id, created_at DESC, id DESC);
+
+CREATE INDEX ix_orders_statistics_paid_at
+    ON public.orders (payment_accepted_at)
+    WHERE order_status = 'PAYMENT_ACCEPTED';
+
+CREATE INDEX ix_orders_statistics_provider_paid_at
+    ON public.orders (provider_user_id, payment_accepted_at)
+    WHERE order_status = 'PAYMENT_ACCEPTED';
+
+CREATE INDEX ix_orders_statistics_provider_customer_paid_at
+    ON public.orders (provider_user_id, customer_user_id, payment_accepted_at)
+    WHERE order_status = 'PAYMENT_ACCEPTED';
+
+CREATE INDEX ix_payment_transactions_history_cursor
+    ON public.payment_transactions (received_at DESC, id DESC)
+    WHERE order_id IS NOT NULL;
+
+CREATE INDEX ix_payment_transactions_review_cursor
+    ON public.payment_transactions (received_at DESC, id DESC)
+    WHERE review_status IN ('OPEN', 'RESOLVED', 'CLOSED_NO_ACTION');
+
+CREATE INDEX ix_orders_unpaid_due
+    ON public.orders (payment_due_at, id)
+    WHERE order_status IN ('WAITING_SERVICE_TERMS_ACCEPTANCE', 'WAITING_PAYMENT');
+
+CREATE INDEX ix_orders_customer_unpaid_due
+    ON public.orders (customer_user_id, payment_due_at, id)
+    WHERE order_status IN ('WAITING_SERVICE_TERMS_ACCEPTANCE', 'WAITING_PAYMENT');
+
+CREATE INDEX ix_knowledge_chunks_content_fts
+    ON public.knowledge_chunks USING gin (to_tsvector('simple', content));
+
+CREATE INDEX ix_knowledge_documents_public_cursor
+    ON public.knowledge_documents (updated_at DESC, title ASC, id ASC)
+    WHERE status = 'READY' AND is_current;
+
+CREATE INDEX ix_conversations_assignee_cursor
+    ON public.conversations (assigned_support_user_id, updated_at DESC, id DESC)
+    WHERE assigned_support_user_id IS NOT NULL;
+
+CREATE INDEX ix_conversations_queue_cursor
+    ON public.conversations (created_at, id)
+    WHERE status IN ('WAITING_SUPPORT', 'SUPPORT_ACTIVE');
+
+CREATE INDEX ix_products_public_name_cursor
+    ON public.products (name, id)
+    WHERE status = 'PUBLISHED';
+
+CREATE INDEX ix_products_public_code
+    ON public.products (code)
+    WHERE status = 'PUBLISHED';
+
+CREATE INDEX ix_users_created_cursor
+    ON public.users (created_at DESC, id DESC);
+
+CREATE INDEX ix_chain_commands_lifecycle_cursor
+    ON public.chain_commands (license_id, created_at DESC, license_command_sequence DESC, id DESC);
+
+CREATE INDEX ix_provider_invitations_cursor
+    ON public.provider_invitations (updated_at DESC, id DESC);
+
+CREATE INDEX ix_orders_product_fk
+    ON public.orders (product_id, provider_user_id);
+
+CREATE INDEX ix_orders_plan_fk
+    ON public.orders (plan_id, product_id);
+
+CREATE INDEX ix_licenses_product_fk
+    ON public.licenses (product_id, provider_user_id);
+
+CREATE INDEX ix_licenses_plan_fk
+    ON public.licenses (plan_id, product_id);
+
+CREATE INDEX ix_knowledge_documents_plan_fk
+    ON public.knowledge_documents (plan_id, product_id) WHERE plan_id IS NOT NULL;
+
+CREATE INDEX ix_conversations_product_fk
+    ON public.conversations (product_id) WHERE product_id IS NOT NULL;
+
+CREATE INDEX ix_conversations_plan_fk
+    ON public.conversations (plan_id) WHERE plan_id IS NOT NULL;
+
+CREATE INDEX ix_licenses_activation_commitment
+    ON public.licenses (activation_commitment);
+
+CREATE INDEX ix_licenses_pending_activation_commitment
+    ON public.licenses (pending_activation_commitment)
+    WHERE pending_activation_commitment IS NOT NULL;
+
+CREATE INDEX ix_chain_events_activation_commitment
+    ON public.chain_events (activation_commitment)
+    WHERE activation_commitment IS NOT NULL;
+
+CREATE INDEX ix_chain_events_previous_activation_commitment
+    ON public.chain_events (previous_activation_commitment)
+    WHERE previous_activation_commitment IS NOT NULL;
+
+CREATE INDEX ix_licenses_provider_created
+    ON public.licenses (provider_user_id, created_at DESC, id DESC);
+
+CREATE INDEX ix_licenses_customer_created
+    ON public.licenses (customer_user_id, created_at DESC, id DESC);
+
+CREATE INDEX ix_provider_deliveries_sending_lease
+    ON public.provider_license_deliveries (lease_expires_at, id)
+    WHERE status = 'SENDING';
+
+CREATE INDEX ix_chain_commands_forward_created
+    ON public.chain_commands (created_at, id)
+    WHERE status IN ('PENDING', 'RETRYABLE_FAILED');
+
+CREATE INDEX ix_chain_commands_receipt_work
+    ON public.chain_commands (status, updated_at, id)
+    WHERE status IN ('SUBMITTED', 'SUBMITTED_UNKNOWN')
+      AND verified_historical_nonce IS NULL
+      AND receipt_status IS DISTINCT FROM 'SUCCESS';
+
+CREATE INDEX ix_chain_commands_pending_receipt_blocks
+    ON public.chain_commands (network, chain_id, contract_address, receipt_block_number)
+    WHERE status IN ('SUBMITTED', 'SUBMITTED_UNKNOWN')
+      AND receipt_status = 'SUCCESS' AND receipt_block_number IS NOT NULL;
+
+CREATE INDEX ix_chain_commands_open_updated
+    ON public.chain_commands (updated_at DESC, id DESC)
+    WHERE status IN ('PENDING', 'SUBMITTED', 'SUBMITTED_UNKNOWN', 'RETRYABLE_FAILED', 'DEAD_LETTER');
+
+CREATE INDEX ix_provider_deliveries_provider_created
+    ON public.provider_license_deliveries (provider_user_id, created_at DESC, id DESC);
+
+CREATE INDEX ix_provider_deliveries_created
+    ON public.provider_license_deliveries (created_at DESC, id DESC);
+-- emukey:online-indexes:end
+
+-- emukey:promotions-v1:begin
+CREATE TABLE promotions (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    provider_user_id UUID NOT NULL,
+    provider_role VARCHAR(30) GENERATED ALWAYS AS ('PROVIDER_ADMIN') STORED,
+    code VARCHAR(32) NOT NULL,
+    name VARCHAR(120) NOT NULL,
+    description TEXT,
+    discount_type VARCHAR(10) NOT NULL,
+    discount_value BIGINT NOT NULL,
+    max_discount_vnd BIGINT,
+    min_order_vnd BIGINT NOT NULL DEFAULT 0,
+    product_id UUID,
+    plan_id UUID,
+    applies_to VARCHAR(20) NOT NULL DEFAULT 'ALL',
+    starts_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    ends_at TIMESTAMPTZ,
+    usage_limit INT,
+    per_customer_limit INT,
+    is_public BOOLEAN NOT NULL DEFAULT false,
+    status VARCHAR(20) NOT NULL DEFAULT 'ACTIVE',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT uq_promotions_id_provider UNIQUE (id, provider_user_id),
+    CONSTRAINT fk_promotions_provider FOREIGN KEY (provider_user_id, provider_role)
+        REFERENCES users(id, role) ON DELETE RESTRICT,
+    CONSTRAINT fk_promotions_product FOREIGN KEY (product_id, provider_user_id)
+        REFERENCES products(id, provider_user_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_promotions_plan FOREIGN KEY (plan_id, product_id)
+        REFERENCES plans(id, product_id) ON DELETE RESTRICT,
+    CONSTRAINT ck_promotions_code CHECK (code COLLATE "C" ~ '^[A-Z0-9_-]{1,32}$'),
+    CONSTRAINT ck_promotions_name CHECK (btrim(name) <> ''),
+    CONSTRAINT ck_promotions_discount CHECK (
+        (discount_type = 'PERCENT' AND discount_value BETWEEN 1 AND 100)
+        OR (discount_type = 'FIXED' AND discount_value > 0)
+    ),
+    CONSTRAINT ck_promotions_scope CHECK (plan_id IS NULL OR product_id IS NOT NULL),
+    CONSTRAINT ck_promotions_applies_to CHECK (applies_to IN ('ALL', 'NEW_PURCHASE', 'RENEWAL')),
+    CONSTRAINT ck_promotions_period CHECK (ends_at IS NULL OR ends_at > starts_at),
+    CONSTRAINT ck_promotions_limits CHECK (
+        (max_discount_vnd IS NULL OR max_discount_vnd > 0) AND min_order_vnd >= 0
+        AND (usage_limit IS NULL OR usage_limit > 0)
+        AND (per_customer_limit IS NULL OR per_customer_limit > 0)
+    ),
+    CONSTRAINT ck_promotions_status CHECK (status IN ('ACTIVE', 'PAUSED', 'ARCHIVED'))
+);
+
+CREATE UNIQUE INDEX uq_promotions_provider_code ON promotions (provider_user_id, upper(code));
+CREATE INDEX ix_promotions_provider ON promotions (provider_user_id, created_at DESC, id DESC);
+
+ALTER TABLE orders
+    ADD COLUMN list_price_vnd_snapshot BIGINT,
+    ADD COLUMN discount_vnd BIGINT NOT NULL DEFAULT 0,
+    ADD COLUMN promotion_id UUID,
+    ADD COLUMN promotion_code_snapshot VARCHAR(32),
+    ADD CONSTRAINT fk_orders_promotion FOREIGN KEY (promotion_id, provider_user_id)
+        REFERENCES promotions(id, provider_user_id) ON DELETE RESTRICT,
+    ADD CONSTRAINT ck_orders_promotion_snapshot CHECK (
+        (promotion_id IS NULL AND promotion_code_snapshot IS NULL AND discount_vnd = 0
+            AND (list_price_vnd_snapshot IS NULL OR list_price_vnd_snapshot = price_vnd_snapshot))
+        OR (promotion_id IS NOT NULL AND promotion_code_snapshot IS NOT NULL
+            AND list_price_vnd_snapshot IS NOT NULL AND discount_vnd > 0
+            AND list_price_vnd_snapshot = price_vnd_snapshot + discount_vnd)
+    );
+
+CREATE INDEX ix_orders_promotion ON orders (promotion_id) WHERE promotion_id IS NOT NULL;
+
+CREATE FUNCTION guard_order_promotion_snapshot() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    RAISE EXCEPTION 'Order promotion snapshot is immutable' USING ERRCODE='23514';
+END;
+$$;
+CREATE TRIGGER trg_orders_promotion_snapshot BEFORE UPDATE ON orders
+FOR EACH ROW WHEN (
+    ROW(NEW.promotion_id, NEW.promotion_code_snapshot, NEW.list_price_vnd_snapshot, NEW.discount_vnd)
+    IS DISTINCT FROM
+    ROW(OLD.promotion_id, OLD.promotion_code_snapshot, OLD.list_price_vnd_snapshot, OLD.discount_vnd)
+) EXECUTE FUNCTION guard_order_promotion_snapshot();
+-- emukey:promotions-v1:end
 
 -- emukey:seed:begin
 DO $emukey_seed$

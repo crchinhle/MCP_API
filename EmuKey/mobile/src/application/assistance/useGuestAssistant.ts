@@ -1,11 +1,11 @@
 import * as Crypto from 'expo-crypto';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import {
   askPublicAi,
-  MobileApiError,
   type MobileConversationMessage,
 } from '../../infrastructure/api/client';
+import { describeRequestError } from '../requestError';
 
 export function useGuestAssistant() {
   const [sessionId, setSessionId] = useState<string | undefined>(undefined);
@@ -15,12 +15,20 @@ export function useGuestAssistant() {
   const [error, setError] = useState<string | null>(null);
   const failedIntentRef = useRef<{ question: string; id: string } | undefined>(undefined);
   const lockRef = useRef(false);
+  const generationRef = useRef(0);
+
+  useEffect(() => {
+    return () => {
+      generationRef.current += 1;
+    };
+  }, []);
 
   const ask = useCallback(
     async (explicitQuestion?: string): Promise<boolean> => {
       const question = (explicitQuestion ?? draft).trim();
       if (!question || question.length > 4000 || lockRef.current) return false;
 
+      const gen = generationRef.current;
       const intent =
         failedIntentRef.current?.question === question
           ? failedIntentRef.current
@@ -51,6 +59,7 @@ export function useGuestAssistant() {
           clientMessageId: intent.id,
           ...(sessionId ? { sessionId } : {}),
         });
+        if (gen !== generationRef.current) return false;
         if (result.sessionId) setSessionId(result.sessionId);
         const aiMessage: MobileConversationMessage = {
           id: `${intent.id}:ai`,
@@ -78,24 +87,30 @@ export function useGuestAssistant() {
         }
         return true;
       } catch (cause) {
-        if (cause instanceof MobileApiError && cause.status === 429) {
-          setError('Bạn gửi quá nhiều yêu cầu. Vui lòng chờ một chút rồi thử lại.');
-        } else {
-          setError('Không thể hỏi trợ lý AI lúc này. Vui lòng thử lại.');
-        }
+        if (gen !== generationRef.current) return false;
+        setError(
+          describeRequestError(cause, 'Không thể hỏi trợ lý AI lúc này. Vui lòng thử lại.', {
+            rateLimited: 'Bạn gửi quá nhiều yêu cầu. Vui lòng chờ một chút rồi thử lại.',
+          }),
+        );
         return false;
       } finally {
         lockRef.current = false;
-        setPending(false);
+        if (gen === generationRef.current) {
+          setPending(false);
+        }
       }
     },
     [draft, messages.length, sessionId],
   );
 
   const reset = useCallback(() => {
+    generationRef.current += 1;
+    lockRef.current = false;
     setSessionId(undefined);
     setMessages([]);
     setDraft('');
+    setPending(false);
     setError(null);
     failedIntentRef.current = undefined;
   }, []);

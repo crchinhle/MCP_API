@@ -9,7 +9,7 @@ import {
   Table,
   Tooltip,
 } from 'antd';
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
 import type { LicenseProjectionDto } from '../../infrastructure/api/generated';
@@ -43,14 +43,10 @@ import {
   ProviderLicenseStatusNote,
 } from '../components/ProviderLicenseSummary';
 import { ProviderLicenseDetailsDrawer } from '../components/ProviderLicenseDetailsDrawer';
+import { useMediaQuery } from '../hooks/useMediaQuery';
 import { paginationTextControls } from '../theme';
 
 const mobileQuery = '(max-width: 767px)';
-const subscribeMobile = (notify: () => void) => {
-  const media = window.matchMedia(mobileQuery);
-  media.addEventListener('change', notify);
-  return () => media.removeEventListener('change', notify);
-};
 const commandMessages: Record<string, [string, string]> = {
   PENDING: ['Đang chờ xử lý', 'Hệ thống đang xử lý và chờ xác nhận.'],
   SUBMITTED: [
@@ -100,11 +96,7 @@ function formatActionTimestamp(date: Date): string {
 export function ProviderLicensesScreen() {
   const licenses = useProviderLicenses();
   const queryClient = useQueryClient();
-  const isMobile = useSyncExternalStore(
-    subscribeMobile,
-    () => window.matchMedia(mobileQuery).matches,
-    () => false,
-  );
+  const isMobile = useMediaQuery(mobileQuery);
   const [params, setParams] = useSearchParams();
   const search = params.get('q') ?? '';
   const debouncedSearch = useDebouncedValue(search);
@@ -135,27 +127,43 @@ export function ProviderLicensesScreen() {
       ['q', 'status', 'finality', 'customer', 'product', 'page'].forEach((key) => next.delete(key));
       return next;
     });
-  const rows = (licenses.data ?? []).filter(
-    (license) =>
-      (!status || license.status === status) &&
-      (!finality || license.finality === finality) &&
-      (!customer || license.customerId === customer) &&
-      (!product || license.productId === product) &&
-      `${license.productName} ${license.publicLicenseId} ${license.plan.name} ${license.customerName ?? ''}`
-        .toLocaleLowerCase('vi')
-        .includes(debouncedSearch.trim().toLocaleLowerCase('vi')),
+  const allLicenses = useMemo(() => licenses.data ?? [], [licenses.data]);
+  const rows = useMemo(
+    () =>
+      allLicenses.filter(
+        (license) =>
+          (!status || license.status === status) &&
+          (!finality || license.finality === finality) &&
+          (!customer || license.customerId === customer) &&
+          (!product || license.productId === product) &&
+          `${license.productName} ${license.publicLicenseId} ${license.plan.name} ${license.customerName ?? ''}`
+            .toLocaleLowerCase('vi')
+            .includes(debouncedSearch.trim().toLocaleLowerCase('vi')),
+      ),
+    [allLicenses, status, finality, customer, product, debouncedSearch],
   );
-  const { data: activationRows, isFetching: activationLoading } = useProviderActivationSummary(rows);
-  const activationById = new Map((activationRows ?? []).map(row => [row.licenseId, row]));
-  const delivered = rows.filter(license => license.fulfillmentMode === 'PROVIDER_HANDOFF' && license.providerCurrentKeyDelivered);
-  const confirmed = delivered.filter(license => {
-    const activation = activationById.get(license.id);
-    return activation?.keyVersion === license.keyVersion && Boolean(activation?.firstActivatedAt);
-  }).length;
-  const unknown = delivered.filter(license => {
-    const activation = activationById.get(license.id);
-    return activation?.keyVersion !== license.keyVersion || (!activation.firstActivatedAt && !activation.trackingComplete);
-  }).length;
+  const { data: activationRows, isFetching: activationLoading } = useProviderActivationSummary(allLicenses);
+  const activationById = useMemo(
+    () => new Map((activationRows ?? []).map((row) => [row.licenseId, row])),
+    [activationRows],
+  );
+  const { delivered, confirmed, unknown } = useMemo(() => {
+    const deliveredRows = rows.filter(
+      (license) => license.fulfillmentMode === 'PROVIDER_HANDOFF' && license.providerCurrentKeyDelivered,
+    );
+    const confirmedCount = deliveredRows.filter((license) => {
+      const activation = activationById.get(license.id);
+      return activation?.keyVersion === license.keyVersion && Boolean(activation?.firstActivatedAt);
+    }).length;
+    const unknownCount = deliveredRows.filter((license) => {
+      const activation = activationById.get(license.id);
+      return (
+        activation?.keyVersion !== license.keyVersion ||
+        (!activation.firstActivatedAt && !activation.trackingComplete)
+      );
+    }).length;
+    return { delivered: deliveredRows, confirmed: confirmedCount, unknown: unknownCount };
+  }, [rows, activationById]);
   const providerFilters = (id: 'customerId' | 'productId', label: 'customerName' | 'productName') =>
     [...new Map((licenses.data ?? []).flatMap(license => {
       const value = license[id];

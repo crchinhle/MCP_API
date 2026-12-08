@@ -5,7 +5,7 @@ export interface RequestErrorMessages {
   readonly timeout?: string;
   readonly network?: string;
   readonly server?: string;
-  readonly rateLimited?: string;
+  readonly rateLimited?: string | ((retryAfterSeconds: number) => string);
 }
 
 export function describeRequestError(
@@ -31,6 +31,9 @@ export function describeRequestError(
       return messages.notFound ?? 'Không tìm thấy dữ liệu được yêu cầu.';
     }
     if (status === 429) {
+      if (typeof messages.rateLimited === 'function') {
+        return messages.rateLimited(retryAfter);
+      }
       if (messages.rateLimited) return messages.rateLimited;
       return retryAfter > 0
         ? `Bạn thao tác quá nhiều lần. Vui lòng thử lại sau ${retryAfter} giây.`

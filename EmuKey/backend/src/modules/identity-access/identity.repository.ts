@@ -1,29 +1,56 @@
-import { Pool, type PoolClient } from 'pg';
-import type { AuthPrincipal, IdentityUser, UserState, ProviderInvitation, ProviderInvitationInput, ProviderInvitationPreview, ProviderOnboardingInput } from './identity.types.js';
+import { Pool } from 'pg';
 
-function mapUser(value: unknown): IdentityUser {
-  const row = value as Record<string, unknown>;
-  const lockedUntil = row.locked_until;
+import { withTransaction } from '../../platform/database/with-transaction.js';
+import { cursorTimestampKey, paginate, parsePagination, type Pagination } from '../../platform/http/cursor-pagination.js';
+import type { AuthPrincipal, IdentityUser, PrincipalState, PublicIdentityUser, UserState, ProviderInvitation, ProviderInvitationInput, ProviderInvitationPreview, ProviderOnboardingInput } from './identity.types.js';
+
+const publicUserColumns = `id, email, display_name, role, status, session_version,
+  customer_type, email_verified_at, organization_name, phone, address`;
+const passwordUserColumns = `${publicUserColumns}, password_hash, locked_until, failed_login_count`;
+const invitationColumns = 'id, email, created_at, expires_at, sent_at, accepted_at';
+
+interface CursorRow extends Record<string, unknown> {
+  id: string;
+  cursor_key: string;
+}
+
+function timestampKey(column: 'created_at' | 'updated_at') {
+  return `to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_key`;
+}
+
+function cursorKey(row: CursorRow) {
+  return { k: row.cursor_key, id: row.id };
+}
+
+function mapPublicUser(row: Record<string, unknown>): PublicIdentityUser {
   return {
     address: row.address as string | null,
     customerType: row.customer_type as IdentityUser['customerType'],
     displayName: String(row.display_name),
     email: String(row.email),
     emailVerifiedAt: row.email_verified_at ? dateValue(row.email_verified_at) : null,
-    failedLoginCount: Number(row.failed_login_count),
     id: String(row.id),
+    organizationName: row.organization_name as string | null,
+    phone: row.phone as string | null,
+    role: row.role as IdentityUser['role'],
+    sessionVersion: Number(row.session_version),
+    status: row.status as UserState,
+  };
+}
+
+function mapUser(value: unknown): IdentityUser {
+  const row = value as Record<string, unknown>;
+  const lockedUntil = row.locked_until;
+  return {
+    ...mapPublicUser(row),
+    failedLoginCount: Number(row.failed_login_count),
     lockedUntil:
       lockedUntil instanceof Date
         ? lockedUntil
         : typeof lockedUntil === 'string'
           ? new Date(lockedUntil)
           : null,
-    organizationName: row.organization_name as string | null,
     passwordHash: String(row.password_hash),
-    phone: row.phone as string | null,
-    role: row.role as IdentityUser['role'],
-    sessionVersion: Number(row.session_version),
-    status: row.status as UserState,
   };
 }
 
@@ -37,7 +64,7 @@ export class IdentityRepository {
   ) {}
 
   async createProviderInvitation(actor: AuthPrincipal, input: ProviderInvitationInput, tokenHash: string): Promise<ProviderInvitation> {
-    return this.withTransaction(async (client) => {
+    return withTransaction(this.pool, async (client) => {
       await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`identity-email:${input.email.trim().toLowerCase()}`]);
       const existing = await client.query(
         'SELECT id FROM users WHERE email = $1',
@@ -52,7 +79,7 @@ export class IdentityRepository {
            token_hash = EXCLUDED.token_hash, invited_by_user_id = EXCLUDED.invited_by_user_id,
            expires_at = EXCLUDED.expires_at, sent_at = NULL, updated_at = now()
          WHERE provider_invitations.accepted_at IS NULL
-         RETURNING *`,
+         RETURNING ${invitationColumns}`,
         [input.email, tokenHash, actor.sub],
       );
       if (!result.rows[0]) throw new Error('PROVIDER_IDENTITY_CONFLICT');
@@ -61,9 +88,17 @@ export class IdentityRepository {
     });
   }
 
-  async listProviderInvitations(): Promise<ProviderInvitation[]> {
-    const result = await this.pool.query<Record<string, unknown>>('SELECT * FROM provider_invitations ORDER BY updated_at DESC');
-    return result.rows.map((row) => this.mapInvitation(row));
+  async listProviderInvitations(pagination: Pagination = parsePagination({})) {
+    const { cursor, limit } = pagination;
+    const result = await this.pool.query<CursorRow>(
+      `SELECT ${invitationColumns}, ${timestampKey('updated_at')}
+       FROM provider_invitations
+       ${cursor ? 'WHERE (updated_at, id) < ($2::timestamptz, $3::uuid)' : ''}
+       ORDER BY updated_at DESC, id DESC LIMIT $1`,
+      cursor ? [limit + 1, cursorTimestampKey(cursor), cursor.id] : [limit + 1],
+    );
+    const { items, nextCursor } = paginate(result.rows, limit, cursorKey);
+    return { items: items.map((row) => this.mapInvitation(row)), nextCursor };
   }
 
   async markProviderInvitationSent(id: string, tokenHash: string): Promise<boolean> {
@@ -71,14 +106,14 @@ export class IdentityRepository {
     return result.rowCount === 1;
   }
 
-  async acceptProviderInvitation(tokenHash: string, passwordHash: string, profile: ProviderOnboardingInput & { providerChainNamespace: string }): Promise<IdentityUser | null> {
-    return this.withTransaction(async (client) => {
+  async acceptProviderInvitation(tokenHash: string, passwordHash: string, profile: ProviderOnboardingInput & { providerChainNamespace: string }): Promise<PublicIdentityUser | null> {
+    return withTransaction(this.pool, async (client) => {
       const target = await client.query<{ email: string }>("SELECT email FROM provider_invitations WHERE token_hash = decode($1, 'hex')", [tokenHash]);
       if (!target.rows[0]) return null;
       await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`identity-email:${target.rows[0].email.trim().toLowerCase()}`]);
       // Row lock plus a conditional update makes acceptance single-use across processes.
       const pending = await client.query<Record<string, unknown>>(
-        `SELECT i.* FROM provider_invitations i JOIN users inviter ON inviter.id = i.invited_by_user_id
+        `SELECT i.id, i.email, i.provider_chain_address, i.provider_chain_namespace FROM provider_invitations i JOIN users inviter ON inviter.id = i.invited_by_user_id
          WHERE i.token_hash = decode($1, 'hex') AND i.accepted_at IS NULL AND i.expires_at > clock_timestamp()
            AND inviter.role = 'SYSTEM_ADMIN' AND inviter.status = 'ACTIVE'
          FOR UPDATE OF i`, [tokenHash],
@@ -88,10 +123,11 @@ export class IdentityRepository {
       const result = await client.query<Record<string, unknown>>(
         `INSERT INTO users (email, password_hash, display_name, role, status, organization_name,
                             provider_chain_address, provider_chain_namespace, email_verified_at)
-         VALUES ($1, $2, $3, 'PROVIDER_ADMIN', 'ACTIVE', $4, $5, $6, now()) RETURNING *`,
+         VALUES ($1, $2, $3, 'PROVIDER_ADMIN', 'ACTIVE', $4, $5, $6, now()) RETURNING ${publicUserColumns}`,
         [invitation.email, passwordHash, profile.displayName, profile.organizationName, invitation.provider_chain_address, invitation.provider_chain_namespace ?? profile.providerChainNamespace],
       );
-      const user = mapUser(result.rows[0]);
+      if (!result.rows[0]) throw new Error('PROVIDER_IDENTITY_CONFLICT');
+      const user = mapPublicUser(result.rows[0]);
       await client.query('UPDATE provider_invitations SET accepted_at = now(), accepted_user_id = $2, updated_at = now() WHERE id = $1', [invitation.id, user.id]);
       return user;
     });
@@ -120,8 +156,8 @@ export class IdentityRepository {
     displayName: string;
     email: string;
     passwordHash: string;
-  }): Promise<IdentityUser | null> {
-    return this.withTransaction(async (client) => {
+  }): Promise<PublicIdentityUser | null> {
+    return withTransaction(this.pool, async (client) => {
       await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`identity-email:${input.email.trim().toLowerCase()}`]);
       const reserved = await client.query('SELECT id FROM provider_invitations WHERE email = $1 AND accepted_at IS NULL AND expires_at > clock_timestamp()', [input.email.trim().toLowerCase()]);
       if (reserved.rows.length) return null;
@@ -130,7 +166,7 @@ export class IdentityRepository {
           (email, password_hash, display_name, role, status, customer_type)
          VALUES ($1, $2, $3, 'CUSTOMER', 'PENDING_EMAIL_VERIFICATION', $4)
          ON CONFLICT (email) DO NOTHING
-         RETURNING *`,
+         RETURNING ${publicUserColumns}`,
         [
           input.email.trim().toLowerCase(),
           input.passwordHash,
@@ -139,52 +175,89 @@ export class IdentityRepository {
         ],
       );
       if (!result.rows[0]) return null;
-      const user = mapUser(result.rows[0]);
+      const user = mapPublicUser(result.rows[0]);
       return user;
     });
   }
 
-  async activateCustomer(id: string): Promise<IdentityUser | null> {
-    return this.withTransaction(async (client) => {
+  async activateCustomer(id: string): Promise<PublicIdentityUser | null> {
+    return withTransaction(this.pool, async (client) => {
       const result = await client.query<Record<string, unknown>>(
         `UPDATE users
          SET status='ACTIVE', email_verified_at=now(), updated_at=now()
          WHERE id=$1 AND role='CUSTOMER'
            AND status='PENDING_EMAIL_VERIFICATION'
-         RETURNING *`,
+         RETURNING ${publicUserColumns}`,
         [id],
       );
       if (!result.rows[0]) return null;
-      return mapUser(result.rows[0]);
+      return mapPublicUser(result.rows[0]);
     });
   }
 
-  async findByEmail(email: string): Promise<IdentityUser | null> {
-    const result = await this.pool.query(
-      'SELECT * FROM users WHERE email = $1',
+  async findByEmail(email: string): Promise<PublicIdentityUser | null> {
+    const result = await this.pool.query<Record<string, unknown>>(
+      `SELECT ${publicUserColumns} FROM users WHERE email = $1 LIMIT 1`,
       [email.trim().toLowerCase()],
     );
-    return result.rows[0] ? mapUser(result.rows[0]) : null;
+    return result.rows[0] ? mapPublicUser(result.rows[0]) : null;
   }
 
-  async findById(id: string): Promise<IdentityUser | null> {
-    const result = await this.pool.query('SELECT * FROM users WHERE id = $1', [id]);
-    return result.rows[0] ? mapUser(result.rows[0]) : null;
-  }
-
-  async listUsers(query?: string): Promise<IdentityUser[]> {
-    const value = query?.trim();
-    const result = await this.pool.query(
-      `SELECT * FROM users
-       ${value ? 'WHERE email ILIKE $1 OR display_name ILIKE $1' : ''}
-       ORDER BY created_at DESC`,
-      value ? [`%${value}%`] : [],
+  async findById(id: string): Promise<PublicIdentityUser | null> {
+    const result = await this.pool.query<Record<string, unknown>>(
+      `SELECT ${publicUserColumns} FROM users WHERE id = $1 LIMIT 1`, [id],
     );
-    return result.rows.map(mapUser);
+    return result.rows[0] ? mapPublicUser(result.rows[0]) : null;
+  }
+
+  async findByEmailForLogin(email: string): Promise<IdentityUser | null> {
+    const result = await this.pool.query(
+      `SELECT ${passwordUserColumns} FROM users WHERE email = $1 LIMIT 1`, [email],
+    );
+    return result.rows[0] ? mapUser(result.rows[0]) : null;
+  }
+
+  async findPasswordHash(id: string): Promise<string | null> {
+    const { rows } = await this.pool.query<{ password_hash: string }>(
+      'SELECT password_hash FROM users WHERE id = $1 LIMIT 1', [id],
+    );
+    return rows[0]?.password_hash ?? null;
+  }
+
+  async findPrincipal(id: string): Promise<PrincipalState | null> {
+    const { rows: [row] } = await this.pool.query<{
+      id: string; role: PrincipalState['role']; status: UserState; session_version: number;
+    }>('SELECT id, role, status, session_version FROM users WHERE id = $1 LIMIT 1', [id]);
+    return row ? { id: row.id, role: row.role, status: row.status, sessionVersion: row.session_version } : null;
+  }
+
+  async listUsers(query?: string, pagination: Pagination = parsePagination({})) {
+    const { cursor, limit } = pagination;
+    const parameters: Array<string | number> = [limit + 1];
+    const filters: string[] = [];
+    const value = query?.trim();
+    if (value) {
+      parameters.push(`%${value}%`);
+      filters.push('(email ILIKE $2 OR display_name ILIKE $2)');
+    }
+    if (cursor) {
+      const offset = parameters.length + 1;
+      parameters.push(cursorTimestampKey(cursor), cursor.id);
+      filters.push(`(created_at, id) < ($${offset}::timestamptz, $${offset + 1}::uuid)`);
+    }
+    const result = await this.pool.query<CursorRow>(
+      `SELECT ${publicUserColumns}, ${timestampKey('created_at')}
+       FROM users
+       ${filters.length ? `WHERE ${filters.join(' AND ')}` : ''}
+       ORDER BY created_at DESC, id DESC LIMIT $1`,
+      parameters,
+    );
+    const { items, nextCursor } = paginate(result.rows, limit, cursorKey);
+    return { items: items.map(mapPublicUser), nextCursor };
   }
 
   async updatePassword(id: string, passwordHash: string): Promise<void> {
-    await this.withTransaction(async (client) => {
+    await withTransaction(this.pool, async (client) => {
       const result = await client.query<{ role: string }>(
         `UPDATE users
          SET password_hash = $2, session_version = session_version + 1,
@@ -202,7 +275,7 @@ export class IdentityRepository {
     threshold: number,
     lockedUntil: Date,
   ): Promise<void> {
-    await this.withTransaction(async (client) => {
+    await withTransaction(this.pool, async (client) => {
       await client.query<{ id: string; role: string }>(
         `UPDATE users
          SET failed_login_count = failed_login_count + 1,
@@ -228,14 +301,14 @@ export class IdentityRepository {
        SET status = 'ACTIVE', failed_login_count = 0, locked_until = NULL,
            updated_at = now()
        WHERE id = $1 AND status = 'LOCKED' AND locked_until <= now()
-       RETURNING *`,
+       RETURNING ${passwordUserColumns}`,
       [id],
     );
     return result.rows[0] ? mapUser(result.rows[0]) : null;
   }
 
   async touchLogin(id: string): Promise<void> {
-    await this.withTransaction(async (client) => {
+    await withTransaction(this.pool, async (client) => {
       await client.query<{ role: string }>(
         `UPDATE users
          SET last_login_at = now(), failed_login_count = 0, locked_until = NULL,
@@ -247,7 +320,7 @@ export class IdentityRepository {
   }
 
   async bumpSessionVersion(id: string): Promise<void> {
-    await this.withTransaction(async (client) => {
+    await withTransaction(this.pool, async (client) => {
       await client.query<{ role: string }>(
         `UPDATE users
          SET session_version = session_version + 1, updated_at = now()
@@ -260,15 +333,17 @@ export class IdentityRepository {
   async changeStateByAdmin(
     targetId: string,
     status: UserState,
-  ): Promise<IdentityUser> {
-    return this.withTransaction(async (client) => {
+  ): Promise<PublicIdentityUser> {
+    return withTransaction(this.pool, async (client) => {
       await client.query(
         "SELECT pg_advisory_xact_lock(hashtext('emukey:user-admin-state'))",
       );
-      const target = await client.query('SELECT * FROM users WHERE id = $1 FOR UPDATE', [targetId]);
+      const target = await client.query<{ role: IdentityUser['role']; status: UserState }>(
+        'SELECT role, status FROM users WHERE id = $1 LIMIT 1 FOR UPDATE', [targetId],
+      );
       if (!target.rows[0]) throw new Error('USER_NOT_FOUND');
-      const targetRow = target.rows[0] as Record<string, unknown>;
-      const currentStatus = targetRow.status as UserState;
+      const targetRow = target.rows[0];
+      const currentStatus = targetRow.status;
       const transitionAllowed =
         (status === 'LOCKED' && currentStatus === 'ACTIVE') ||
         (status === 'ACTIVE' && currentStatus === 'LOCKED') ||
@@ -288,51 +363,34 @@ export class IdentityRepository {
           throw new Error('LAST_ACTIVE_SYSTEM_ADMIN');
         }
       }
-      const updated = await client.query(
+      const updated = await client.query<Record<string, unknown>>(
         `UPDATE users
          SET status = $2::varchar, session_version = session_version + 1,
              locked_until = CASE WHEN $2::varchar = 'LOCKED' THEN locked_until ELSE NULL END,
              updated_at = now()
-         WHERE id = $1 RETURNING *`,
+         WHERE id = $1 RETURNING ${publicUserColumns}`,
         [targetId, status],
       );
-      return mapUser(updated.rows[0]);
+      return mapPublicUser(updated.rows[0]!);
     });
   }
 
   async updateProfile(
     id: string,
     fields: Record<string, string | null>,
-  ): Promise<IdentityUser | null> {
+  ): Promise<PublicIdentityUser | null> {
     const allowed = ['display_name', 'organization_name', 'phone', 'address'];
     const entries = Object.entries(fields).filter(([key]) => allowed.includes(key));
     if (entries.length === 0) return this.findById(id);
-    return this.withTransaction(async (client) => {
+    return withTransaction(this.pool, async (client) => {
       const sets = entries.map(([key], index) => `${key} = $${index + 2}`).join(', ');
-      const result = await client.query(
+      const result = await client.query<Record<string, unknown>>(
         `UPDATE users SET ${sets}, updated_at = now()
-         WHERE id = $1 RETURNING *`,
+         WHERE id = $1 RETURNING ${publicUserColumns}`,
         [id, ...entries.map(([, value]) => value)],
       );
       if (!result.rows[0]) return null;
-      return mapUser(result.rows[0]);
+      return mapPublicUser(result.rows[0]);
     });
-  }
-
-  private async withTransaction<T>(
-    work: (client: PoolClient) => Promise<T>,
-  ): Promise<T> {
-    const client = await this.pool.connect();
-    try {
-      await client.query('BEGIN');
-      const result = await work(client);
-      await client.query('COMMIT');
-      return result;
-    } catch (error) {
-      await client.query('ROLLBACK');
-      throw error;
-    } finally {
-      client.release();
-    }
   }
 }

@@ -1,5 +1,4 @@
 import { Button, Tooltip, message } from 'antd';
-import { useSyncExternalStore } from 'react';
 import type { LicenseProjectionDto } from '../../infrastructure/api/generated';
 import {
   providerActionLabels,
@@ -9,22 +8,14 @@ import {
   providerHandoffStatus,
   type ProviderLifecycleAction,
 } from '../../application/licenses/licenseQueries';
+import { useMediaQuery } from '../hooks/useMediaQuery';
 import { CodeValue, StatusChip } from './WorkspacePrimitives';
 
 const compactViewportQuery = '(max-width: 767px)';
-const subscribeCompactViewport = (notify: () => void) => {
-  const media = window.matchMedia(compactViewportQuery);
-  media.addEventListener('change', notify);
-  return () => media.removeEventListener('change', notify);
-};
 
 /** True below 768px: provider tables switch to card lists there (desktop and jsdom keep tables). */
 export function useCompactViewport(): boolean {
-  return useSyncExternalStore(
-    subscribeCompactViewport,
-    () => window.matchMedia(compactViewportQuery).matches,
-    () => false,
-  );
+  return useMediaQuery(compactViewportQuery);
 }
 
 export function ProviderLicenseId({ value }: { readonly value: string }) {

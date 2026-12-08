@@ -8,6 +8,7 @@ import {
   NotFoundException,
   UnauthorizedException,
   ServiceUnavailableException,
+  UnprocessableEntityException,
 } from '@nestjs/common';
 import { keccak256, stringToHex, type Hex } from 'viem';
 
@@ -18,11 +19,14 @@ import {
   activationCommitment,
   canonicalizeEntitlements,
 } from '../../../platform/crypto/license-crypto.js';
+import { PromotionError } from '../../promotions/domain/promotion-pricing.js';
+import type { QuotePromotionDto } from '../../promotions/presentation/promotions.dto.js';
 import type { AuthPrincipal } from '../../identity-access/identity.types.js';
 import type { AcceptServiceTermsDto, CreateOrderDto, ReviewPaymentDto } from '../presentation/commerce.dto.js';
 import type { PaymentGatewayPort, VerifiedPaymentEvent } from './ports/payment-gateway.port.js';
 import { isVietQrReference, type SePayVietQrGateway } from '../infrastructure/sepay-viet-qr.gateway.js';
 import { ServiceTermsContent } from '../../../platform/terms/service-terms-content.js';
+import type { Pagination } from '../../../platform/http/cursor-pagination.js';
 import { renewalExpiry } from '../domain/renewal-policy.js';
 import {
   CommerceRepository,
@@ -51,9 +55,7 @@ export class CommerceService {
     dto: CreateOrderDto,
   ) {
     this.requireCustomer(actor);
-    if (dto.targetLicenseId && (dto.deviceQuantity !== undefined || dto.durationMonths !== undefined)) {
-      throw new BadRequestException({ code: 'RENEWAL_CONFIGURATION_FIXED', message: 'Gia hạn giữ nguyên cấu hình bản quyền đã mua.' });
-    }
+    this.validateRenewalSelection(dto);
     if (
       !idempotencyKey ||
       !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(idempotencyKey)
@@ -72,6 +74,7 @@ export class CommerceService {
         await this.serviceTerms.loadServiceTermsArtifact(),
         this.chain,
         { deviceQuantity: dto.deviceQuantity, durationMonths: dto.durationMonths },
+        dto.promotionCode,
       );
     } catch (error) {
       this.translate(error);
@@ -79,10 +82,29 @@ export class CommerceService {
     }
   }
 
-  async listOrders(actor: AuthPrincipal) {
+  async quotePromotion(actor: AuthPrincipal, dto: QuotePromotionDto) {
+    this.requireCustomer(actor);
+    this.validateRenewalSelection(dto);
+    try {
+      return await this.repository.quotePromotion(actor.sub, dto.planId, dto.code, dto.targetLicenseId, {
+        deviceQuantity: dto.deviceQuantity, durationMonths: dto.durationMonths,
+      });
+    } catch (error) {
+      this.translate(error);
+      throw error;
+    }
+  }
+
+  private validateRenewalSelection(dto: Pick<CreateOrderDto, 'targetLicenseId' | 'deviceQuantity' | 'durationMonths'>) {
+    if (dto.targetLicenseId && (dto.deviceQuantity !== undefined || dto.durationMonths !== undefined)) {
+      throw new BadRequestException({ code: 'RENEWAL_CONFIGURATION_FIXED', message: 'Gia hạn giữ nguyên cấu hình bản quyền đã mua.' });
+    }
+  }
+
+  async listOrders(actor: AuthPrincipal, pagination: Pagination) {
     this.requireCustomer(actor);
     await this.repository.cancelOverdueOrders(actor.sub);
-    return this.repository.listCustomerOrders(actor.sub);
+    return this.repository.listCustomerOrders(actor.sub, pagination);
   }
 
   async renewalPreview(actor: AuthPrincipal, licenseId: string) {
@@ -175,8 +197,6 @@ export class CommerceService {
 
   async checkout(actor: AuthPrincipal, id: string, webCheckout = false) {
     this.requireCustomer(actor);
-    const order = await this.repository.findOrder(actor.sub, id);
-    if (!order) this.notFound();
     let preparation;
     try {
       preparation = await this.repository.prepareCheckout(actor.sub, id, this.chain,
@@ -205,7 +225,7 @@ export class CommerceService {
         amountVnd: preparation.amountVnd,
         attemptId: preparation.attemptId,
         expiresAt: preparation.expiresAt.toISOString(),
-        expiresWithOrder: preparation.expiresAt.getTime() === order.paymentDueAt.getTime(),
+        expiresWithOrder: preparation.expiresAt.getTime() === preparation.paymentDueAt.getTime(),
       };
     } catch (error) {
       if (!preparation.existing) {
@@ -313,9 +333,9 @@ export class CommerceService {
     return result;
   }
 
-  listPaymentHistory(actor: AuthPrincipal) {
+  listPaymentHistory(actor: AuthPrincipal, pagination: Pagination, orderId?: string) {
     this.requirePaymentEvidenceRole(actor);
-    return this.repository.listPaymentHistory(actor);
+    return this.repository.listPaymentHistory(actor, pagination, orderId);
   }
 
   async getPaymentReceipt(actor: AuthPrincipal, id: string) {
@@ -330,11 +350,11 @@ export class CommerceService {
     return receipt;
   }
 
-  async listPaymentReview(actor: AuthPrincipal) {
+  async listPaymentReview(actor: AuthPrincipal, pagination: Pagination) {
     this.requireReviewRole(actor);
     // Resolved/closed outcomes are evidence too; they stay visible so the queue
     // does not keep showing already-decided anomalies as open work.
-    return this.repository.listPaymentReview(true);
+    return this.repository.listPaymentReview(pagination);
   }
 
   async reviewPayment(actor: AuthPrincipal, id: string, input: ReviewPaymentDto) {
@@ -356,7 +376,7 @@ export class CommerceService {
         } else if (evidence.row.review_resolution!==input.resolution || evidence.row.order_id!==input.orderId || evidence.row.payment_attempt_id!==input.paymentAttemptId || evidence.row.review_reason!==input.reason.trim()) {
           throw new ConflictException({ code:'PAYMENT_REVIEW_ALREADY_CLOSED' });
         }
-        return (await this.repository.listPaymentReview(true)).find((review)=>review.id===id)!;
+        return await this.repository.getPaymentReview(id);
       }
       return await this.repository.reviewPayment(actor,id,{...input,reason:input.reason.trim()});
     } catch (error) {
@@ -425,6 +445,9 @@ export class CommerceService {
   }
 
   private translate(error: unknown): void {
+    if (error instanceof PromotionError) {
+      throw new UnprocessableEntityException({ code: error.code, message: error.message });
+    }
     const code = error instanceof Error ? error.message : '';
     if (code === 'INVALID_PURCHASE_CONFIGURATION' || code === 'PURCHASE_PRICE_OUT_OF_RANGE') throw new BadRequestException({ code, message: 'Số thiết bị, thời hạn hoặc tổng tiền không hợp lệ.' });
     if (code==='PROVIDER_INTEGRATION_NOT_READY') throw new ConflictException({code,message:'Nhà cung cấp chưa sẵn sàng tiếp nhận bản quyền. Vui lòng thử lại sau.'});
@@ -442,6 +465,9 @@ export class CommerceService {
         code,
         message: 'Idempotency key was already used with another request.',
       });
+    }
+    if (code === 'PROMOTION_RENEWAL_PENDING') {
+      throw new ConflictException({ code, message: 'Đơn gia hạn đang chờ xử lý dùng mã khuyến mãi khác.' });
     }
     if (
       code === 'ORDER_TERMS_MISMATCH' ||

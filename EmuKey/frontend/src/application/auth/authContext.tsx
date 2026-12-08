@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 
 export type CustomerType = 'BUSINESS' | 'INDIVIDUAL' | 'STUDENT';
 export type AuthUser = { id: string; email: string; displayName: string; role: string; status: string; customerType?: CustomerType | null; emailVerifiedAt?: string | null; phone?: string | null; address?: string | null; organizationName?: string | null };
@@ -306,6 +306,51 @@ function parseRetryAfter(response: Response): number | undefined {
   return Number.isFinite(seconds) && seconds > 0 ? seconds : undefined;
 }
 
+export interface PageResult<T> {
+  items: T[];
+  nextCursor: string | null;
+}
+
+export interface PageParams {
+  limit?: number;
+  cursor?: string | null;
+  [key: string]: string | number | boolean | null | undefined;
+}
+
+export async function getPage<T>(
+  path: string,
+  params?: PageParams,
+  init: RequestInit = {},
+): Promise<PageResult<T>> {
+  const [pathname = path, existingQuery] = path.split('?');
+  const search = new URLSearchParams(existingQuery ?? '');
+  if (params) {
+    for (const [key, value] of Object.entries(params)) {
+      if (value !== undefined && value !== null && value !== '') {
+        search.set(key, String(value));
+      }
+    }
+  }
+  const queryString = search.toString();
+  const fullPath = queryString ? `${pathname}?${queryString}` : pathname;
+  const requestInit = init.method ? { ...init, method: 'GET' } : init;
+  const response = await api(fullPath, requestInit);
+  if (!response.ok) {
+    let body: unknown;
+    try {
+      body = await response.json();
+    } catch {
+      body = undefined;
+    }
+    const { code, message, traceId } = readErrorEnvelope(body);
+    throw new ApiRequestError(response.status, code, message, traceId, parseRetryAfter(response));
+  }
+  const items = response.status === 204 ? [] : ((await response.json()) as T[]);
+  const rawCursor = response.headers?.get?.('x-next-cursor') ?? response.headers?.get?.('X-Next-Cursor') ?? null;
+  const nextCursor = rawCursor && rawCursor.trim() !== '' ? rawCursor : null;
+  return { items, nextCursor };
+}
+
 export async function requestJson<T>(path: string, init: RequestInit = {}): Promise<T> {
   const response = await api(path, init);
   if (!response.ok) {
@@ -409,10 +454,10 @@ export function AuthProvider({ children, initialUser, skipBootstrap = false }: A
     }
   }, []);
 
-  const retrySessionCheck = () => {
+  const retrySessionCheck = useCallback(() => {
     setBootstrapAttempt((attempt) => attempt + 1);
-  };
-  const post = async (path: string, body: object) => {
+  }, []);
+  const post = useCallback(async (path: string, body: object) => {
     const response = await api(path, { method: 'POST', body: JSON.stringify(body) }, false);
     if (!response.ok) {
       let payload: unknown;
@@ -420,8 +465,8 @@ export function AuthProvider({ children, initialUser, skipBootstrap = false }: A
       const { code, message, traceId } = readErrorEnvelope(payload);
       throw new ApiRequestError(response.status, code, message, traceId);
     }
-  };
-  const login = async (email: string, password: string) => {
+  }, []);
+  const login = useCallback(async (email: string, password: string) => {
     const operationGeneration = ++authGeneration;
     const response = await api('/auth/login', { method: 'POST', body: JSON.stringify({ email: email.trim(), password }) }, false);
     if (!response.ok) {
@@ -436,26 +481,26 @@ export function AuthProvider({ children, initialUser, skipBootstrap = false }: A
     accessToken = result.accessToken;
     setUser(result.user);
     return result.user;
-  };
-  const register = (input: RegisterInput) => post('/auth/register', {
+  }, []);
+  const register = useCallback((input: RegisterInput) => post('/auth/register', {
     customerType: input.customerType,
     displayName: input.displayName,
     email: input.email.trim(),
     password: input.password,
-  });
-  const verifyEmail = (token: string) => post('/auth/verify-email', { token });
-  const resendVerification = (email: string) => post('/auth/resend-verification', { email: email.trim() });
-  const forgotPassword = (email: string) => post('/auth/forgot-password', { email });
-  const resetPassword = (token: string, password: string) => post('/auth/reset-password', { token, password });
-  const updateProfile = async (input: ProfileInput) => {
+  }), [post]);
+  const verifyEmail = useCallback((token: string) => post('/auth/verify-email', { token }), [post]);
+  const resendVerification = useCallback((email: string) => post('/auth/resend-verification', { email: email.trim() }), [post]);
+  const forgotPassword = useCallback((email: string) => post('/auth/forgot-password', { email }), [post]);
+  const resetPassword = useCallback((token: string, password: string) => post('/auth/reset-password', { token, password }), [post]);
+  const updateProfile = useCallback(async (input: ProfileInput) => {
     const updated = await requestJson<AuthUser>('/auth/profile', {
       method: 'PUT',
       body: JSON.stringify(input),
     });
     setUser(updated);
     return updated;
-  };
-  const logout = async () => {
+  }, []);
+  const logout = useCallback(async () => {
     writeLogoutIntent();
     invalidateAuthOperations();
     accessToken = null;
@@ -466,8 +511,36 @@ export function AuthProvider({ children, initialUser, skipBootstrap = false }: A
     } catch {
       // The local intent remains authoritative when the server is offline.
     }
-  };
-  return <Context.Provider value={{ user, loading, sessionCheckError, retrySessionCheck, login, register, verifyEmail, resendVerification, forgotPassword, resetPassword, updateProfile, logout, setUser }}>{children}</Context.Provider>;
+  }, []);
+  const value = useMemo<AuthValue>(() => ({
+    user,
+    loading,
+    sessionCheckError,
+    retrySessionCheck,
+    login,
+    register,
+    verifyEmail,
+    resendVerification,
+    forgotPassword,
+    resetPassword,
+    updateProfile,
+    logout,
+    setUser,
+  }), [
+    user,
+    loading,
+    sessionCheckError,
+    retrySessionCheck,
+    login,
+    register,
+    verifyEmail,
+    resendVerification,
+    forgotPassword,
+    resetPassword,
+    updateProfile,
+    logout,
+  ]);
+  return <Context.Provider value={value}>{children}</Context.Provider>;
 }
 export function useAuth() { const value = useContext(Context); if (!value) throw new Error('AuthProvider is required'); return value; }
 export function useOptionalAuth() { return useContext(Context); }

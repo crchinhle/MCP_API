@@ -1,13 +1,18 @@
 import { Alert, Button, Drawer, Form, Input, Modal, Select, Table } from 'antd';
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { usePaymentHistory, usePaymentReviews, useReviewPayment } from '../../application/orders/orderQueries';
+import { mergeUniqueById } from '../../application/assistance/assistanceQueries';
+import { useInfinitePaymentReviews, usePaymentHistory, useReviewPayment } from '../../application/orders/orderQueries';
 import type { PaymentReviewDto, ReviewPaymentDto } from '../../infrastructure/api/generated';
 import { paginationTextControls } from '../theme';
 import { CodeValue, DataTableFrame, EmptyState, ErrorState, KeyValueList, LoadingState, MoneyValue, Section, StatusChip, ModalFocusBoundary, paymentClassificationLabels, paymentClassificationTone, paymentReviewLabels } from './WorkspacePrimitives';
 
 export function PaymentReviewPanel() {
-  const reviews = usePaymentReviews();
+  const reviews = useInfinitePaymentReviews();
+  const reviewItems = useMemo(
+    () => mergeUniqueById(reviews.data?.pages),
+    [reviews.data?.pages],
+  );
   const payments = usePaymentHistory();
   const review = useReviewPayment();
   const resetReview = review.reset;
@@ -42,7 +47,7 @@ export function PaymentReviewPanel() {
       activeReviewId.current = undefined;
     };
   }, [activeId, resetReview]);
-  const selected = reviews.data?.find((row) => row.id === activeId);
+  const selected = reviewItems.find((row) => row.id === activeId);
   const awaitingSourcesForUrl = Boolean(
     urlTransactionId && !selected && (reviews.isLoading || payments.isLoading),
   );
@@ -55,16 +60,25 @@ export function PaymentReviewPanel() {
       payments.data?.some((item) => item.transactionId === activeId),
   );
   const drawerOpen = Boolean(activeId) && !awaitingSourcesForUrl && !ownedByHistoryOnly;
-  const open = reviews.data?.filter((row) => row.reviewStatus === 'OPEN') ?? [];
-  const closed = reviews.data?.filter((row) => row.reviewStatus === 'RESOLVED' || row.reviewStatus === 'CLOSED_NO_ACTION') ?? [];
-  const time = (value: string | null | undefined) => value && Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleString('vi-VN') : 'Chưa xác định';
-  const removeTransactionFromUrl = () => {
+  const open = useMemo(
+    () => reviewItems.filter((row) => row.reviewStatus === 'OPEN'),
+    [reviewItems],
+  );
+  const closed = useMemo(
+    () =>
+      reviewItems.filter(
+        (row) => row.reviewStatus === 'RESOLVED' || row.reviewStatus === 'CLOSED_NO_ACTION',
+      ),
+    [reviewItems],
+  );
+  const time = useCallback((value: string | null | undefined) => value && Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleString('vi-VN') : 'Chưa xác định', []);
+  const removeTransactionFromUrl = useCallback(() => {
     setParams((current) => {
       const next = new URLSearchParams(current);
       next.delete('transactionId');
       return next;
     }, { replace: true });
-  };
+  }, [setParams]);
 
   const closeReview = () => {
     setManualSelectedId(undefined);
@@ -92,18 +106,31 @@ export function PaymentReviewPanel() {
     });
   };
 
-  const columns = [
-    { title: 'Giao dịch / đơn hàng', render: (_: unknown, row: PaymentReviewDto) => <div className="ops-cell-lines"><CodeValue value={row.orderNumber ?? row.providerEventId} /><small>{row.providerTransactionReference ?? 'Chưa có mã giao dịch'}</small></div> },
-    { title: 'Phân loại', dataIndex: 'classification', render: (value: string) => <StatusChip tone={paymentClassificationTone(value)}>{paymentClassificationLabels[value] ?? 'Chưa xác định'}</StatusChip> },
-    { title: 'Số tiền', align: 'right' as const, dataIndex: 'amountVnd', render: (value: number) => <MoneyValue amount={value} /> },
-    { title: 'Thời gian', dataIndex: 'receivedAt', render: (value: string) => <span className="ops-time">{time(value)}</span> },
-    { title: 'Rà soát', dataIndex: 'reviewStatus', render: (value: string) => <StatusChip tone={value === 'OPEN' ? 'warning' : value === 'RESOLVED' || value === 'CLOSED_NO_ACTION' ? 'success' : 'neutral'}>{paymentReviewLabels[value] ?? 'Chưa xác định'}</StatusChip> },
-    { title: 'Thao tác', render: (_: unknown, row: PaymentReviewDto) => <Button onClick={() => { if (urlTransactionId) removeTransactionFromUrl(); setManualSelectedId(row.id); resetReview(); }}>{row.reviewStatus === 'OPEN' ? 'Kiểm tra giao dịch' : 'Xem chi tiết rà soát'}</Button> },
-  ];
+  const columns = useMemo(
+    () => [
+      { title: 'Giao dịch / đơn hàng', render: (_: unknown, row: PaymentReviewDto) => <div className="ops-cell-lines"><CodeValue value={row.orderNumber ?? row.providerEventId} /><small>{row.providerTransactionReference ?? 'Chưa có mã giao dịch'}</small></div> },
+      { title: 'Phân loại', dataIndex: 'classification', render: (value: string) => <StatusChip tone={paymentClassificationTone(value)}>{paymentClassificationLabels[value] ?? 'Chưa xác định'}</StatusChip> },
+      { title: 'Số tiền', align: 'right' as const, dataIndex: 'amountVnd', render: (value: number) => <MoneyValue amount={value} /> },
+      { title: 'Thời gian', dataIndex: 'receivedAt', render: (value: string) => <span className="ops-time">{time(value)}</span> },
+      { title: 'Rà soát', dataIndex: 'reviewStatus', render: (value: string) => <StatusChip tone={value === 'OPEN' ? 'warning' : value === 'RESOLVED' || value === 'CLOSED_NO_ACTION' ? 'success' : 'neutral'}>{paymentReviewLabels[value] ?? 'Chưa xác định'}</StatusChip> },
+      { title: 'Thao tác', render: (_: unknown, row: PaymentReviewDto) => <Button onClick={() => { if (urlTransactionId) removeTransactionFromUrl(); setManualSelectedId(row.id); resetReview(); }}>{row.reviewStatus === 'OPEN' ? 'Kiểm tra giao dịch' : 'Xem chi tiết rà soát'}</Button> },
+    ],
+    [removeTransactionFromUrl, resetReview, time, urlTransactionId],
+  );
   return <Section ariaLabel="Xử lý thanh toán cần kiểm tra" className="ops-review-section" title="Thanh toán cần kiểm tra" description="Rà soát các giao dịch chưa có kết luận và tra cứu bằng chứng đã lưu." actions={<Button onClick={() => setHistoryOpen((value) => !value)} aria-expanded={historyOpen}>Lịch sử rà soát</Button>}>
     {reviews.isLoading ? <LoadingState variant="table" /> : reviews.isError ? <ErrorState title="Không thể tải giao dịch cần kiểm tra" message="Vui lòng tải lại danh sách trước khi rà soát giao dịch." action={<Button loading={reviews.isFetching} onClick={() => void reviews.refetch()}>Thử lại</Button>} /> : <>
       {open.length ? <DataTableFrame className="ops-review-table" ariaLabel="Giao dịch cần rà soát"><p className="ops-table-scroll-hint muted-copy">Cuộn ngang để xem thêm cột.</p><Table<PaymentReviewDto> pagination={{ ...paginationTextControls, pageSize: 5, showSizeChanger: false, showLessItems: true, responsive: true }} rowKey="id" dataSource={open} scroll={{ x: 1160 }} columns={columns} /></DataTableFrame> : <EmptyState compact title="Không có giao dịch cần kiểm tra" description="Các giao dịch cần rà soát sẽ xuất hiện tại đây. Kết quả đã xử lý vẫn có trong Lịch sử rà soát." />}
       {historyOpen ? <><h3 className="ops-subheading">Kết quả rà soát đã lưu</h3><DataTableFrame className="ops-review-table" ariaLabel="Kết quả rà soát đã lưu"><p className="ops-table-scroll-hint muted-copy">Cuộn ngang để xem thêm cột.</p><Table<PaymentReviewDto> rowKey="id" dataSource={closed} columns={columns} scroll={{ x: 1160 }} pagination={{ ...paginationTextControls, pageSize: 5, showLessItems: true, responsive: true }} locale={{ emptyText: <EmptyState compact title="Chưa có kết quả rà soát đã lưu." description="Kết quả sẽ xuất hiện sau khi giao dịch được kiểm tra." /> }} /></DataTableFrame></> : null}
+      {reviews.hasNextPage ? (
+        <div className="buyer-pagination-bar">
+          <Button
+            loading={reviews.isFetchingNextPage}
+            onClick={() => void reviews.fetchNextPage()}
+          >
+            Tải thêm
+          </Button>
+        </div>
+      ) : null}
     </>}
     {reviewSaved ? <p role="status">Đã lưu kết quả kiểm tra.</p> : null}
     <Drawer className="system-drawer" title="Chi tiết rà soát thanh toán" size={560} open={drawerOpen} onClose={closeReview}>

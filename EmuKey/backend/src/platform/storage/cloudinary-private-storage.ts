@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
+import type { ReadableStream } from 'node:stream/web';
 
+import { withDeadline } from '../lifecycle/with-deadline.js';
 import type { PrivateStoragePort } from './private-storage.port.js';
 
 interface CloudinaryOptions {
@@ -8,6 +10,7 @@ interface CloudinaryOptions {
   apiSecret: string;
   folder: string;
   timeoutMs?: number;
+  maxDownloadBytes?: number;
 }
 
 export class CloudinaryPrivateStorage implements PrivateStoragePort {
@@ -25,22 +28,24 @@ export class CloudinaryPrivateStorage implements PrivateStoragePort {
     form.append('timestamp', timestamp);
     form.append('type', 'authenticated');
     form.append('signature', signature);
-    const response = await this.fetch(`https://api.cloudinary.com/v1_1/${encodeURIComponent(this.options.cloudName)}/raw/upload`, { method: 'POST', body: form });
-    if (!response.ok) throw new Error(`CLOUDINARY_UPLOAD_${response.status}`);
+    await this.request('upload', { method: 'POST', body: form }, (response) => {
+      if (!response.ok) throw new Error(`CLOUDINARY_UPLOAD_${response.status}`);
+    });
   }
 
   async get(key: string): Promise<Buffer | null> {
     const timestamp = Math.floor(Date.now() / 1000).toString();
     const publicId = this.cloudinaryPublicId(key);
     const signature = sign({ public_id: publicId, timestamp, type: 'authenticated' }, this.options.apiSecret);
-    const response = await this.fetch(`https://api.cloudinary.com/v1_1/${encodeURIComponent(this.options.cloudName)}/raw/download`, {
+    return this.request('download', {
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({ api_key: this.options.apiKey, public_id: publicId, timestamp, type: 'authenticated', signature }),
+    }, (response) => {
+      if (response.status === 404) return null;
+      if (!response.ok) throw new Error(`CLOUDINARY_DOWNLOAD_${response.status}`);
+      return this.readDownload(response);
     });
-    if (response.status === 404) return null;
-    if (!response.ok) throw new Error(`CLOUDINARY_DOWNLOAD_${response.status}`);
-    return Buffer.from(await response.arrayBuffer());
   }
 
   async delete(key: string): Promise<void> {
@@ -48,8 +53,11 @@ export class CloudinaryPrivateStorage implements PrivateStoragePort {
     const publicId = this.cloudinaryPublicId(key);
     const signature = sign({ public_id: publicId, timestamp, type: 'authenticated' }, this.options.apiSecret);
     const form = new URLSearchParams({ api_key: this.options.apiKey, public_id: publicId, timestamp, type: 'authenticated', signature });
-    const response = await this.fetch(`https://api.cloudinary.com/v1_1/${encodeURIComponent(this.options.cloudName)}/raw/destroy`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: form });
-    if (!response.ok) throw new Error(`CLOUDINARY_DELETE_${response.status}`);
+    await this.request('destroy', {
+      method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: form,
+    }, (response) => {
+      if (!response.ok) throw new Error(`CLOUDINARY_DELETE_${response.status}`);
+    });
   }
 
   private publicId(key: string): string {
@@ -62,14 +70,48 @@ export class CloudinaryPrivateStorage implements PrivateStoragePort {
     return `${this.options.folder.replace(/\/+$/u, '')}/${publicId}`;
   }
 
-  private async fetch(input: string, init: RequestInit): Promise<Response> {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), this.options.timeoutMs ?? 15_000);
-    try {
-      return await fetch(input, { ...init, signal: controller.signal });
-    } finally {
-      clearTimeout(timeout);
+  private async readDownload(response: Response): Promise<Buffer> {
+    const maxBytes = this.options.maxDownloadBytes ?? 10_485_760;
+    if (Number(response.headers.get('content-length')) > maxBytes) {
+      throw new Error('CLOUDINARY_DOWNLOAD_TOO_LARGE');
     }
+    // Fetch response bodies are byte streams. Undici leaves the chunk type unspecified.
+    const body = response.body as ReadableStream<Uint8Array> | null;
+    const reader = body?.getReader();
+    if (!reader) return Buffer.alloc(0);
+
+    const chunks: Uint8Array[] = [];
+    let bytes = 0;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) return Buffer.concat(chunks, bytes);
+        bytes += value.byteLength;
+        if (bytes > maxBytes) throw new Error('CLOUDINARY_DOWNLOAD_TOO_LARGE');
+        chunks.push(value);
+      }
+    } catch (error) {
+      await reader.cancel().catch(() => undefined);
+      throw error;
+    } finally {
+      reader.releaseLock();
+    }
+  }
+
+  private request<T>(
+    action: 'upload' | 'download' | 'destroy',
+    init: RequestInit,
+    handle: (response: Response) => T | Promise<T>,
+  ): Promise<T> {
+    const url = `https://api.cloudinary.com/v1_1/${encodeURIComponent(this.options.cloudName)}/raw/${action}`;
+    return withDeadline(async (signal) => {
+      const response = await fetch(url, { ...init, signal });
+      try {
+        return await handle(response);
+      } finally {
+        if (!response.bodyUsed) await response.body?.cancel().catch(() => undefined);
+      }
+    }, this.options.timeoutMs ?? 15_000, 'CLOUDINARY_TIMEOUT');
   }
 }
 

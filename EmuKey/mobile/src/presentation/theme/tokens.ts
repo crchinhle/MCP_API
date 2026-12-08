@@ -86,7 +86,6 @@ export const fontFamilies = {
   headingBold: 'BricolageGrotesque_700Bold',
   brand: 'BricolageGrotesque_700Bold',
   mono: 'IBMPlexMono_400Regular',
-  monoMedium: 'IBMPlexMono_500Medium',
 } as const;
 
 export const typography = {

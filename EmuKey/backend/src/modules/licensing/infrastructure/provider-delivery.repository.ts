@@ -1,8 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
+import { withTransaction } from '../../../platform/database/with-transaction.js';
+import { cursorTimestampKey, paginate, type Pagination } from '../../../platform/http/cursor-pagination.js';
 import type { ProviderLicenseMessage } from '../domain/provider-delivery-policy.js';
+import { timestampCursorKey } from '../licensing-pagination.js';
 import type { EncryptedLicenseSecret } from './license-secret-codec.js';
 import type { ProviderIntegrationRow } from './provider-integration.repository.js';
+
+const DELIVERY_COLUMNS = `id,license_id AS "licenseId",revision::float8,
+  status,attempt_count AS "attemptCount",last_error_code AS "lastErrorCode",
+  accepted_at AS "acceptedAt",created_at AS "createdAt"`;
 
 export interface ProviderDeliveryRow {
   id: string;
@@ -92,18 +99,21 @@ export class ProviderDeliveryRepository {
     );
   }
 
-  async snapshotBasis(client: PoolClient, licenseId: string) {
-    return (
-      (
-        await client.query<Record<string, unknown>>(
-          `SELECT l.*,o.plan_version_snapshot,o.plan_name_snapshot,o.entitlements_snapshot,
-      i.id AS integration_id,i.config_version FROM licenses l JOIN orders o ON o.id=l.origin_order_id
-      JOIN provider_integrations i ON i.provider_user_id=l.provider_user_id
-      WHERE l.id=$1 AND l.fulfillment_mode='PROVIDER_HANDOFF' FOR UPDATE OF l`,
-          [licenseId],
-        )
-      ).rows[0] ?? null
+  async snapshotBasis(client: PoolClient, licenseId: string): Promise<Record<string, unknown> | null> {
+    const { rows: [license] } = await client.query<Record<string, unknown>>(
+      `SELECT l.*,o.plan_version_snapshot,o.plan_name_snapshot,o.entitlements_snapshot
+       FROM licenses l JOIN orders o ON o.id=l.origin_order_id
+       WHERE l.id=$1 AND l.fulfillment_mode='PROVIDER_HANDOFF' FOR UPDATE OF l`,
+      [licenseId],
     );
+    if (!license) return null;
+    const { rows: [integration] } = await client.query<Pick<ProviderIntegrationRow, 'id' | 'config_version'>>(
+      'SELECT id, config_version FROM provider_integrations WHERE provider_user_id=$1 FOR SHARE',
+      [license.provider_user_id],
+    );
+    return integration
+      ? { ...license, integration_id: integration.id, config_version: integration.config_version }
+      : null;
   }
 
   async recordSnapshot(
@@ -258,35 +268,53 @@ export class ProviderDeliveryRepository {
     );
   }
 
-  async transaction<T>(work: (client: PoolClient) => Promise<T>): Promise<T> {
-    const client = await this.pool.connect();
-    try {
-      await client.query('BEGIN');
-      const result = await work(client);
-      await client.query('COMMIT');
-      return result;
-    } catch (error) {
-      await client.query('ROLLBACK');
-      throw error;
-    } finally {
-      client.release();
-    }
+  transaction<T>(work: (client: PoolClient) => Promise<T>): Promise<T> {
+    return withTransaction(this.pool, work);
+  }
+
+  async reconcileQueue(): Promise<void> {
+    await this.pool.query(
+      `WITH exhausted_leases AS (
+         SELECT id FROM provider_license_deliveries
+         WHERE status='SENDING' AND lease_expires_at<=now() AND attempt_count>=8
+         ORDER BY lease_expires_at,id LIMIT 100 FOR UPDATE SKIP LOCKED
+       ), mismatched_config AS (
+         SELECT d.id FROM provider_license_deliveries d
+         JOIN provider_integrations i ON i.id=d.integration_id
+         WHERE d.status IN ('PENDING','RETRY_WAIT') AND d.config_version<>i.config_version
+         ORDER BY d.created_at,d.id LIMIT 100 FOR UPDATE OF d SKIP LOCKED FOR SHARE OF i SKIP LOCKED
+       ), failures AS (
+         SELECT id,'PROVIDER_LEASE_EXHAUSTED' AS error_code FROM exhausted_leases
+         UNION ALL
+         SELECT id,'PROVIDER_CONFIG_CHANGED' AS error_code FROM mismatched_config
+       )
+       UPDATE provider_license_deliveries d SET status='FAILED',last_error_code=failures.error_code,
+         lease_token=NULL,lease_expires_at=NULL,updated_at=now()
+       FROM failures WHERE d.id=failures.id`,
+    );
   }
 
   async claim(): Promise<ProviderDeliveryRow | null> {
-    await this.pool
-      .query(`UPDATE provider_license_deliveries SET status='FAILED',last_error_code='PROVIDER_LEASE_EXHAUSTED',
-      lease_token=NULL,lease_expires_at=NULL,updated_at=now() WHERE status='SENDING' AND lease_expires_at<=now() AND attempt_count>=8`);
     const result = await this.pool.query<ProviderDeliveryRow>(
-      `WITH candidate AS (
-      SELECT d.id FROM provider_license_deliveries d
-      JOIN provider_integrations i ON i.id=d.integration_id AND i.config_version=d.config_version AND i.status='ENABLED'
-      WHERE d.attempt_count<8 AND ((d.status IN ('PENDING','RETRY_WAIT') AND d.next_attempt_at<=now()) OR
-        (d.status='SENDING' AND d.lease_expires_at<=now()))
-      ORDER BY d.created_at FOR UPDATE OF d SKIP LOCKED LIMIT 1)
-      UPDATE provider_license_deliveries d SET status='SENDING',lease_token=$1,
-        lease_expires_at=now()+interval '45 seconds',attempt_count=attempt_count+1,updated_at=now()
-      FROM candidate WHERE d.id=candidate.id RETURNING d.*`,
+      `WITH due AS (
+         SELECT d.id,d.created_at FROM provider_license_deliveries d
+         JOIN provider_integrations i ON i.id=d.integration_id AND i.config_version=d.config_version AND i.status='ENABLED'
+         WHERE d.attempt_count<8 AND d.status IN ('PENDING','RETRY_WAIT') AND d.next_attempt_at<=now()
+         ORDER BY d.created_at,d.id LIMIT 1 FOR UPDATE OF d SKIP LOCKED
+       ), expired AS (
+         SELECT d.id,d.created_at FROM provider_license_deliveries d
+         JOIN provider_integrations i ON i.id=d.integration_id AND i.config_version=d.config_version AND i.status='ENABLED'
+         WHERE d.attempt_count<8 AND d.status='SENDING' AND d.lease_expires_at<=now()
+         ORDER BY d.created_at,d.id LIMIT 1 FOR UPDATE OF d SKIP LOCKED
+       ), candidate AS (
+         SELECT id,created_at FROM due
+         UNION ALL
+         SELECT id,created_at FROM expired
+         ORDER BY created_at,id LIMIT 1
+       )
+       UPDATE provider_license_deliveries d SET status='SENDING',lease_token=$1,
+         lease_expires_at=now()+interval '45 seconds',attempt_count=attempt_count+1,updated_at=now()
+       FROM candidate WHERE d.id=candidate.id RETURNING d.*`,
       [randomUUID()],
     );
     return result.rows[0] ?? null;
@@ -294,13 +322,38 @@ export class ProviderDeliveryRepository {
 
   async list(providerId?: string, status?: string, offset = 0) {
     const result = await this.pool.query<Record<string, unknown>>(
-      `SELECT id,license_id AS "licenseId",revision::float8,
-      status,attempt_count AS "attemptCount",last_error_code AS "lastErrorCode",
-      accepted_at AS "acceptedAt",created_at AS "createdAt" FROM provider_license_deliveries
+      `SELECT ${DELIVERY_COLUMNS} FROM provider_license_deliveries
       WHERE ($1::uuid IS NULL OR provider_user_id=$1) AND ($2::text IS NULL OR status=$2)
       ORDER BY created_at DESC LIMIT 50 OFFSET $3`,
       [providerId ?? null, status ?? null, offset],
     );
     return result.rows;
+  }
+
+  async listPage(providerId: string | undefined, status: string | undefined, page: Pagination) {
+    const { limit, cursor } = page;
+    const values: unknown[] = [limit + 1];
+    const conditions: string[] = [];
+    if (providerId !== undefined) conditions.push(`provider_user_id=$${values.push(providerId)}`);
+    if (status !== undefined) conditions.push(`status=$${values.push(status)}`);
+    if (cursor) {
+      const timestamp = values.push(cursorTimestampKey(cursor));
+      const id = values.push(cursor.id);
+      conditions.push(`(created_at,id)<($${timestamp}::timestamptz,$${id}::uuid)`);
+    }
+    const { rows } = await this.pool.query<Record<string, unknown> & { id: string; cursorKey: string }>(
+      `SELECT ${DELIVERY_COLUMNS}, ${timestampCursorKey('created_at')} AS "cursorKey"
+       FROM provider_license_deliveries
+       ${conditions.length ? `WHERE ${conditions.join(' AND ')}` : ''}
+       ORDER BY created_at DESC,id DESC LIMIT $1`,
+      values,
+    );
+    const { items, nextCursor } = paginate(rows, limit, (row) => ({ k: row.cursorKey, id: row.id }));
+    return {
+      items: items.map(({ id, licenseId, revision, status, attemptCount, lastErrorCode, acceptedAt, createdAt }) => ({
+        id, licenseId, revision, status, attemptCount, lastErrorCode, acceptedAt, createdAt,
+      })),
+      nextCursor,
+    };
   }
 }

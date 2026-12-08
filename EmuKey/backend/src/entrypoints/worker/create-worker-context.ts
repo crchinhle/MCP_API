@@ -1,8 +1,17 @@
-import type { INestApplicationContext } from '@nestjs/common';
-import { NestFactory } from '@nestjs/core';
+import { Global, Module, type INestApplicationContext } from '@nestjs/common';
+import { DiscoveryModule, NestFactory } from '@nestjs/core';
 import { Logger } from 'nestjs-pino';
 
+import { USE_WORKER_POOL } from '../../platform/database/database-pool.js';
 import { WorkerModule } from '../../worker.module.js';
+
+@Global()
+@Module({
+  imports: [WorkerModule, DiscoveryModule],
+  providers: [{ provide: USE_WORKER_POOL, useValue: true }],
+  exports: [USE_WORKER_POOL],
+})
+class WorkerRuntimeModule {}
 
 export interface CreateWorkerContextOptions {
   logger?: false;
@@ -16,12 +25,11 @@ export async function createWorkerContext(
       ? ({ logger: false } as const)
       : ({ bufferLogs: true } as const);
   const context = await NestFactory.createApplicationContext(
-    WorkerModule,
-    loggingOptions,
+    WorkerRuntimeModule,
+    { abortOnError: false, ...loggingOptions },
   );
   if (options.logger !== false) {
     context.useLogger(context.get(Logger));
   }
-  context.enableShutdownHooks();
   return context;
 }

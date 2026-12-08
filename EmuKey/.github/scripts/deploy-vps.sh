@@ -126,6 +126,7 @@ rollback_on_failure() {
     fi
   done
   if (( started_update )); then
+    # Online indexes are compatible with the previous images. Rollback checks readiness.
     if activate && verify_running_images && check_public 'https://emukey.app/api/v1/health/ready' application/json; then
       echo 'Rollback restored the previous release.' >&2
     else
@@ -152,10 +153,23 @@ trap 'exit 143' TERM
 git switch --detach "$revision"
 compose config --quiet
 compose build "${services[@]}"
+# DATABASE_URL for index maintenance must be a direct PostgreSQL session connection.
+compose run --rm -T --no-deps api node dist/entrypoints/database/migrate.js --apply
+compose run --rm -T --no-deps api node dist/entrypoints/database/apply-indexes.js
 compose run --rm -T --no-deps api node --input-type=module -e '
   const { ServiceTermsContent } = await import("./dist/platform/terms/service-terms-content.js");
   await new ServiceTermsContent().onModuleInit();
-  await import("./dist/entrypoints/database/verify.js");
+  const { databaseCliLogger, withDatabase } = await import("./dist/platform/database/database-cli.js");
+  const { verifyBeforeIndexRetirement } = await import("./dist/platform/database/verify-baseline-database.js");
+  await withDatabase(async (database) => {
+    await database.query("BEGIN READ ONLY");
+    try {
+      const report = await verifyBeforeIndexRetirement(database);
+      databaseCliLogger.info({ event: "database.verified", report }, "Baseline database verification completed");
+    } finally {
+      await database.query("ROLLBACK");
+    }
+  });
 '
 compose run --rm -T --no-deps web caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 
@@ -167,5 +181,11 @@ check_public 'https://emukey.app/' text/html
 worker=$(compose ps --quiet worker)
 [[ -n $worker && $(docker inspect --format '{{.State.Status}} {{.RestartCount}}' "$worker") == 'running 0' ]]
 activate_provider_demo
+# Commit the release before optional cleanup. Retirement rechecks the baseline
+# under the maintenance lock and leaves replacement unique indexes in place.
+trap - EXIT HUP INT TERM
+if ! compose run --rm -T --no-deps api node dist/entrypoints/database/apply-indexes.js --retire; then
+  echo 'Deployment passed verification. Retired database index cleanup failed and can be retried.' >&2
+fi
 echo "Deployed and verified $revision. Previous Git revision: $stable_revision."
 printf 'EMUKEY_DEPLOYED %s\n' "$revision"

@@ -29,6 +29,32 @@ const validEnvironment = {
 };
 
 describe('validateEnvironment', () => {
+  it('defaults the statistics cache to 60 seconds and accepts zero to disable it', () => {
+    expect(validateEnvironment(validEnvironment).STATISTICS_CACHE_TTL_SECONDS).toBe(60);
+    expect(validateEnvironment({ ...validEnvironment, STATISTICS_CACHE_TTL_SECONDS: '0' })
+      .STATISTICS_CACHE_TTL_SECONDS).toBe(0);
+    expect(() => validateEnvironment({ ...validEnvironment, STATISTICS_CACHE_TTL_SECONDS: '-1' }))
+      .toThrow('STATISTICS_CACHE_TTL_SECONDS');
+  });
+
+  it('disables the global limits by default in tests and accepts explicit overrides', () => {
+    expect(validateEnvironment(validEnvironment)).toMatchObject({
+      GLOBAL_RATE_LIMIT_PER_IP_PER_MINUTE: 0,
+      GLOBAL_RATE_LIMIT_PER_USER_PER_MINUTE: 0,
+    });
+    expect(validateEnvironment({
+      ...validEnvironment,
+      GLOBAL_RATE_LIMIT_PER_IP_PER_MINUTE: '3',
+      GLOBAL_RATE_LIMIT_PER_USER_PER_MINUTE: '2',
+    })).toMatchObject({
+      GLOBAL_RATE_LIMIT_PER_IP_PER_MINUTE: 3,
+      GLOBAL_RATE_LIMIT_PER_USER_PER_MINUTE: 2,
+    });
+    expect(() => validateEnvironment({
+      ...validEnvironment, GLOBAL_RATE_LIMIT_PER_IP_PER_MINUTE: '-1',
+    })).toThrow('GLOBAL_RATE_LIMIT_PER_IP_PER_MINUTE');
+  });
+
   it('enables QR simulation only for an explicitly configured sandbox deployment', () => {
     const id = '832529c1-0000-4000-8000-fa163e2f7c98';
     const testConfig = { ...validEnvironment, WEB_APP_URL: 'http://localhost:5173', SEPAY_QR_ENV: 'sandbox',

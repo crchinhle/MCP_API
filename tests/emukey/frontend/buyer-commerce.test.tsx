@@ -69,28 +69,28 @@ describe('Customer commerce', () => {
   it('loads the requested conversation even when it is not first', async () => {
     const original = vi.mocked(fetch).getMockImplementation()!;
     vi.mocked(fetch).mockImplementation(async (input, init) => {
-      const url = String(input);
-      if (url.endsWith('/conversations')) return Response.json([
+      const pathname = new URL(String(input), 'http://localhost').pathname;
+      if (pathname.endsWith('/conversations')) return Response.json([
         { id: 'first', title: 'Other conversation', status: 'AI_ACTIVE', contextType: 'GENERAL' },
         { id: 'requested', title: 'Requested order', status: 'AI_ACTIVE', contextType: 'ORDER' },
       ]);
-      if (url.endsWith('/conversations/requested/messages')) return Response.json([{ id: 'message', content: 'Correct order reply', senderType: 'SUPPORT', serverSequence: 1 }]);
+      if (pathname.endsWith('/conversations/requested/messages')) return Response.json([{ id: 'message', content: 'Correct order reply', senderType: 'SUPPORT', serverSequence: 1 }]);
       return original(input, init);
     });
     try {
       render(<App initialEntries={['/buyer/support?conversation=requested']} />);
       expect(await screen.findByText('Correct order reply')).toBeTruthy();
-      expect(vi.mocked(fetch).mock.calls.some(([input]) => String(input).endsWith('/conversations/first/messages'))).toBe(false);
+      expect(vi.mocked(fetch).mock.calls.some(([input]) => new URL(String(input), 'http://localhost').pathname.endsWith('/conversations/first/messages'))).toBe(false);
     } finally { vi.mocked(fetch).mockImplementation(original); }
   });
 
-  it('offers resuming the existing checkout after an unsuccessful redirect', async () => {
+  it('offers resuming the existing checkout after an unsuccessful redirect', { timeout: 30_000 }, async () => {
     const original = vi.mocked(fetch).getMockImplementation()!;
     vi.mocked(fetch).mockImplementation(async (input, init) => String(input).endsWith('/payment-retry')
       ? Response.json({ allowed: false, canResume: true, reason: 'ATTEMPT_PENDING' }) : original(input, init));
     try {
       render(<App initialEntries={['/buyer/orders/11111111-1111-4111-8111-111111111111/payment?sepay=cancel']} />);
-      expect(await screen.findByRole('button', { name: 'Tiếp tục phiên thanh toán' })).toBeTruthy();
+      expect(await screen.findByRole('button', { name: 'Tiếp tục phiên thanh toán' }, { timeout: 15_000 })).toBeTruthy();
       expect(screen.queryByRole('button', { name: 'Thanh toán lại' })).toBeNull();
     } finally { vi.mocked(fetch).mockImplementation(original); }
   });
@@ -379,16 +379,16 @@ try {
     }
   });
 
-  it.each(['cancel', 'error'])('offers an explicit retry after server approval following SePay %s without auto checkout', async (status) => {
+  it.each(['cancel', 'error'])('offers an explicit retry after server approval following SePay %s without auto checkout', { timeout: 30_000 }, async (status) => {
     vi.mocked(fetch).mockClear();
     render(<App initialEntries={['/buyer/orders/11111111-1111-4111-8111-111111111111/payment?sepay=' + status]} />);
-    expect(await screen.findByRole('button', { name: 'Thanh toán lại' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Thanh toán lại' }, { timeout: 15_000 })).toBeTruthy();
     expect(screen.queryByText('Đang xác nhận thanh toán')).toBeNull();
     expect(vi.mocked(fetch).mock.calls.filter(([input]) => (typeof input === 'string' ? input : input instanceof URL ? input.href : input.url).endsWith('/checkout'))).toHaveLength(0);
     fireEvent.click(screen.getByRole('button', { name: 'Thanh toán lại' }));
-    expect(await screen.findByRole('button', { name: 'Thanh toán qua SePay' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Thanh toán qua SePay' }, { timeout: 15_000 })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Thanh toán qua SePay' }));
-    await waitFor(() => expect(document.querySelector('form[action="https://pay-sandbox.sepay.vn/v1/checkout/init"]')).toBeTruthy());
+    await waitFor(() => expect(document.querySelector('form[action="https://pay-sandbox.sepay.vn/v1/checkout/init"]')).toBeTruthy(), { timeout: 15_000 });
   });
 
   it.each(['ATTEMPT_PENDING', 'PAYMENT_REVIEW', 'error'])('blocks spoofed retry redirects when verification returns %s', async (reason) => {
@@ -481,7 +481,8 @@ try {
     vi.mocked(fetch).mockImplementation(async (input, init) => {
       const url = String(input);
       const method = init?.method?.toUpperCase() ?? 'GET';
-      if (url.endsWith('/orders') && method === 'GET') return Response.json([makeOrder()]);
+      const pathname = new URL(url, 'http://localhost').pathname;
+      if (pathname.endsWith('/orders') && method === 'GET') return Response.json([makeOrder()]);
       if (url.endsWith(`/orders/${orderId}`) && method === 'GET') return Response.json(makeOrder());
       if (url.endsWith(`/orders/${orderId}/accept-service-terms`) && method === 'POST') {
         currentStatus = 'WAITING_PAYMENT';

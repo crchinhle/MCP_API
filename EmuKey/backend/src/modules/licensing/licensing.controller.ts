@@ -8,12 +8,15 @@ import {
   Get,
   HttpCode,
   Req,
+  Query,
+  Res,
   UseGuards,
 } from '@nestjs/common';
-import type { Request } from 'express';
+import type { Request, Response } from 'express';
 import { ApiBadRequestResponse, ApiBearerAuth, ApiCreatedResponse, ApiForbiddenResponse, ApiNotFoundResponse, ApiOkResponse, ApiOperation, ApiParam, ApiTags, ApiUnauthorizedResponse } from '@nestjs/swagger';
 
 import { ApiErrorEnvelopeDto } from '../../platform/http/api-error.dto.js';
+import { ApiCursorPagination, setNextCursorHeader } from '../../platform/http/cursor-pagination.js';
 import { CurrentUser, Roles } from '../identity-access/security.decorators.js';
 import { AuthGuard, OptionalAuthGuard, RolesGuard } from '../identity-access/security.guards.js';
 import type { AuthPrincipal } from '../identity-access/identity.types.js';
@@ -39,6 +42,7 @@ import {
 } from './licensing.dto.js';
 import { UpdateDeviceMetadataDto } from './licensing.dto.js';
 import { LicensingService } from './licensing.service.js';
+import { parseLicensingPagination } from './licensing-pagination.js';
 import { LicenseDeviceDto } from '../blockchain/presentation/license.dto.js';
 
 @ApiTags('licensing')
@@ -60,9 +64,7 @@ export class LicensingController {
   @ApiOperation({ summary: 'Create a device challenge; activation challenges resolve the license from the bearer activation key and require no purchaser login' })
   @ApiCreatedResponse({ type: DeviceChallengeDto })
   async challenge(@CurrentUser() actor: AuthPrincipal | undefined, @Body() dto: ActivationChallengeDto, @Req() request: Request) {
-    // Use the connected peer, not untrusted forwarded headers. A reverse proxy
-    // shares this budget and should also apply its own client-IP limit.
-    await this.service.limitPublicActivation(request.socket.remoteAddress ?? 'unknown');
+    await this.service.limitPublicActivation(request.ip ?? request.socket.remoteAddress ?? 'unknown');
     return this.service.challenge(actor ?? null, dto);
   }
 
@@ -71,7 +73,7 @@ export class LicensingController {
   @ApiOperation({ summary: 'Activate a device with a bearer activation key and device proof; no purchaser session is required' })
   @ApiCreatedResponse({ type: LicenseDeviceDto })
   async activate(@CurrentUser() actor: AuthPrincipal | undefined, @Body() dto: ActivateDeviceDto, @Req() request: Request) {
-    await this.service.limitPublicActivation(request.socket.remoteAddress ?? 'unknown');
+    await this.service.limitPublicActivation(request.ip ?? request.socket.remoteAddress ?? 'unknown');
     return this.service.activate(actor ?? null, dto);
   }
 
@@ -174,16 +176,22 @@ export class LicensingController {
   @Roles('PROVIDER_ADMIN', 'CUSTOMER')
   @ApiOperation({ summary: 'List lifecycle commands for a license owned by the caller, newest first' })
   @ApiParam({ name: 'licenseId', schema: { type: 'string', format: 'uuid' } })
-  @ApiOkResponse({ type: LicenseLifecycleHistoryItemDto, isArray: true })
-  @ApiBadRequestResponse({ type: ApiErrorEnvelopeDto, description: 'The license ID is invalid.' })
+  @ApiCursorPagination({ type: LicenseLifecycleHistoryItemDto, isArray: true })
+  @ApiBadRequestResponse({ type: ApiErrorEnvelopeDto, description: 'The license ID or pagination is invalid.' })
   @ApiUnauthorizedResponse({ type: ApiErrorEnvelopeDto })
   @ApiForbiddenResponse({ type: ApiErrorEnvelopeDto })
   @ApiNotFoundResponse({ type: ApiErrorEnvelopeDto, description: 'The license was not found for the caller.' })
-  lifecycleHistory(
+  async lifecycleHistory(
     @CurrentUser() actor: AuthPrincipal,
     @Param('licenseId', ParseUUIDPipe) licenseId: string,
+    @Query('cursor') cursor: unknown,
+    @Query('limit') limit: unknown,
+    @Res({ passthrough: true }) response: Response,
   ) {
-    return this.service.lifecycleHistory(actor, licenseId);
+    const page = parseLicensingPagination({ cursor, limit }, true);
+    const { items, nextCursor } = await this.service.lifecycleHistory(actor, licenseId, page);
+    setNextCursorHeader(response, nextCursor);
+    return items;
   }
 
   @Post('entitlements/issue')

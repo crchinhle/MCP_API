@@ -463,7 +463,7 @@ describe('customer durable license and device invariants without a local blockch
     await queries.acknowledgeActivation(customer, licenseId, deliveryId, retrieved.keyVersion);
     await expect(queries.retrieveActivation(customer, licenseId, deliveryId)).rejects.toMatchObject({ status: 404 });
     await expect(queries.find(otherCustomer, licenseId)).rejects.toMatchObject({ status: 404 });
-    await expect(queries.list(otherCustomer)).resolves.toEqual([]);
+    await expect(queries.list(otherCustomer)).resolves.toEqual({ items: [], nextCursor: null });
     await expect(queries.find(customer, licenseId)).resolves.toMatchObject({ id: licenseId, status: 'ACTIVE' });
   });
 
@@ -742,7 +742,7 @@ describe('customer durable license and device invariants without a local blockch
     expect((await pool.query('SELECT customer_user_id FROM licenses WHERE id=$1', [licenseId])).rows[0]).toMatchObject({
       customer_user_id: customer.sub,
     });
-    await expect(queries.list(otherCustomer)).resolves.toEqual([]);
+    await expect(queries.list(otherCustomer)).resolves.toEqual({ items: [], nextCursor: null });
     await expect(queries.find(otherCustomer, licenseId)).rejects.toMatchObject({ status: 404 });
     await expect(queries.retrieveActivation(otherCustomer, licenseId, randomUUID())).rejects.toMatchObject({ status: 404 });
     await expect(service.rotate(otherCustomer, licenseId, { currentKey: key, actionToken: 'unused' })).rejects.toMatchObject({ status: 404 });

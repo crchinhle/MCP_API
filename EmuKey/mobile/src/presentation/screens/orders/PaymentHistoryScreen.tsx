@@ -1,3 +1,4 @@
+import { memo, useCallback } from 'react';
 import { FlatList, RefreshControl, StyleSheet, View } from 'react-native';
 
 import {
@@ -23,7 +24,7 @@ export interface PaymentHistoryScreenProps {
   readonly onOpenOrderDetail: (orderId: string) => void;
 }
 
-function PaymentHistoryCard({
+const PaymentHistoryCard = memo(function PaymentHistoryCard({
   item,
   onOpenOrderDetail,
 }: {
@@ -115,7 +116,7 @@ function PaymentHistoryCard({
       </View>
     </SurfaceCard>
   );
-}
+});
 
 export function PaymentHistoryScreen({
   onBack,
@@ -123,6 +124,13 @@ export function PaymentHistoryScreen({
 }: PaymentHistoryScreenProps) {
   const { items, loading, refreshing, error, refreshError, reload, refresh } =
     usePaymentHistory();
+
+  const renderPaymentItem = useCallback(
+    ({ item }: { item: PaymentHistoryDto }) => (
+      <PaymentHistoryCard item={item} onOpenOrderDetail={onOpenOrderDetail} />
+    ),
+    [onOpenOrderDetail],
+  );
 
   return (
     <Screen
@@ -170,12 +178,7 @@ export function PaymentHistoryScreen({
               tintColor={colors.primary}
             />
           }
-          renderItem={({ item }) => (
-            <PaymentHistoryCard
-              item={item}
-              onOpenOrderDetail={onOpenOrderDetail}
-            />
-          )}
+          renderItem={renderPaymentItem}
         />
       )}
     </Screen>

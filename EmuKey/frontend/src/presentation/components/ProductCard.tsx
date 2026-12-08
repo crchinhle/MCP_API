@@ -2,8 +2,8 @@ import { ArrowRightOutlined } from '@ant-design/icons';
 import { Button, Card } from 'antd';
 import { Link } from 'react-router-dom';
 
-import { formatVnd } from '../../application/catalog/catalogQueries';
 import type { Product } from '../../domain/product';
+import { formatVnd } from '../formatters';
 import { ProductArtwork } from './ProductArtwork';
 
 interface ProductCardProps {

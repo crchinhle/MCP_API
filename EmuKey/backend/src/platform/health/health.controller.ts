@@ -7,11 +7,13 @@ import {
 } from '@nestjs/swagger';
 
 import { ApiErrorEnvelopeDto } from '../http/api-error.dto.js';
+import { SkipGlobalRateLimit } from '../http/global-rate-limit.js';
 import { LivenessDto, ReadinessDto } from './health.dto.js';
 import { PlatformReadinessService } from './platform-readiness.service.js';
 
 @ApiTags('platform')
 @Controller('health')
+@SkipGlobalRateLimit()
 export class HealthController {
   constructor(private readonly readiness: PlatformReadinessService) {}
 

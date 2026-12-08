@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 
 import { Pool, type PoolClient } from 'pg';
 import type { Hex } from 'viem';
+
+import { withTransaction } from '../../../platform/database/with-transaction.js';
 import { planCommitment, planCommitmentForProvider, providerNamespaceDigest } from '../../../platform/crypto/license-crypto.js';
 import type { AuthPrincipal } from '../../identity-access/identity.types.js';
 import type { BillingCycle } from '../presentation/catalog.dto.js';
@@ -138,7 +140,7 @@ export class CatalogAdminRepository {
     actor: AuthPrincipal,
     input: Required<ProductInput>,
   ): Promise<ProductRecord> {
-    return this.withTransaction(async (client) => {
+    return withTransaction(this.pool, async (client) => {
       const result = await client.query<Record<string, unknown>>(
         `INSERT INTO products (provider_user_id, code, name, description, image_url)
          VALUES ($1, $2, $3, $4, $5)
@@ -157,7 +159,7 @@ export class CatalogAdminRepository {
     id: string,
     input: ProductInput,
   ): Promise<ProductRecord> {
-    return this.withTransaction(async (client) => {
+    return withTransaction(this.pool, async (client) => {
       const current = await this.lockProduct(client, actor, id);
       if (current.status !== 'DRAFT') throw new Error('PRODUCT_NOT_DRAFT');
       const result = await client.query<Record<string, unknown>>(
@@ -183,7 +185,7 @@ export class CatalogAdminRepository {
     id: string,
     status: 'PUBLISHED' | 'ARCHIVED',
   ): Promise<ProductRecord> {
-    return this.withTransaction(async (client) => {
+    return withTransaction(this.pool, async (client) => {
       const current = await this.lockProduct(client, actor, id);
       if (status === 'PUBLISHED' && current.status !== 'DRAFT') {
         throw new Error('PRODUCT_NOT_DRAFT');
@@ -206,7 +208,7 @@ export class CatalogAdminRepository {
   }
 
   async deleteProduct(actor: AuthPrincipal, id: string): Promise<void> {
-    return this.withTransaction(async (client) => {
+    return withTransaction(this.pool, async (client) => {
       const current = await this.lockProduct(client, actor, id);
       if (current.status !== 'DRAFT') throw new Error('PRODUCT_NOT_DRAFT');
       try {
@@ -228,12 +230,12 @@ export class CatalogAdminRepository {
     productId?: string,
   ): Promise<PlanRecord[]> {
     const values: string[] = [actor.sub];
-    const productFilter = productId ? ' AND product_id = $2' : '';
+    const productFilter = productId ? ' AND pl.product_id = $2' : '';
     if (productId) values.push(productId);
     const result = await this.pool.query<Record<string, unknown>>(
-      `SELECT plans.*, (SELECT provider_user_id FROM products WHERE id=plans.product_id) AS provider_user_id FROM plans
-       WHERE product_id IN (SELECT id FROM products WHERE provider_user_id = $1)${productFilter}
-       ORDER BY created_at DESC`,
+      `SELECT pl.*, p.provider_user_id FROM plans pl JOIN products p ON p.id = pl.product_id
+       WHERE p.provider_user_id = $1${productFilter}
+       ORDER BY pl.created_at DESC`,
       values,
     );
     return result.rows.map(mapPlan);
@@ -241,7 +243,8 @@ export class CatalogAdminRepository {
 
   async findPlan(actor: AuthPrincipal, id: string): Promise<PlanRecord | null> {
     const result = await this.pool.query<Record<string, unknown>>(
-      'SELECT plans.*, (SELECT provider_user_id FROM products WHERE id=plans.product_id) AS provider_user_id FROM plans WHERE id = $1 AND product_id IN (SELECT id FROM products WHERE provider_user_id = $2)',
+      `SELECT pl.*, p.provider_user_id FROM plans pl JOIN products p ON p.id = pl.product_id
+       WHERE pl.id = $1 AND p.provider_user_id = $2`,
       [id, actor.sub],
     );
     return result.rows[0] ? mapPlan(result.rows[0]) : null;
@@ -251,7 +254,7 @@ export class CatalogAdminRepository {
     actor: AuthPrincipal,
     input: Required<PlanInput>,
   ): Promise<PlanRecord> {
-    return this.withTransaction(async (client) => {
+    return withTransaction(this.pool, async (client) => {
       const productResult = await client.query<Record<string, unknown>>(
         `SELECT p.id, p.status, u.provider_chain_address, u.provider_chain_namespace
          FROM products p
@@ -311,7 +314,7 @@ export class CatalogAdminRepository {
     id: string,
     input: PlanInput,
   ): Promise<PlanRecord> {
-    return this.withTransaction(async (client) => {
+    return withTransaction(this.pool, async (client) => {
       const current = await this.lockPlan(client, actor, id);
       if (current.status !== 'DRAFT') throw new Error('PLAN_NOT_DRAFT');
       const providerResult = await client.query<Record<string, unknown>>(
@@ -360,7 +363,7 @@ export class CatalogAdminRepository {
   }
 
   async deletePlan(actor: AuthPrincipal, id: string): Promise<void> {
-    return this.withTransaction(async (client) => {
+    return withTransaction(this.pool, async (client) => {
       const current = await this.lockPlan(client, actor, id);
       if (current.status !== 'DRAFT') throw new Error('PLAN_NOT_DRAFT');
       try {
@@ -382,7 +385,7 @@ export class CatalogAdminRepository {
     id: string,
     status: 'PUBLISHED' | 'ARCHIVED',
   ): Promise<PlanRecord> {
-    return this.withTransaction(async (client) => {
+    return withTransaction(this.pool, async (client) => {
       const currentResult = await client.query<Record<string, unknown>>(
         `SELECT pl.*, p.provider_user_id, p.status AS product_status, u.provider_chain_address, u.provider_chain_namespace
          FROM plans pl
@@ -454,28 +457,11 @@ export class CatalogAdminRepository {
     id: string,
   ): Promise<PlanRecord> {
     const result = await client.query<Record<string, unknown>>(
-      `SELECT plans.*, (SELECT provider_user_id FROM products WHERE id=plans.product_id) AS provider_user_id FROM plans
-       WHERE id = $1 AND product_id IN (SELECT id FROM products WHERE provider_user_id=$2) FOR UPDATE`,
+      `SELECT pl.*, p.provider_user_id FROM plans pl JOIN products p ON p.id = pl.product_id
+       WHERE pl.id = $1 AND p.provider_user_id = $2 FOR UPDATE OF pl`,
       [id, actor.sub],
     );
     if (!result.rows[0]) throw new Error('PLAN_NOT_FOUND');
     return mapPlan(result.rows[0]);
-  }
-
-  private async withTransaction<T>(
-    work: (client: PoolClient) => Promise<T>,
-  ): Promise<T> {
-    const client = await this.pool.connect();
-    try {
-      await client.query('BEGIN');
-      const result = await work(client);
-      await client.query('COMMIT');
-      return result;
-    } catch (error) {
-      await client.query('ROLLBACK');
-      throw error;
-    } finally {
-      client.release();
-    }
   }
 }

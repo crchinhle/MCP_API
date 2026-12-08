@@ -58,9 +58,36 @@
     "/api/v1/conversations": {
       "get": {
         "operationId": "AssistanceSupportController_list",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "cursor",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
+            "headers": {
+              "X-Next-Cursor": {
+                "description": "Cursor for the next page, when more results are available.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "description": "",
             "content": {
               "application/json": {
@@ -121,9 +148,36 @@
     "/api/v1/conversations/queue": {
       "get": {
         "operationId": "AssistanceSupportController_queue",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "cursor",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
+            "headers": {
+              "X-Next-Cursor": {
+                "description": "Cursor for the next page, when more results are available.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "description": "",
             "content": {
               "application/json": {
@@ -236,10 +290,36 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "cursor",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
           "200": {
+            "headers": {
+              "X-Next-Cursor": {
+                "description": "Cursor for the next page, when more results are available.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "description": "",
             "content": {
               "application/json": {
@@ -636,9 +716,36 @@
     "/api/v1/knowledge/documents": {
       "get": {
         "operationId": "KnowledgeController_list",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "cursor",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
+            "headers": {
+              "X-Next-Cursor": {
+                "description": "Cursor for the next page, when more results are available.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "description": "",
             "content": {
               "application/json": {
@@ -1017,9 +1124,36 @@
       },
       "get": {
         "operationId": "IdentityController_listProviderInvitations",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "cursor",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
+            "headers": {
+              "X-Next-Cursor": {
+                "description": "Cursor for the next page, when more results are available.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "description": "",
             "content": {
               "application/json": {
@@ -1550,8 +1684,26 @@
         "operationId": "IdentityController_listUsers",
         "parameters": [
           {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "cursor",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "q",
-            "required": true,
+            "required": false,
             "in": "query",
             "schema": {
               "type": "string"
@@ -1560,7 +1712,25 @@
         ],
         "responses": {
           "200": {
-            "description": ""
+            "headers": {
+              "X-Next-Cursor": {
+                "description": "Cursor for the next page, when more results are available.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PublicIdentityUserDto"
+                  }
+                }
+              }
+            }
           }
         },
         "security": [
@@ -1768,6 +1938,143 @@
         ],
         "tags": [
           "operations"
+        ]
+      }
+    },
+    "/api/v1/admin/overview-counts": {
+      "get": {
+        "operationId": "AdminOverviewController_counts",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminOverviewCountsDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/provider/statistics": {
+      "get": {
+        "operationId": "StatisticsController_provider",
+        "parameters": [
+          {
+            "name": "from",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            },
+            "description": "Inclusive Vietnam date, defaults to 29 days before to"
+          },
+          {
+            "name": "to",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            },
+            "description": "Inclusive Vietnam date, defaults to today"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderStatisticsDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID_RANGE. Expected an inclusive range of at most 366 days."
+          },
+          "403": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "Statistics",
+          "provider"
+        ]
+      }
+    },
+    "/api/v1/admin/statistics": {
+      "get": {
+        "operationId": "StatisticsController_admin",
+        "parameters": [
+          {
+            "name": "from",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            },
+            "description": "Inclusive Vietnam date, defaults to 29 days before to"
+          },
+          {
+            "name": "to",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            },
+            "description": "Inclusive Vietnam date, defaults to today"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminStatisticsDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID_RANGE. Expected an inclusive range of at most 366 days."
+          },
+          "403": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "Statistics",
+          "admin"
         ]
       }
     },
@@ -2769,9 +3076,36 @@
     "/api/v1/licenses": {
       "get": {
         "operationId": "LicenseController_list",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "cursor",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
+            "headers": {
+              "X-Next-Cursor": {
+                "description": "Cursor for the next page, when more results are available.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "description": "",
             "content": {
               "application/json": {
@@ -3312,16 +3646,27 @@
         "operationId": "ProviderIntegrationController_list",
         "parameters": [
           {
-            "name": "status",
-            "required": true,
+            "name": "page",
+            "required": false,
             "in": "query",
+            "description": "Zero-based offset page when limit and cursor are omitted.",
             "schema": {
-              "type": "string"
+              "type": "number"
             }
           },
           {
-            "name": "page",
-            "required": true,
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "cursor",
+            "required": false,
             "in": "query",
             "schema": {
               "type": "string"
@@ -3330,6 +3675,14 @@
         ],
         "responses": {
           "200": {
+            "headers": {
+              "X-Next-Cursor": {
+                "description": "Cursor for the next page, when more results are available.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "description": "",
             "content": {
               "application/json": {
@@ -3396,16 +3749,27 @@
         "operationId": "ProviderDeliveryOperationsController_list",
         "parameters": [
           {
-            "name": "status",
-            "required": true,
+            "name": "page",
+            "required": false,
             "in": "query",
+            "description": "Zero-based offset page when limit and cursor are omitted.",
             "schema": {
-              "type": "string"
+              "type": "number"
             }
           },
           {
-            "name": "page",
-            "required": true,
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "cursor",
+            "required": false,
             "in": "query",
             "schema": {
               "type": "string"
@@ -3414,6 +3778,14 @@
         ],
         "responses": {
           "200": {
+            "headers": {
+              "X-Next-Cursor": {
+                "description": "Cursor for the next page, when more results are available.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "description": "",
             "content": {
               "application/json": {
@@ -3508,6 +3880,9 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": ""
           }
         },
         "security": [
@@ -3522,9 +3897,36 @@
       },
       "get": {
         "operationId": "CommerceController_list",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "cursor",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
+            "headers": {
+              "X-Next-Cursor": {
+                "description": "Cursor for the next page, when more results are available.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "description": "",
             "content": {
               "application/json": {
@@ -3949,9 +4351,45 @@
     "/api/v1/payments/history": {
       "get": {
         "operationId": "PaymentController_history",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "orderId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "cursor",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
+            "headers": {
+              "X-Next-Cursor": {
+                "description": "Cursor for the next page, when more results are available.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "description": "",
             "content": {
               "application/json": {
@@ -3979,9 +4417,36 @@
     "/api/v1/payments/review": {
       "get": {
         "operationId": "PaymentController_reviewQueue",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "cursor",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
+            "headers": {
+              "X-Next-Cursor": {
+                "description": "Cursor for the next page, when more results are available.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "description": "",
             "content": {
               "application/json": {
@@ -4095,6 +4560,284 @@
         "summary": "Get a receipt derived from durable matched payment evidence",
         "tags": [
           "payments"
+        ]
+      }
+    },
+    "/api/v1/products/{productId}/promotions": {
+      "get": {
+        "operationId": "PromotionsController_listPublic",
+        "parameters": [
+          {
+            "name": "productId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PublicPromotionDto"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "promotions"
+        ]
+      }
+    },
+    "/api/v1/promotions/quote": {
+      "post": {
+        "operationId": "PromotionsController_quote",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuotePromotionDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PromotionQuoteDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "promotions"
+        ]
+      }
+    },
+    "/api/v1/provider/promotions": {
+      "get": {
+        "operationId": "PromotionsController_listProvider",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PromotionDto"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "promotions"
+        ]
+      },
+      "post": {
+        "operationId": "PromotionsController_create",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreatePromotionDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PromotionDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "promotions"
+        ]
+      }
+    },
+    "/api/v1/provider/promotions/{id}": {
+      "patch": {
+        "operationId": "PromotionsController_update",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdatePromotionDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PromotionDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "promotions"
+        ]
+      }
+    },
+    "/api/v1/admin/promotions": {
+      "get": {
+        "operationId": "PromotionsController_listAdmin",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AdminPromotionDto"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "promotions"
+        ]
+      }
+    },
+    "/api/v1/admin/promotions/{id}/status": {
+      "patch": {
+        "operationId": "PromotionsController_updateStatus",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdatePromotionStatusDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PromotionDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "promotions"
         ]
       }
     },
@@ -4596,10 +5339,36 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "cursor",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
           "200": {
+            "headers": {
+              "X-Next-Cursor": {
+                "description": "Cursor for the next page, when more results are available.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "description": "",
             "content": {
               "application/json": {
@@ -4613,7 +5382,7 @@
             }
           },
           "400": {
-            "description": "The license ID is invalid.",
+            "description": "The license ID or pagination is invalid.",
             "content": {
               "application/json": {
                 "schema": {
@@ -6300,6 +7069,82 @@
           }
         }
       },
+      "PublicIdentityUserDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "email": {
+            "type": "string",
+            "format": "email"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "SYSTEM_ADMIN",
+              "PROVIDER_ADMIN",
+              "CUSTOMER",
+              "SUPPORT_STAFF"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "PENDING_EMAIL_VERIFICATION",
+              "ACTIVE",
+              "LOCKED",
+              "DISABLED"
+            ]
+          },
+          "sessionVersion": {
+            "type": "number"
+          },
+          "customerType": {
+            "type": "string",
+            "enum": [
+              "INDIVIDUAL",
+              "STUDENT",
+              "BUSINESS"
+            ],
+            "nullable": true
+          },
+          "emailVerifiedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "phone": {
+            "type": "string",
+            "nullable": true
+          },
+          "address": {
+            "type": "string",
+            "nullable": true
+          },
+          "organizationName": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "id",
+          "email",
+          "displayName",
+          "role",
+          "status",
+          "sessionVersion",
+          "customerType",
+          "emailVerifiedAt",
+          "phone",
+          "address",
+          "organizationName"
+        ]
+      },
       "NotificationTargetDto": {
         "type": "object",
         "properties": {
@@ -6496,6 +7341,352 @@
           "workers",
           "conversations",
           "notifications"
+        ]
+      },
+      "AdminOverviewInvitationCountsDto": {
+        "type": "object",
+        "properties": {
+          "PENDING": {
+            "type": "number"
+          },
+          "EXPIRED": {
+            "type": "number"
+          },
+          "ACCEPTED": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "PENDING",
+          "EXPIRED",
+          "ACCEPTED"
+        ]
+      },
+      "AdminOverviewCountsDto": {
+        "type": "object",
+        "properties": {
+          "totalUsers": {
+            "type": "number"
+          },
+          "activeProviderAdmins": {
+            "type": "number"
+          },
+          "publishedDocuments": {
+            "type": "number"
+          },
+          "pendingDocuments": {
+            "type": "number"
+          },
+          "openPaymentReviews": {
+            "type": "number"
+          },
+          "invitations": {
+            "$ref": "#/components/schemas/AdminOverviewInvitationCountsDto"
+          }
+        },
+        "required": [
+          "totalUsers",
+          "activeProviderAdmins",
+          "publishedDocuments",
+          "pendingDocuments",
+          "openPaymentReviews",
+          "invitations"
+        ]
+      },
+      "ProviderStatisticsSummaryDto": {
+        "type": "object",
+        "properties": {
+          "revenueVnd": {
+            "type": "number"
+          },
+          "paidOrders": {
+            "type": "number"
+          },
+          "averageOrderVnd": {
+            "type": "number",
+            "description": "Average rounded to the nearest VND, or zero for an empty period"
+          },
+          "newCustomers": {
+            "type": "number"
+          },
+          "activeLicenses": {
+            "type": "number"
+          },
+          "discountTotalVnd": {
+            "type": "number"
+          },
+          "pendingOrders": {
+            "type": "number"
+          },
+          "cancelledOrders": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "revenueVnd",
+          "paidOrders",
+          "averageOrderVnd",
+          "newCustomers",
+          "activeLicenses",
+          "discountTotalVnd",
+          "pendingOrders",
+          "cancelledOrders"
+        ]
+      },
+      "DailyStatisticsDto": {
+        "type": "object",
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date"
+          },
+          "revenueVnd": {
+            "type": "number"
+          },
+          "paidOrders": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "date",
+          "revenueVnd",
+          "paidOrders"
+        ]
+      },
+      "TopProductDto": {
+        "type": "object",
+        "properties": {
+          "revenueVnd": {
+            "type": "number"
+          },
+          "paidOrders": {
+            "type": "number"
+          },
+          "productId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "productName": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "revenueVnd",
+          "paidOrders",
+          "productId",
+          "productName"
+        ]
+      },
+      "TopPlanDto": {
+        "type": "object",
+        "properties": {
+          "revenueVnd": {
+            "type": "number"
+          },
+          "paidOrders": {
+            "type": "number"
+          },
+          "planId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "planName": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "revenueVnd",
+          "paidOrders",
+          "planId",
+          "planName"
+        ]
+      },
+      "PromotionStatisticsDto": {
+        "type": "object",
+        "properties": {
+          "promotionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "code": {
+            "type": "string"
+          },
+          "usedCount": {
+            "type": "number"
+          },
+          "discountTotalVnd": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "promotionId",
+          "code",
+          "usedCount",
+          "discountTotalVnd"
+        ]
+      },
+      "ProviderStatisticsDto": {
+        "type": "object",
+        "properties": {
+          "summary": {
+            "$ref": "#/components/schemas/ProviderStatisticsSummaryDto"
+          },
+          "daily": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DailyStatisticsDto"
+            }
+          },
+          "topProducts": {
+            "maxItems": 5,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TopProductDto"
+            }
+          },
+          "topPlans": {
+            "maxItems": 5,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TopPlanDto"
+            }
+          },
+          "promotions": {
+            "maxItems": 500,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PromotionStatisticsDto"
+            }
+          }
+        },
+        "required": [
+          "summary",
+          "daily",
+          "topProducts",
+          "topPlans",
+          "promotions"
+        ]
+      },
+      "AdminStatisticsSummaryDto": {
+        "type": "object",
+        "properties": {
+          "revenueVnd": {
+            "type": "number"
+          },
+          "paidOrders": {
+            "type": "number"
+          },
+          "averageOrderVnd": {
+            "type": "number",
+            "description": "Average rounded to the nearest VND, or zero for an empty period"
+          },
+          "newCustomers": {
+            "type": "number"
+          },
+          "activeLicenses": {
+            "type": "number"
+          },
+          "discountTotalVnd": {
+            "type": "number"
+          },
+          "newProviders": {
+            "type": "number"
+          },
+          "activeProviders": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "revenueVnd",
+          "paidOrders",
+          "averageOrderVnd",
+          "newCustomers",
+          "activeLicenses",
+          "discountTotalVnd",
+          "newProviders",
+          "activeProviders"
+        ]
+      },
+      "AdminDailyStatisticsDto": {
+        "type": "object",
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date"
+          },
+          "revenueVnd": {
+            "type": "number"
+          },
+          "paidOrders": {
+            "type": "number"
+          },
+          "newCustomers": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "date",
+          "revenueVnd",
+          "paidOrders",
+          "newCustomers"
+        ]
+      },
+      "TopProviderDto": {
+        "type": "object",
+        "properties": {
+          "revenueVnd": {
+            "type": "number"
+          },
+          "paidOrders": {
+            "type": "number"
+          },
+          "providerUserId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "providerName": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "revenueVnd",
+          "paidOrders",
+          "providerUserId",
+          "providerName"
+        ]
+      },
+      "AdminStatisticsDto": {
+        "type": "object",
+        "properties": {
+          "summary": {
+            "$ref": "#/components/schemas/AdminStatisticsSummaryDto"
+          },
+          "daily": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminDailyStatisticsDto"
+            }
+          },
+          "topProviders": {
+            "maxItems": 5,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TopProviderDto"
+            }
+          },
+          "topProducts": {
+            "maxItems": 5,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TopProductDto"
+            }
+          }
+        },
+        "required": [
+          "summary",
+          "daily",
+          "topProviders",
+          "topProducts"
         ]
       },
       "AdminProductDto": {
@@ -8049,6 +9240,10 @@
           "targetLicenseId": {
             "type": "string",
             "format": "uuid"
+          },
+          "promotionCode": {
+            "type": "string",
+            "maxLength": 32
           }
         },
         "required": [
@@ -8188,6 +9383,16 @@
           "priceVndSnapshot": {
             "type": "number"
           },
+          "listPriceVnd": {
+            "type": "number"
+          },
+          "discountVnd": {
+            "type": "number"
+          },
+          "promotionCode": {
+            "type": "string",
+            "nullable": true
+          },
           "productId": {
             "type": "string",
             "format": "uuid"
@@ -8244,6 +9449,9 @@
           "planNameSnapshot",
           "planVersionSnapshot",
           "priceVndSnapshot",
+          "listPriceVnd",
+          "discountVnd",
+          "promotionCode",
           "productId",
           "productNameSnapshot",
           "providerNameSnapshot",
@@ -8759,6 +9967,631 @@
           "productNameSnapshot",
           "providerNameSnapshot",
           "transactionId"
+        ]
+      },
+      "PublicPromotionDto": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "maxLength": 32,
+            "pattern": "^[A-Za-z0-9_-]{1,32}$"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "description": {
+            "type": "string",
+            "nullable": true
+          },
+          "discountType": {
+            "type": "string",
+            "enum": [
+              "PERCENT",
+              "FIXED"
+            ]
+          },
+          "discountValue": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 9007199254740991,
+            "description": "Percentage from 1 to 100 or VND for a fixed discount."
+          },
+          "maxDiscountVnd": {
+            "type": "number",
+            "minimum": 1,
+            "nullable": true
+          },
+          "minOrderVnd": {
+            "type": "number",
+            "minimum": 0,
+            "default": 0
+          },
+          "planId": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "appliesTo": {
+            "type": "string",
+            "enum": [
+              "ALL",
+              "NEW_PURCHASE",
+              "RENEWAL"
+            ],
+            "default": "ALL"
+          },
+          "endsAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          }
+        },
+        "required": [
+          "code",
+          "name",
+          "discountType",
+          "discountValue"
+        ]
+      },
+      "QuotePromotionDto": {
+        "type": "object",
+        "properties": {
+          "deviceQuantity": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "durationMonths": {
+            "type": "number",
+            "enum": [
+              1,
+              2,
+              3,
+              6,
+              12
+            ]
+          },
+          "planId": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+          },
+          "targetLicenseId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "code": {
+            "type": "string",
+            "maxLength": 32
+          }
+        },
+        "required": [
+          "planId",
+          "code"
+        ]
+      },
+      "QuotedPromotionDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "discountType": {
+            "type": "string",
+            "enum": [
+              "PERCENT",
+              "FIXED"
+            ]
+          },
+          "discountValue": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 9007199254740991,
+            "description": "Percentage from 1 to 100 or VND for a fixed discount."
+          }
+        },
+        "required": [
+          "name",
+          "discountType",
+          "discountValue"
+        ]
+      },
+      "PromotionQuoteDto": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "listPriceVnd": {
+            "type": "number"
+          },
+          "discountVnd": {
+            "type": "number"
+          },
+          "payableVnd": {
+            "type": "number"
+          },
+          "promotion": {
+            "$ref": "#/components/schemas/QuotedPromotionDto"
+          }
+        },
+        "required": [
+          "code",
+          "listPriceVnd",
+          "discountVnd",
+          "payableVnd",
+          "promotion"
+        ]
+      },
+      "PromotionDto": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "maxLength": 32,
+            "pattern": "^[A-Za-z0-9_-]{1,32}$"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "description": {
+            "type": "string",
+            "nullable": true
+          },
+          "discountType": {
+            "type": "string",
+            "enum": [
+              "PERCENT",
+              "FIXED"
+            ]
+          },
+          "discountValue": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 9007199254740991,
+            "description": "Percentage from 1 to 100 or VND for a fixed discount."
+          },
+          "maxDiscountVnd": {
+            "type": "number",
+            "minimum": 1,
+            "nullable": true
+          },
+          "minOrderVnd": {
+            "type": "number",
+            "minimum": 0,
+            "default": 0
+          },
+          "productId": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "planId": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "appliesTo": {
+            "type": "string",
+            "enum": [
+              "ALL",
+              "NEW_PURCHASE",
+              "RENEWAL"
+            ],
+            "default": "ALL"
+          },
+          "startsAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "endsAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "usageLimit": {
+            "type": "number",
+            "nullable": true,
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "perCustomerLimit": {
+            "type": "number",
+            "nullable": true,
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "isPublic": {
+            "type": "boolean",
+            "default": false
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ACTIVE",
+              "PAUSED",
+              "ARCHIVED"
+            ],
+            "default": "ACTIVE"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "providerUserId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "usedCount": {
+            "type": "number"
+          },
+          "discountTotalVnd": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "code",
+          "name",
+          "discountType",
+          "discountValue",
+          "id",
+          "providerUserId",
+          "createdAt",
+          "updatedAt",
+          "usedCount",
+          "discountTotalVnd"
+        ]
+      },
+      "CreatePromotionDto": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "maxLength": 32,
+            "pattern": "^[A-Za-z0-9_-]{1,32}$"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "description": {
+            "type": "string",
+            "nullable": true
+          },
+          "discountType": {
+            "type": "string",
+            "enum": [
+              "PERCENT",
+              "FIXED"
+            ]
+          },
+          "discountValue": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 9007199254740991,
+            "description": "Percentage from 1 to 100 or VND for a fixed discount."
+          },
+          "maxDiscountVnd": {
+            "type": "number",
+            "minimum": 1,
+            "nullable": true
+          },
+          "minOrderVnd": {
+            "type": "number",
+            "minimum": 0,
+            "default": 0
+          },
+          "productId": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "planId": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "appliesTo": {
+            "type": "string",
+            "enum": [
+              "ALL",
+              "NEW_PURCHASE",
+              "RENEWAL"
+            ],
+            "default": "ALL"
+          },
+          "startsAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "endsAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "usageLimit": {
+            "type": "number",
+            "nullable": true,
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "perCustomerLimit": {
+            "type": "number",
+            "nullable": true,
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "isPublic": {
+            "type": "boolean",
+            "default": false
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ACTIVE",
+              "PAUSED",
+              "ARCHIVED"
+            ],
+            "default": "ACTIVE"
+          }
+        },
+        "required": [
+          "code",
+          "name",
+          "discountType",
+          "discountValue"
+        ]
+      },
+      "UpdatePromotionDto": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "maxLength": 32,
+            "pattern": "^[A-Za-z0-9_-]{1,32}$"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "description": {
+            "type": "string",
+            "nullable": true
+          },
+          "discountType": {
+            "type": "string",
+            "enum": [
+              "PERCENT",
+              "FIXED"
+            ]
+          },
+          "discountValue": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 9007199254740991,
+            "description": "Percentage from 1 to 100 or VND for a fixed discount."
+          },
+          "maxDiscountVnd": {
+            "type": "number",
+            "minimum": 1,
+            "nullable": true
+          },
+          "minOrderVnd": {
+            "type": "number",
+            "minimum": 0,
+            "default": 0
+          },
+          "productId": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "planId": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "appliesTo": {
+            "type": "string",
+            "enum": [
+              "ALL",
+              "NEW_PURCHASE",
+              "RENEWAL"
+            ],
+            "default": "ALL"
+          },
+          "startsAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "endsAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "usageLimit": {
+            "type": "number",
+            "nullable": true,
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "perCustomerLimit": {
+            "type": "number",
+            "nullable": true,
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "isPublic": {
+            "type": "boolean",
+            "default": false
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ACTIVE",
+              "PAUSED",
+              "ARCHIVED"
+            ],
+            "default": "ACTIVE"
+          }
+        }
+      },
+      "AdminPromotionDto": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "maxLength": 32,
+            "pattern": "^[A-Za-z0-9_-]{1,32}$"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "description": {
+            "type": "string",
+            "nullable": true
+          },
+          "discountType": {
+            "type": "string",
+            "enum": [
+              "PERCENT",
+              "FIXED"
+            ]
+          },
+          "discountValue": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 9007199254740991,
+            "description": "Percentage from 1 to 100 or VND for a fixed discount."
+          },
+          "maxDiscountVnd": {
+            "type": "number",
+            "minimum": 1,
+            "nullable": true
+          },
+          "minOrderVnd": {
+            "type": "number",
+            "minimum": 0,
+            "default": 0
+          },
+          "productId": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "planId": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "appliesTo": {
+            "type": "string",
+            "enum": [
+              "ALL",
+              "NEW_PURCHASE",
+              "RENEWAL"
+            ],
+            "default": "ALL"
+          },
+          "startsAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "endsAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "usageLimit": {
+            "type": "number",
+            "nullable": true,
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "perCustomerLimit": {
+            "type": "number",
+            "nullable": true,
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "isPublic": {
+            "type": "boolean",
+            "default": false
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ACTIVE",
+              "PAUSED",
+              "ARCHIVED"
+            ],
+            "default": "ACTIVE"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "providerUserId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "usedCount": {
+            "type": "number"
+          },
+          "discountTotalVnd": {
+            "type": "number"
+          },
+          "providerName": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "name",
+          "discountType",
+          "discountValue",
+          "id",
+          "providerUserId",
+          "createdAt",
+          "updatedAt",
+          "usedCount",
+          "discountTotalVnd",
+          "providerName"
+        ]
+      },
+      "UpdatePromotionStatusDto": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "ACTIVE",
+              "PAUSED"
+            ]
+          }
+        },
+        "required": [
+          "status"
         ]
       },
       "UpdateDeviceMetadataDto": {

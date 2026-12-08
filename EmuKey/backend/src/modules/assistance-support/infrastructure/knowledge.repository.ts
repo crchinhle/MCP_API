@@ -1,7 +1,11 @@
-import { createHash } from 'node:crypto';
-import { Pool } from 'pg';
+import { BadRequestException } from '@nestjs/common';
+import { isUUID } from 'class-validator';
+import { createHash, randomUUID } from 'node:crypto';
+import { Pool, type PoolClient } from 'pg';
 import { PDFParse } from 'pdf-parse';
 import type { AuthPrincipal } from '../../identity-access/identity.types.js';
+import { withTransaction } from '../../../platform/database/with-transaction.js';
+import { cursorIntegerKey, paginate, parsePagination, type DecodedCursor, type Pagination } from '../../../platform/http/cursor-pagination.js';
 import type { PrivateStoragePort } from '../../../platform/storage/private-storage.port.js';
 
 export function normalizeTags(tags?: string[]): string[] {
@@ -42,7 +46,41 @@ function mapDocument(row: Record<string, unknown>) {
   };
 }
 
+const publicDocumentScope = `kd.status = 'READY' AND kd.is_current AND p.status = 'PUBLISHED'
+  AND (kd.plan_id IS NULL OR EXISTS (
+    SELECT 1 FROM plans visible_plan WHERE visible_plan.id = kd.plan_id
+      AND visible_plan.product_id = kd.product_id AND visible_plan.status = 'PUBLISHED'
+  ))`;
+const publicMetadataTtlMs = 60_000;
+const maxCachedPublicCounts = 128;
+
+function documentCursorKey({ k, id }: DecodedCursor): [string, string, number] {
+  try {
+    const key: unknown = typeof k === 'string' ? JSON.parse(k) : null;
+    if (Array.isArray(key) && key.length === 3) {
+      const [provider, logicalKey, version] = key as unknown[];
+      if (typeof provider === 'string' && isUUID(provider, 'loose') &&
+          typeof logicalKey === 'string' && !logicalKey.includes('\0') && [...logicalKey].length <= 180 &&
+          typeof version === 'number') {
+        const integerVersion = cursorIntegerKey({ k: version, id });
+        if (integerVersion > 0 && integerVersion <= 2_147_483_647) {
+          return [provider, logicalKey, integerVersion];
+        }
+      }
+    }
+  } catch {
+    // A malformed composite key uses the same error as an invalid envelope.
+  }
+  throw new BadRequestException({ code: 'INVALID_PAGINATION' });
+}
+
 export class KnowledgeRepository {
+  private publicFacets?: {
+    expiresAt: number;
+    value: Promise<{ availableTags: string[]; products: { id: string; name: string }[] }>;
+  };
+  private readonly publicCounts = new Map<string, { expiresAt: number; value: Promise<number> }>();
+
   constructor(
     private readonly pool: Pool,
     private readonly storage?: PrivateStoragePort,
@@ -94,148 +132,172 @@ export class KnowledgeRepository {
       version?: number;
     },
   ) {
-    const client = await this.pool.connect();
-    let storageKey: string | null = null;
+    if (input.file && !this.storage) throw new Error('KNOWLEDGE_STORAGE_UNAVAILABLE');
+    if (input.file && input.file.size > this.capabilities().maxFileBytes) throw new Error('KNOWLEDGE_FILE_TOO_LARGE');
+    if (
+      input.file &&
+      (!this.limits.allowedMimeTypes.includes(input.file.mimetype) ||
+        !validFile(input.file) ||
+        (input.sourceType === 'PDF' && input.file.mimetype !== 'application/pdf') ||
+        (input.sourceType === 'TXT' && input.file.mimetype !== 'text/plain'))
+    )
+      throw new Error('KNOWLEDGE_FILE_NOT_ALLOWED');
+
+    const structuredChunks: Array<{ heading?: string; content: string }> = input.chunks
+      ? input.chunks.map((content) => ({ content }))
+      : input.file
+        ? await extractStructuredChunks(input.file, this.limits.maxChunkBytes)
+        : [];
+
+    if (
+      structuredChunks.length === 0 ||
+      structuredChunks.length > this.limits.maxChunks ||
+      structuredChunks.some((chunk) => Buffer.byteLength(chunk.content, 'utf8') > this.limits.maxChunkBytes)
+    )
+      throw new Error('KNOWLEDGE_CHUNK_LIMIT');
+
+    // Reject unauthorized uploads before writing an object, then recheck under row locks.
+    if (input.file) await this.checkUploadTarget(this.pool, actor.sub, input, false);
+
+    const checksum = input.file ? createHash('sha256').update(input.file.buffer).digest('hex') : null;
+    const storageKey = input.file ? `knowledge/${actor.sub}/${input.productId}/${randomUUID()}` : null;
+    const normalizedTags = normalizeTags(input.tags);
+    let commitStarted = false;
     try {
-      await client.query('BEGIN');
-      const owned = await client.query('SELECT id FROM products WHERE id = $1 AND provider_user_id = $2 FOR SHARE', [
-        input.productId,
-        actor.sub,
-      ]);
-      if (!owned.rows[0]) throw new Error('KNOWLEDGE_PRODUCT_NOT_FOUND');
-
-      if (input.planId) {
-        const planOwned = await client.query('SELECT id FROM plans WHERE id = $1 AND product_id = $2 FOR SHARE', [
-          input.planId,
-          input.productId,
-        ]);
-        if (!planOwned.rows[0]) throw new Error('KNOWLEDGE_PLAN_NOT_FOUND');
-      }
-
-      await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))', [
-        `knowledge:${input.productId}:${input.logicalDocumentKey}`,
-      ]);
-      const versions = await client.query<{ next_version: number }>(
-        'SELECT COALESCE(MAX(version), 0) + 1 AS next_version FROM knowledge_documents WHERE product_id = $1 AND logical_document_key = $2',
-        [input.productId, input.logicalDocumentKey],
-      );
-      const version = input.version ?? Number(versions.rows[0]?.next_version ?? 1);
-      const duplicate = await client.query(
-        'SELECT id FROM knowledge_documents WHERE product_id = $1 AND logical_document_key = $2 AND version = $3',
-        [input.productId, input.logicalDocumentKey, version],
-      );
-      if (duplicate.rows[0]) throw new Error('KNOWLEDGE_VERSION_EXISTS');
-
-      if (input.file && !this.storage) throw new Error('KNOWLEDGE_STORAGE_UNAVAILABLE');
-      if (input.file && input.file.size > this.capabilities().maxFileBytes) throw new Error('KNOWLEDGE_FILE_TOO_LARGE');
-      if (
-        input.file &&
-        (!this.limits.allowedMimeTypes.includes(input.file.mimetype) ||
-          !validFile(input.file) ||
-          (input.sourceType === 'PDF' && input.file.mimetype !== 'application/pdf') ||
-          (input.sourceType === 'TXT' && input.file.mimetype !== 'text/plain'))
-      )
-        throw new Error('KNOWLEDGE_FILE_NOT_ALLOWED');
-
-      const structuredChunks: Array<{ heading?: string; content: string }> = input.chunks
-        ? input.chunks.map((content) => ({ content }))
-        : input.file
-          ? await extractStructuredChunks(input.file, this.limits.maxChunkBytes)
-          : [];
-
-      if (
-        structuredChunks.length === 0 ||
-        structuredChunks.length > this.limits.maxChunks ||
-        structuredChunks.some((chunk) => Buffer.byteLength(chunk.content, 'utf8') > this.limits.maxChunkBytes)
-      )
-        throw new Error('KNOWLEDGE_CHUNK_LIMIT');
-
-      storageKey = input.file
-        ? `knowledge/${actor.sub}/${input.productId}/${input.logicalDocumentKey}/${version}-${createHash('sha256')
-            .update(input.file.buffer)
-            .digest('hex')}`
-        : null;
       if (input.file && storageKey) await this.storage!.put(storageKey, input.file.buffer, input.file.mimetype);
+      return await withTransaction(this.pool, async (client) => {
+        await this.checkUploadTarget(client, actor.sub, input, true);
 
-      const normalizedTags = normalizeTags(input.tags);
-
-      const document = await client.query<Record<string, unknown>>(
-        `INSERT INTO knowledge_documents (
-          product_id, plan_id, logical_document_key, version, source_type,
-          title, summary, tags, storage_key, storage_mime_type, storage_size_bytes,
-          checksum, status
-        )
-        SELECT
-          id, $2, $3, $4, $5,
-          $6, $7, $8, $9, $10, $11,
-          decode($12, 'hex'), 'PROCESSING'
-        FROM products WHERE id = $13 AND provider_user_id = $1
-        RETURNING id`,
-        [
-          actor.sub,
-          input.planId ?? null,
-          input.logicalDocumentKey,
-          version,
-          input.sourceType,
-          input.title,
-          input.summary ?? null,
-          normalizedTags,
-          storageKey,
-          input.file?.mimetype ?? null,
-          input.file?.size ?? null,
-          input.file ? createHash('sha256').update(input.file.buffer).digest('hex') : null,
-          input.productId,
-        ],
-      );
-      if (!document.rows[0]) throw new Error('KNOWLEDGE_PRODUCT_NOT_FOUND');
-
-      for (const [index, chunk] of structuredChunks.entries()) {
-        await client.query(
-          `INSERT INTO knowledge_chunks (document_id, chunk_index, heading, content) VALUES ($1, $2, $3, $4)`,
-          [document.rows[0].id, index, chunk.heading ?? null, chunk.content],
+        await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))', [
+          `knowledge:${input.productId}:${input.logicalDocumentKey}`,
+        ]);
+        const versions = await client.query<{ next_version: number }>(
+          'SELECT COALESCE(MAX(version), 0) + 1 AS next_version FROM knowledge_documents WHERE product_id = $1 AND logical_document_key = $2',
+          [input.productId, input.logicalDocumentKey],
         );
-      }
+        const version = input.version ?? Number(versions.rows[0]?.next_version ?? 1);
+        const duplicate = await client.query(
+          'SELECT id FROM knowledge_documents WHERE product_id = $1 AND logical_document_key = $2 AND version = $3',
+          [input.productId, input.logicalDocumentKey, version],
+        );
+        if (duplicate.rows[0]) throw new Error('KNOWLEDGE_VERSION_EXISTS');
 
-      await client.query(`UPDATE knowledge_documents SET status = 'READY', updated_at = now() WHERE id = $1`, [
-        document.rows[0].id,
-      ]);
-      await client.query('COMMIT');
-      return mapDocument({
-        ...document.rows[0],
-        title: input.title,
-        summary: input.summary ?? null,
-        tags: normalizedTags,
-        logical_document_key: input.logicalDocumentKey,
-        version,
-        status: 'READY',
-        is_current: false,
+        const document = await client.query<Record<string, unknown>>(
+          `INSERT INTO knowledge_documents (
+            product_id, plan_id, logical_document_key, version, source_type,
+            title, summary, tags, storage_key, storage_mime_type, storage_size_bytes,
+            checksum, status
+          )
+          SELECT
+            id, $2, $3, $4, $5,
+            $6, $7, $8, $9, $10, $11,
+            decode($12, 'hex'), 'PROCESSING'
+          FROM products WHERE id = $13 AND provider_user_id = $1
+          RETURNING id`,
+          [
+            actor.sub,
+            input.planId ?? null,
+            input.logicalDocumentKey,
+            version,
+            input.sourceType,
+            input.title,
+            input.summary ?? null,
+            normalizedTags,
+            storageKey,
+            input.file?.mimetype ?? null,
+            input.file?.size ?? null,
+            checksum,
+            input.productId,
+          ],
+        );
+        if (!document.rows[0]) throw new Error('KNOWLEDGE_PRODUCT_NOT_FOUND');
+
+        await client.query(
+          `INSERT INTO knowledge_chunks (document_id, chunk_index, heading, content)
+           SELECT $1, ord - 1, heading, content
+           FROM unnest($2::text[], $3::text[]) WITH ORDINALITY AS c(heading, content, ord)`,
+          [document.rows[0].id, structuredChunks.map((chunk) => chunk.heading ?? null),
+            structuredChunks.map((chunk) => chunk.content)],
+        );
+
+        await client.query(`UPDATE knowledge_documents SET status = 'READY', updated_at = now() WHERE id = $1`, [
+          document.rows[0].id,
+        ]);
+        const mapped = mapDocument({
+          ...document.rows[0],
+          title: input.title,
+          summary: input.summary ?? null,
+          tags: normalizedTags,
+          logical_document_key: input.logicalDocumentKey,
+          version,
+          status: 'READY',
+          is_current: false,
+        });
+        // The helper will attempt COMMIT once this callback returns.
+        commitStarted = true;
+        return mapped;
       });
     } catch (error) {
-      await client.query('ROLLBACK');
-      if (storageKey) await this.storage?.delete(storageKey).catch(() => undefined);
+      // Once COMMIT was sent, a lost response can mean the document owns this
+      // object. Preserve it when the outcome is ambiguous.
+      if (storageKey && !commitStarted) await this.storage?.delete(storageKey).catch(() => undefined);
       throw error;
-    } finally {
-      client.release();
     }
   }
 
-  async list(actor: AuthPrincipal): Promise<Record<string, unknown>[]> {
+  private async checkUploadTarget(
+    db: Pick<PoolClient, 'query'>,
+    providerId: string,
+    { productId, planId }: { productId: string; planId?: string },
+    lockRows: boolean,
+  ): Promise<void> {
+    const lock = lockRows ? ' FOR SHARE' : '';
+    const product = await db.query(`SELECT id FROM products WHERE id = $1 AND provider_user_id = $2${lock}`, [productId, providerId]);
+    if (!product.rows[0]) throw new Error('KNOWLEDGE_PRODUCT_NOT_FOUND');
+
+    if (planId) {
+      const plan = await db.query(`SELECT id FROM plans WHERE id = $1 AND product_id = $2${lock}`, [planId, productId]);
+      if (!plan.rows[0]) throw new Error('KNOWLEDGE_PLAN_NOT_FOUND');
+    }
+  }
+
+  async list(actor: AuthPrincipal) {
+    return (await this.listPage(actor, parsePagination({}))).items;
+  }
+
+  async listPage(actor: AuthPrincipal, pagination: Pagination) {
+    const values: unknown[] = [actor.sub, actor.role];
+    let seek = '';
+    if (pagination.cursor) {
+      values.push(...documentCursorKey(pagination.cursor), pagination.cursor.id);
+      seek = `AND (
+        (p.provider_user_id, kd.logical_document_key) > ($3::uuid, $4::varchar)
+        OR (p.provider_user_id = $3 AND kd.logical_document_key = $4
+          AND (kd.version < $5::int OR (kd.version = $5 AND kd.id > $6::uuid)))
+      )`;
+    }
+    values.push(pagination.limit + 1);
     const result = await this.pool.query<Record<string, unknown>>(
-      `SELECT kd.*,
-              p.provider_user_id,
-              p.name AS product_name,
-              pl.name AS plan_name
+      `SELECT kd.id, kd.product_id, kd.plan_id, kd.logical_document_key, kd.version,
+              kd.title, kd.summary, kd.tags, kd.status, kd.is_current, kd.created_at, kd.updated_at,
+              p.provider_user_id, p.name AS product_name, pl.name AS plan_name
        FROM knowledge_documents kd
        JOIN products p ON p.id = kd.product_id
        LEFT JOIN plans pl ON pl.id = kd.plan_id
-       WHERE $2 = 'SYSTEM_ADMIN'
-          OR ($2 = 'PROVIDER_ADMIN' AND kd.product_id IN (SELECT id FROM products WHERE provider_user_id = $1))
+       WHERE ($2 = 'SYSTEM_ADMIN'
+          OR ($2 = 'PROVIDER_ADMIN' AND p.provider_user_id = $1)
           OR ($2 = 'CUSTOMER' AND kd.status = 'READY' AND kd.is_current
-              AND kd.product_id IN (SELECT product_id FROM licenses WHERE customer_user_id = $1))
-       ORDER BY p.provider_user_id, kd.logical_document_key, kd.version DESC`,
-      [actor.sub, actor.role],
+              AND kd.product_id IN (SELECT product_id FROM licenses WHERE customer_user_id = $1)))
+       ${seek}
+       ORDER BY p.provider_user_id, kd.logical_document_key, kd.version DESC, kd.id
+       LIMIT $${values.length}`,
+      values,
     );
-    return result.rows.map(mapDocument);
+    const page = paginate(result.rows, pagination.limit, (row) => ({
+      k: JSON.stringify([row.provider_user_id, row.logical_document_key, row.version]),
+      id: String(row.id),
+    }));
+    return { items: page.items.map(mapDocument), nextCursor: page.nextCursor };
   }
 
   async detail(actor: AuthPrincipal, id: string) {
@@ -275,9 +337,7 @@ export class KnowledgeRepository {
   }
 
   async publish(actor: AuthPrincipal, id: string, expectedCurrentVersion?: number) {
-    const client = await this.pool.connect();
-    try {
-      await client.query('BEGIN');
+    const published = await withTransaction(this.pool, async (client) => {
       const target = await client.query<{ logical_document_key: string; product_id: string }>(
         "SELECT logical_document_key, product_id FROM knowledge_documents WHERE id=$1 AND (product_id IN (SELECT id FROM products WHERE provider_user_id=$2) OR $3='SYSTEM_ADMIN')",
         [id, actor.sub, actor.role],
@@ -302,14 +362,11 @@ export class KnowledgeRepository {
         [id, productId],
       );
       if (!result.rows[0]) throw new Error('KNOWLEDGE_DOCUMENT_NOT_FOUND');
-      await client.query('COMMIT');
       return mapDocument(result.rows[0]);
-    } catch (error) {
-      await client.query('ROLLBACK');
-      throw error;
-    } finally {
-      client.release();
-    }
+    });
+    delete this.publicFacets;
+    this.publicCounts.clear();
+    return published;
   }
 
   async search(actor: AuthPrincipal, question: string): Promise<Array<{ id: string; content: string }>> {
@@ -384,7 +441,7 @@ export class KnowledgeRepository {
     const limit = Math.min(50, Math.max(1, query.limit ?? 10));
     const offset = (page - 1) * limit;
 
-    const conditions: string[] = ["kd.status = 'READY'", 'kd.is_current = TRUE', "p.status = 'PUBLISHED'", "(kd.plan_id IS NULL OR EXISTS (SELECT 1 FROM plans visible_plan WHERE visible_plan.id=kd.plan_id AND visible_plan.product_id=kd.product_id AND visible_plan.status='PUBLISHED'))"];
+    const conditions = [publicDocumentScope];
     const values: unknown[] = [];
     let pIdx = 1;
 
@@ -409,29 +466,25 @@ export class KnowledgeRepository {
 
     const whereClause = conditions.join(' AND ');
 
-    // 1. Total count
-    const countRes = await this.pool.query<{ count: string }>(
-      `SELECT count(*)::text AS count
-       FROM knowledge_documents kd
-       JOIN products p ON p.id = kd.product_id
-       WHERE ${whereClause}`,
-      values,
-    );
-    const total = Number(countRes.rows[0]?.count ?? 0);
-
-    // 2. Paginated items
-    const itemsRes = await this.pool.query<Record<string, unknown>>(
-      `SELECT kd.id, kd.product_id, p.name AS product_name,
-              kd.plan_id, pl.name AS plan_name,
-              kd.title, kd.summary, kd.tags, kd.source_type, kd.updated_at
-       FROM knowledge_documents kd
-       JOIN products p ON p.id = kd.product_id
-       LEFT JOIN plans pl ON pl.id = kd.plan_id
-       WHERE ${whereClause}
-       ORDER BY kd.updated_at DESC, kd.title ASC
-       LIMIT $${pIdx} OFFSET $${pIdx + 1}`,
-      [...values, limit, offset],
-    );
+    const [itemsRes, total, facets] = await Promise.all([
+      this.pool.query<Record<string, unknown>>(
+        `SELECT page.*, pl.name AS plan_name
+         FROM (
+           SELECT kd.id, kd.product_id, p.name AS product_name, kd.plan_id,
+                  kd.title, kd.summary, kd.tags, kd.source_type, kd.updated_at
+           FROM knowledge_documents kd
+           JOIN products p ON p.id = kd.product_id
+           WHERE ${whereClause}
+           ORDER BY kd.updated_at DESC, kd.title, kd.id
+           LIMIT $${pIdx} OFFSET $${pIdx + 1}
+         ) page
+         LEFT JOIN plans pl ON pl.id = page.plan_id
+         ORDER BY page.updated_at DESC, page.title, page.id`,
+        [...values, limit, offset],
+      ),
+      this.publicDocumentCount(whereClause, values),
+      this.publicDocumentFacets(),
+    ]);
 
     const items = itemsRes.rows.map((row) => ({
       id: String(row.id),
@@ -446,36 +499,53 @@ export class KnowledgeRepository {
       updatedAt: row.updated_at ? new Date(row.updated_at as string).toISOString() : new Date().toISOString(),
     }));
 
-    // 3. Available tags across all published docs of published products
-    const tagsRes = await this.pool.query<{ tag: string }>(
-      `SELECT DISTINCT unnest(kd.tags) AS tag
-       FROM knowledge_documents kd
-       JOIN products p ON p.id = kd.product_id
-       WHERE kd.status = 'READY' AND kd.is_current = TRUE AND p.status = 'PUBLISHED'
-         AND (kd.plan_id IS NULL OR EXISTS (SELECT 1 FROM plans visible_plan WHERE visible_plan.id=kd.plan_id AND visible_plan.product_id=kd.product_id AND visible_plan.status='PUBLISHED'))
-       ORDER BY tag ASC`,
-    );
-    const availableTags = tagsRes.rows.map((r) => r.tag).filter(Boolean);
+    return { items, total, page, limit, ...facets };
+  }
 
-    // 4. Products that have published docs
-    const productsRes = await this.pool.query<{ id: string; name: string }>(
-      `SELECT DISTINCT p.id, p.name
-       FROM products p
-       JOIN knowledge_documents kd ON kd.product_id = p.id
-       WHERE kd.status = 'READY' AND kd.is_current = TRUE AND p.status = 'PUBLISHED'
-         AND (kd.plan_id IS NULL OR EXISTS (SELECT 1 FROM plans visible_plan WHERE visible_plan.id=kd.plan_id AND visible_plan.product_id=kd.product_id AND visible_plan.status='PUBLISHED'))
-       ORDER BY p.name ASC`,
-    );
-    const products = productsRes.rows.map((r) => ({ id: String(r.id), name: String(r.name) }));
+  private publicDocumentCount(where: string, values: unknown[]): Promise<number> {
+    const key = JSON.stringify([where, values]);
+    const now = Date.now();
+    const cached = this.publicCounts.get(key);
+    if (cached && cached.expiresAt > now) return cached.value;
 
-    return {
-      items,
-      total,
-      page,
-      limit,
-      availableTags,
-      products,
-    };
+    this.publicCounts.delete(key);
+    if (this.publicCounts.size >= maxCachedPublicCounts) {
+      this.publicCounts.delete(this.publicCounts.keys().next().value!);
+    }
+    const value = this.pool.query<{ count: string }>(
+      `SELECT count(*) AS count
+       FROM knowledge_documents kd JOIN products p ON p.id = kd.product_id
+       WHERE ${where}`,
+      values,
+    ).then((result) => Number(result.rows[0]?.count ?? 0)).catch((error) => {
+      if (this.publicCounts.get(key)?.value === value) this.publicCounts.delete(key);
+      throw error;
+    });
+    this.publicCounts.set(key, { expiresAt: now + publicMetadataTtlMs, value });
+    return value;
+  }
+
+  private publicDocumentFacets() {
+    const now = Date.now();
+    if (this.publicFacets && this.publicFacets.expiresAt > now) return this.publicFacets.value;
+
+    const value = this.pool.query<{ tags: string[] | null; products: { id: string; name: string }[] | null }>(
+      `WITH visible AS MATERIALIZED (
+         SELECT kd.tags, p.id, p.name
+         FROM knowledge_documents kd JOIN products p ON p.id = kd.product_id
+         WHERE ${publicDocumentScope}
+       )
+       SELECT
+         (SELECT array_agg(DISTINCT tag ORDER BY tag)
+          FROM visible CROSS JOIN LATERAL unnest(tags) AS t(tag) WHERE tag <> '') AS tags,
+         (SELECT jsonb_agg(p ORDER BY p.name)
+          FROM (SELECT DISTINCT id, name FROM visible) p) AS products`,
+    ).then(({ rows }) => ({ availableTags: rows[0]?.tags ?? [], products: rows[0]?.products ?? [] })).catch((error) => {
+      if (this.publicFacets?.value === value) delete this.publicFacets;
+      throw error;
+    });
+    this.publicFacets = { expiresAt: now + publicMetadataTtlMs, value };
+    return value;
   }
 
   async detailPublic(id: string) {
@@ -524,7 +594,7 @@ export class KnowledgeRepository {
        WHERE kd.status = 'READY' AND kd.is_current = TRUE AND p.status = 'PUBLISHED'
          AND (kd.plan_id IS NULL OR EXISTS (SELECT 1 FROM plans visible_plan WHERE visible_plan.id=kd.plan_id AND visible_plan.product_id=kd.product_id AND visible_plan.status='PUBLISHED'))
          AND kd.id <> $1
-         AND (kd.product_id = $2 OR (cardinality(kd.tags) > 0 AND kd.tags && $3))
+         AND (kd.product_id = $2 OR kd.tags && $3::text[])
        ORDER BY (kd.product_id = $2) DESC, kd.updated_at DESC
        LIMIT 4`,
       [id, row.product_id, row.tags ?? []],

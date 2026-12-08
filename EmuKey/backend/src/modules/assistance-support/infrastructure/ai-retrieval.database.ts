@@ -1,6 +1,7 @@
 import { Injectable, Logger, type OnApplicationShutdown } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Pool, type QueryResult, type QueryResultRow } from 'pg';
+import { withTransaction } from '../../../platform/database/with-transaction.js';
 
 export interface AiReadQueryPort {
   query<R extends QueryResultRow = QueryResultRow>(
@@ -32,21 +33,13 @@ export class AiRetrievalDatabase
     text: string,
     values?: unknown[],
   ): Promise<QueryResult<R>> {
-    const client = await this.pool.connect();
-    try {
+    return withTransaction(this.pool, async (client) => {
+      await client.query('SET TRANSACTION READ ONLY');
       // SET LOCAL works with transaction poolers; startup options are often rejected by them.
-      await client.query('BEGIN READ ONLY');
       await client.query('SET LOCAL ROLE emukey_ai_reader');
       await client.query("SET LOCAL statement_timeout='5s'");
-      const result = await client.query<R>(text, values);
-      await client.query('COMMIT');
-      return result;
-    } catch (error) {
-      await client.query('ROLLBACK');
-      throw error;
-    } finally {
-      client.release();
-    }
+      return client.query<R>(text, values);
+    });
   }
   async onApplicationShutdown() {
     await this.pool.end();

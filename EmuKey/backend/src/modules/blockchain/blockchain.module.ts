@@ -197,7 +197,7 @@ import {
           configured.push({ owner: namespaceOptions, indexer: createIndexer(namespaceOptions) });
         }
         return new CompositeChainRpcIndexer(configured, {
-          knownRegistries: (client) => checkpoints.namespaceRegistryOrigins(options, client),
+          knownRegistries: () => checkpoints.namespaceRegistryOrigins(options),
           // Existing cursors resume with their normal overlap. If an origin has
           // no cursor, replay from genesis rather than invent a deployment bound.
           createIndexer: (owner) => createIndexer({ ...options, ...owner, deploymentBlock: 0 }),

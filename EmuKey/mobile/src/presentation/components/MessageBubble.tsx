@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import type { MobileConversationMessage } from '../../infrastructure/api/client';
@@ -29,7 +30,7 @@ function uniqueCatalogSources(sources: readonly CatalogSourceDto[]): CatalogSour
   return out;
 }
 
-export function MessageBubble({
+export const MessageBubble = memo(function MessageBubble({
   message,
   onOpenProduct,
   onOpenDocument,
@@ -148,7 +149,7 @@ export function MessageBubble({
       </View>
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   row: {

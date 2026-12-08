@@ -37,8 +37,9 @@ describe('completed API-backed flows', () => {
     const original = vi.mocked(fetch).getMockImplementation()!;
     vi.mocked(fetch).mockImplementation((input, init) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-      if (url.endsWith('/conversations')) return Promise.resolve(Response.json([{ id: 'closed', customerUserId: 'customer', title: 'Đã xử lý lỗi', status: 'CLOSED', contextType: 'GENERAL' }]));
-      if (url.endsWith('/conversations/closed/messages')) return Promise.resolve(Response.json([]));
+      const pathname = new URL(url, 'http://localhost').pathname;
+      if (pathname.endsWith('/conversations')) return Promise.resolve(Response.json([{ id: 'closed', customerUserId: 'customer', title: 'Đã xử lý lỗi', status: 'CLOSED', contextType: 'GENERAL' }]));
+      if (pathname.endsWith('/conversations/closed/messages')) return Promise.resolve(Response.json([]));
       return original(input, init);
     });
     try {
@@ -146,8 +147,9 @@ describe('completed API-backed flows', () => {
     let submitted: unknown;
     vi.mocked(fetch).mockImplementation((input, init) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-      if (url.endsWith('/payments/review')) return Promise.resolve(Response.json(submitted ? [] : [{ id: 'review', providerEventId: 'event', amountVnd: 10000, classification: 'AMOUNT_MISMATCH', reviewStatus: 'OPEN' }]));
-      if (url.endsWith('/payments/review/review')) { submitted = JSON.parse(typeof init?.body === 'string' ? init.body : '{}'); return Promise.resolve(Response.json({ id: 'review' })); }
+      const pathname = new URL(url, 'http://localhost').pathname;
+      if (pathname.endsWith('/payments/review')) return Promise.resolve(Response.json(submitted ? [] : [{ id: 'review', providerEventId: 'event', amountVnd: 10000, classification: 'AMOUNT_MISMATCH', reviewStatus: 'OPEN' }]));
+      if (pathname.endsWith('/payments/review/review')) { submitted = JSON.parse(typeof init?.body === 'string' ? init.body : '{}'); return Promise.resolve(Response.json({ id: 'review' })); }
       return original(input, init);
     });
     try {

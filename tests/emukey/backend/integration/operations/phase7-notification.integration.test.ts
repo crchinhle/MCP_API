@@ -309,6 +309,8 @@ describe.skipIf(childFixture)('Phase 7 notification PostgreSQL integration', () 
     let stage = 'connect';
     onTestFailed(() => console.error('Redis recovery drill failed', { stage, heartbeat: heartbeat.status, queueConnection: connection.status, redisPort: redisContainer.getPort() }));
     try {
+      // This manually created client bypasses Nest startup. Wait for Redis before sending commands.
+      await heartbeat.connect();
       await heartbeat.ping();
       await worker.waitUntilReady();
       const sent = await create('sent');

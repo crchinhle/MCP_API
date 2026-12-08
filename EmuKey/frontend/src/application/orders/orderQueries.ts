@@ -1,6 +1,6 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRef } from 'react';
-import { requestJson, useAuth, useOptionalAuth } from '../auth/authContext';
+import { getPage, requestJson, useAuth, useOptionalAuth } from '../auth/authContext';
 import {
   clearOrderIdempotencyKey,
   createOrderIdempotencyKey,
@@ -17,8 +17,18 @@ import type {
   RenewalPreviewDto,
 } from '../../infrastructure/api/generated';
 
-export type OrderSummary = OrderDto;
-export type OrderDetail = OrderDto;
+export type CreateOrderInput = CreateOrderDto & {
+  promotionCode?: string;
+};
+
+export interface OrderPromotionFields {
+  listPriceVnd?: number | null;
+  discountVnd?: number | null;
+  promotionCode?: string | null;
+}
+
+export type OrderSummary = OrderDto & OrderPromotionFields;
+export type OrderDetail = OrderDto & OrderPromotionFields;
 export type PaymentAttempt = CheckoutSessionDto;
 
 export function paymentNeedsReview(payment: Pick<PaymentHistoryDto, 'classification' | 'reviewStatus'>) {
@@ -27,10 +37,14 @@ export function paymentNeedsReview(payment: Pick<PaymentHistoryDto, 'classificat
   return payment.reviewStatus === 'OPEN';
 }
 
+export type RenewalPreview = Omit<RenewalPreviewDto, 'pendingOrder'> & {
+  pendingOrder?: OrderDetail | null;
+};
+
 export function useRenewalPreview(licenseId: string) {
   return useQuery({
     queryKey: ['orders', 'renewal-preview', licenseId],
-    queryFn: () => requestJson<RenewalPreviewDto>(`/orders/renewal-preview/${encodeURIComponent(licenseId)}`),
+    queryFn: () => requestJson<RenewalPreview>(`/orders/renewal-preview/${encodeURIComponent(licenseId)}`),
     enabled: Boolean(licenseId),
     refetchInterval: 15_000,
   });
@@ -40,11 +54,25 @@ export function usePaymentReviews(enabled = true) {
   return useQuery({ enabled, queryKey: ['payments', 'review'], queryFn: () => requestJson<PaymentReviewDto[]>('/payments/review') });
 }
 
+export function useInfinitePaymentReviews(enabled = true) {
+  return useInfiniteQuery({
+    enabled,
+    queryKey: ['payments', 'review', 'infinite'],
+    queryFn: ({ pageParam }) =>
+      getPage<PaymentReviewDto>('/payments/review', { limit: 20, cursor: pageParam }),
+    initialPageParam: null as string | null,
+    getNextPageParam: (lastPage) => lastPage.nextCursor,
+  });
+}
+
 export function useReviewPayment() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: ({ id, input }: { id: string; input: ReviewPaymentDto }) => requestJson<PaymentReviewDto>(`/payments/review/${encodeURIComponent(id)}`, { method: 'POST', body: JSON.stringify(input) }),
-    onSuccess: () => { void client.invalidateQueries({ queryKey: ['payments'] }); },
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ['payments'] });
+      void client.invalidateQueries({ queryKey: ['admin', 'overview-counts'] });
+    },
   });
 }
 
@@ -54,6 +82,24 @@ export function useOrders() {
     queryFn: () => requestJson<OrderSummary[]>('/orders'),
     refetchInterval: (query) => query.state.data?.some((order) =>
       ['WAITING_SERVICE_TERMS_ACCEPTANCE', 'WAITING_PAYMENT'].includes(order.orderStatus)) ? 15_000 : false,
+  });
+}
+
+export function useInfiniteOrders() {
+  return useInfiniteQuery({
+    queryKey: ['orders', 'infinite'],
+    queryFn: ({ pageParam }) =>
+      getPage<OrderSummary>('/orders', { limit: 20, cursor: pageParam }),
+    initialPageParam: null as string | null,
+    getNextPageParam: (lastPage) => lastPage.nextCursor,
+    refetchInterval: (query) =>
+      query.state.data?.pages.some((page) =>
+        page.items.some((order) =>
+          ['WAITING_SERVICE_TERMS_ACCEPTANCE', 'WAITING_PAYMENT'].includes(order.orderStatus),
+        ),
+      )
+        ? 15_000
+        : false,
   });
 }
 
@@ -77,6 +123,13 @@ export function usePaymentRetryDecision(id: string, enabled = true) {
   });
 }
 
+const TERMINAL_RENEWAL_STATUSES = new Set([
+  'CONFIRMED',
+  'DEAD_LETTER',
+  'ABANDONED',
+  'SUPERSEDED',
+]);
+
 export function useOrder(id: string) {
   return useQuery({
     queryKey: ['orders', id],
@@ -87,9 +140,13 @@ export function useOrder(id: string) {
     refetchInterval: (query) => {
       const order = query.state.data;
       if (['WAITING_SERVICE_TERMS_ACCEPTANCE', 'WAITING_PAYMENT'].includes(order?.orderStatus ?? '')) return 2_000;
-      // Keep observing this renewal command (including reorg/recovery), not the original ISSUE.
-      return order?.orderType === 'RENEWAL' && order.orderStatus === 'PAYMENT_ACCEPTED' ? 2_000 : false;
+      // Stop observing renewal commands once they reach a terminal state.
+      if (order?.orderType === 'RENEWAL' && order.orderStatus === 'PAYMENT_ACCEPTED') {
+        return TERMINAL_RENEWAL_STATUSES.has(order.renewalStatus ?? '') ? false : 2_000;
+      }
+      return false;
     },
+    refetchIntervalInBackground: false,
   });
 }
 
@@ -111,13 +168,12 @@ export function useOrderMutations() {
   const pendingCreates = useRef(new Map<string, string>());
   const refresh = (order?: OrderSummary) => {
     if (order) queryClient.setQueryData(['orders', order.id], order);
-    void queryClient.invalidateQueries({ queryKey: ['orders'] });
-    if (order)
-      void queryClient.invalidateQueries({ queryKey: ['orders', order.id] });
+    void queryClient.invalidateQueries({ queryKey: ['orders'], exact: true });
+    void queryClient.invalidateQueries({ queryKey: ['orders', 'infinite'] });
   };
   return {
     create: useMutation({
-      mutationFn: async (body: CreateOrderDto) => {
+      mutationFn: async (body: CreateOrderInput) => {
         const operation = JSON.stringify(body);
         const idempotencyKey = pendingCreates.current.get(operation)
           ?? createOrderIdempotencyKey(userId, body);

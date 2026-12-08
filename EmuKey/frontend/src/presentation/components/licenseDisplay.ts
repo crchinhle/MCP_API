@@ -1,5 +1,6 @@
 import type { StatusTone } from '../../domain/workspace';
 import type { LicenseProjectionDto } from '../../infrastructure/api/generated';
+import { formatDateVi } from '../formatters';
 
 export function licenseInfoPath(licenseId: string) {
   return `/buyer/licenses/${encodeURIComponent(licenseId)}`;
@@ -31,13 +32,7 @@ export function licenseDaysRemaining(expiresAt: string) {
 }
 
 export function licenseDateLabel(value: string) {
-  if (!Number.isFinite(Date.parse(value))) return '—';
-  return new Intl.DateTimeFormat('vi-VN', {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-    timeZone: 'Asia/Ho_Chi_Minh',
-  }).format(new Date(value));
+  return formatDateVi(value);
 }
 
 export function licenseStatusTone(status: string): StatusTone {

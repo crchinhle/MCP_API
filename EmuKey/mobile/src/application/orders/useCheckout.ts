@@ -6,15 +6,19 @@ import {
   getOrder,
   getOrderTerms,
   MobileApiError,
+  quotePromotion,
+  type MobileCreateOrderInput,
   type MobileOrderDetail,
   type MobileOrderTerms,
+  type MobilePromotionQuote,
 } from '../../infrastructure/api/client';
-import type { CreateOrderDto } from '../../infrastructure/api/generated';
 import {
   clearCheckoutIntent,
   readCheckoutIntent,
 } from '../../infrastructure/checkout-intent';
 import { useCustomerSession } from '../auth/useCustomerSession';
+import { markFocusRefreshStale } from '../navigation/useSafeFocusRefresh';
+import { describeRequestError } from '../requestError';
 
 export type TermsLoadState = 'idle' | 'loading' | 'ready' | 'error';
 export type RecoveryResult = 'recovered' | 'none' | 'error';
@@ -42,13 +46,26 @@ export function useCheckoutOrder(initialOrderId?: string) {
   const recoveringRef = useRef(false);
   const recoveryBlockedRef = useRef(false);
   const recoveryGenerationRef = useRef(0);
+  const termsGenerationRef = useRef(0);
+  const mountedRef = useRef(true);
   const lastTermsIdentityRef = useRef<string>('');
 
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      recoveryGenerationRef.current += 1;
+      termsGenerationRef.current += 1;
+    };
+  }, []);
+
   const loadTerms = useCallback(async (orderId: string) => {
+    const gen = ++termsGenerationRef.current;
     setError(null);
     setTermsState('loading');
     try {
       const loaded = await getOrderTerms(orderId);
+      if (!mountedRef.current || gen !== termsGenerationRef.current) return null;
       const identity = `${orderId}:${loaded.version}:${loaded.hash}`;
       if (lastTermsIdentityRef.current !== identity) {
         setAccepted(false);
@@ -58,6 +75,7 @@ export function useCheckoutOrder(initialOrderId?: string) {
       setTermsState('ready');
       return loaded;
     } catch {
+      if (!mountedRef.current || gen !== termsGenerationRef.current) return null;
       setTermsState('error');
       setError('Không thể tải điều khoản. Vui lòng thử lại.');
       return null;
@@ -74,6 +92,7 @@ export function useCheckoutOrder(initialOrderId?: string) {
       setError(null);
       try {
         const fetched = await getOrder(orderId);
+        if (!mountedRef.current) return null;
         setOrder(fetched);
         if (TERMINAL_CHECKOUT_STATUSES.has(fetched.orderStatus)) {
           await clearCheckoutIntent(user?.id, fetched.id);
@@ -82,6 +101,7 @@ export function useCheckoutOrder(initialOrderId?: string) {
         }
         return fetched;
       } catch {
+        if (!mountedRef.current) return null;
         setError('Không thể mở đơn hàng.');
         return null;
       } finally {
@@ -89,7 +109,7 @@ export function useCheckoutOrder(initialOrderId?: string) {
           actionLockRef.current = false;
           lockOwnerRef.current = null;
         }
-        setBusy(false);
+        if (mountedRef.current) setBusy(false);
       }
     },
     [loadTerms, user?.id],
@@ -162,7 +182,7 @@ export function useCheckoutOrder(initialOrderId?: string) {
 
   const prepareOrder = useCallback(
     async (
-      input: CreateOrderDto,
+      input: MobileCreateOrderInput,
       draftId?: string,
     ): Promise<MobileOrderDetail | null> => {
       if (actionLockRef.current || recoveringRef.current || recoveryBlockedRef.current) {
@@ -177,14 +197,19 @@ export function useCheckoutOrder(initialOrderId?: string) {
         const created = userId
           ? await createOrder(input, undefined, { userId, ...(draftId ? { draftId } : {}) })
           : await createOrder(input);
+        markFocusRefreshStale();
+        if (!mountedRef.current) return created;
         setOrder(created);
         if (created.orderStatus === 'WAITING_SERVICE_TERMS_ACCEPTANCE') {
           await loadTerms(created.id);
         }
         return created;
       } catch (cause) {
+        if (!mountedRef.current) return null;
         if (cause instanceof MobileApiError && cause.status === 404) {
           setError('Gói bản quyền không còn khả dụng. Vui lòng chọn lại gói.');
+        } else if (cause instanceof MobileApiError && cause.status === 422 && cause.message) {
+          setError(cause.message);
         } else {
           setError('Không thể tạo đơn hàng. Bạn có thể thử lại an toàn.');
         }
@@ -194,7 +219,7 @@ export function useCheckoutOrder(initialOrderId?: string) {
           actionLockRef.current = false;
           lockOwnerRef.current = null;
         }
-        setBusy(false);
+        if (mountedRef.current) setBusy(false);
       }
     },
     [loadTerms, userId],
@@ -210,19 +235,25 @@ export function useCheckoutOrder(initialOrderId?: string) {
     ) {
       return null;
     }
+    const opId = ++nextLockIdRef.current;
     actionLockRef.current = true;
+    lockOwnerRef.current = opId;
     setBusy(true);
     setError(null);
     try {
       const updated = await acceptServiceTerms(order, terms);
+      markFocusRefreshStale();
+      if (!mountedRef.current) return updated;
       setOrder(updated);
       if (TERMINAL_CHECKOUT_STATUSES.has(updated.orderStatus)) {
         await clearCheckoutIntent(user?.id, updated.id);
       }
       return updated;
     } catch (cause) {
+      if (!mountedRef.current) return null;
       if (cause instanceof MobileApiError && cause.status === 409) {
         const refreshed = await getOrder(order.id).catch(() => null);
+        if (!mountedRef.current) return null;
         let reloadedTerms: MobileOrderTerms | null = null;
         if (refreshed) {
           setOrder(refreshed);
@@ -232,7 +263,12 @@ export function useCheckoutOrder(initialOrderId?: string) {
             reloadedTerms = await loadTerms(refreshed.id);
           }
         }
-        if (!refreshed || refreshed.orderStatus !== 'WAITING_SERVICE_TERMS_ACCEPTANCE' || reloadedTerms) {
+        if (
+          mountedRef.current &&
+          (!refreshed ||
+            refreshed.orderStatus !== 'WAITING_SERVICE_TERMS_ACCEPTANCE' ||
+            reloadedTerms)
+        ) {
           setError('Trạng thái đơn hoặc phiên bản điều khoản đã thay đổi. Đã tải lại thông tin mới nhất.');
         }
       } else {
@@ -240,12 +276,16 @@ export function useCheckoutOrder(initialOrderId?: string) {
       }
       return null;
     } finally {
-      actionLockRef.current = false;
-      setBusy(false);
+      if (lockOwnerRef.current === opId) {
+        actionLockRef.current = false;
+        lockOwnerRef.current = null;
+      }
+      if (mountedRef.current) setBusy(false);
     }
-  }, [accepted, order, terms, termsState, user?.id]);
+  }, [accepted, loadTerms, order, terms, termsState, user?.id]);
 
   const resetOrder = useCallback(() => {
+    termsGenerationRef.current += 1;
     setOrder(null);
     setTerms(null);
     setTermsState('idle');
@@ -271,5 +311,115 @@ export function useCheckoutOrder(initialOrderId?: string) {
     prepareOrder,
     acceptTerms,
     resetOrder,
+  };
+}
+
+export interface PromotionQuoteConfig {
+  readonly planId?: string;
+  readonly targetLicenseId?: string;
+  readonly deviceQuantity?: number;
+  readonly durationMonths?: 1 | 2 | 3 | 6 | 12;
+}
+
+export function usePromotionQuote(config: PromotionQuoteConfig | null) {
+  const [codeInput, setCodeInputState] = useState('');
+  const [quote, setQuote] = useState<MobilePromotionQuote | null>(null);
+  const [applying, setApplying] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const quoteGenRef = useRef(0);
+  const mountedRef = useRef(true);
+  const applyingRef = useRef(false);
+
+  const planId = config?.planId;
+  const targetLicenseId = config?.targetLicenseId;
+  const deviceQuantity = config?.deviceQuantity;
+  const durationMonths = config?.durationMonths;
+
+  const configKey = `${planId ?? ''}|${targetLicenseId ?? ''}|${deviceQuantity ?? ''}|${durationMonths ?? ''}`;
+  const prevConfigKeyRef = useRef(configKey);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      quoteGenRef.current += 1;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (prevConfigKeyRef.current !== configKey) {
+      prevConfigKeyRef.current = configKey;
+      quoteGenRef.current += 1;
+      applyingRef.current = false;
+      setQuote(null);
+      setCodeInputState('');
+      setError(null);
+      setApplying(false);
+    }
+  }, [configKey]);
+
+  const setCodeInput = useCallback((value: string) => {
+    setCodeInputState(value);
+    setError(null);
+  }, []);
+
+  const apply = useCallback(async (): Promise<MobilePromotionQuote | null> => {
+    const trimmed = codeInput.trim().toUpperCase();
+    if (!planId || !trimmed || applyingRef.current) return null;
+    const gen = ++quoteGenRef.current;
+    applyingRef.current = true;
+    setApplying(true);
+    setError(null);
+    try {
+      const result = await quotePromotion({
+        planId,
+        code: trimmed,
+        ...(targetLicenseId ? { targetLicenseId } : {}),
+        ...(typeof deviceQuantity === 'number' ? { deviceQuantity } : {}),
+        ...(durationMonths ? { durationMonths } : {}),
+      });
+      if (!mountedRef.current || gen !== quoteGenRef.current) return null;
+      setQuote(result);
+      setCodeInputState(result.code);
+      return result;
+    } catch (cause) {
+      if (!mountedRef.current || gen !== quoteGenRef.current) return null;
+      setQuote(null);
+      if (cause instanceof MobileApiError && cause.status === 422 && cause.message) {
+        setError(cause.message);
+      } else {
+        setError(
+          describeRequestError(
+            cause,
+            'Không thể áp dụng mã khuyến mãi. Vui lòng thử lại.',
+          ),
+        );
+      }
+      return null;
+    } finally {
+      if (gen === quoteGenRef.current) {
+        applyingRef.current = false;
+        if (mountedRef.current) setApplying(false);
+      }
+    }
+  }, [codeInput, deviceQuantity, durationMonths, planId, targetLicenseId]);
+
+  const remove = useCallback(() => {
+    quoteGenRef.current += 1;
+    applyingRef.current = false;
+    setQuote(null);
+    setCodeInputState('');
+    setError(null);
+    setApplying(false);
+  }, []);
+
+  return {
+    codeInput,
+    setCodeInput,
+    quote,
+    applying,
+    error,
+    apply,
+    remove,
   };
 }

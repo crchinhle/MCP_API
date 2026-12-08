@@ -8,6 +8,7 @@ import {
   Post,
   Put,
   Query,
+  Res,
   UseGuards,
 } from '@nestjs/common';
 import {
@@ -15,7 +16,10 @@ import {
   ApiTags,
   ApiOkResponse,
   ApiCreatedResponse,
+  ApiQuery,
 } from '@nestjs/swagger';
+import type { Response } from 'express';
+import { ApiCursorPagination, setNextCursorHeader } from '../../../platform/http/cursor-pagination.js';
 import {
   CurrentUser,
   Roles,
@@ -27,6 +31,7 @@ import {
 import type { AuthPrincipal } from '../../identity-access/identity.types.js';
 import { ProviderIntegrationService } from '../application/provider-integration.service.js';
 import { ProviderHandoffService } from '../application/provider-handoff.service.js';
+import { parseLicensingPagination } from '../licensing-pagination.js';
 import {
   ProviderIntegrationStateDto,
   RetryProviderDeliveryDto,
@@ -109,13 +114,20 @@ export class ProviderIntegrationController {
     );
   }
   @Get('license-deliveries')
-  @ApiOkResponse({ type: ProviderDeliveryViewDto, isArray: true })
-  list(
+  @ApiCursorPagination({ type: ProviderDeliveryViewDto, isArray: true })
+  @ApiQuery({ name: 'page', required: false, type: Number, description: 'Zero-based offset page when limit and cursor are omitted.' })
+  async list(
     @CurrentUser() actor: AuthPrincipal,
-    @Query('status') status?: string,
-    @Query('page') page?: string,
+    @Query('status') status: string | undefined,
+    @Query('page') page: string | undefined,
+    @Query('cursor') cursor: unknown,
+    @Query('limit') limit: unknown,
+    @Res({ passthrough: true }) response: Response,
   ) {
-    return this.handoff.listDeliveries(actor, status, pageOffset(page));
+    const pagination = parseLicensingPagination({ cursor, limit });
+    const { items, nextCursor } = await this.handoff.listDeliveries(actor, status, pageOffset(page), pagination);
+    setNextCursorHeader(response, nextCursor);
+    return items;
   }
   @Post('license-deliveries/:id/retry') retry(
     @CurrentUser() actor: AuthPrincipal,
@@ -161,13 +173,20 @@ export class ProviderDeliveryOperationsController {
   constructor(private readonly handoff: ProviderHandoffService) {}
   @Get()
   @Roles('SYSTEM_ADMIN', 'SUPPORT_STAFF')
-  @ApiOkResponse({ type: ProviderDeliveryViewDto, isArray: true })
-  list(
+  @ApiCursorPagination({ type: ProviderDeliveryViewDto, isArray: true })
+  @ApiQuery({ name: 'page', required: false, type: Number, description: 'Zero-based offset page when limit and cursor are omitted.' })
+  async list(
     @CurrentUser() actor: AuthPrincipal,
-    @Query('status') status?: string,
-    @Query('page') page?: string,
+    @Query('status') status: string | undefined,
+    @Query('page') page: string | undefined,
+    @Query('cursor') cursor: unknown,
+    @Query('limit') limit: unknown,
+    @Res({ passthrough: true }) response: Response,
   ) {
-    return this.handoff.listDeliveries(actor, status, pageOffset(page));
+    const pagination = parseLicensingPagination({ cursor, limit });
+    const { items, nextCursor } = await this.handoff.listDeliveries(actor, status, pageOffset(page), pagination);
+    setNextCursorHeader(response, nextCursor);
+    return items;
   }
   @Post(':id/retry') @Roles('SYSTEM_ADMIN') retry(
     @CurrentUser() actor: AuthPrincipal,

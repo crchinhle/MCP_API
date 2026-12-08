@@ -1,8 +1,9 @@
 import { DownloadOutlined, HistoryOutlined, SearchOutlined } from '@ant-design/icons';
-import { Button, Input, Pagination, Select } from 'antd';
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { Button, Input, Select } from 'antd';
+import { useMemo, useState } from 'react';
 import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 
+import { mergeUniqueById } from '../../application/assistance/assistanceQueries';
 import { describeApiError } from '../../application/auth/authContext';
 import {
   providerHandoffStatus,
@@ -12,8 +13,8 @@ import {
   orderStatusLabel,
   orderStatusTone,
   type OrderSummary,
+  useInfiniteOrders,
   useOrderMutations,
-  useOrders,
 } from '../../application/orders/orderQueries';
 import { OrderCancelModal } from '../components/OrderCancelModal';
 import {
@@ -30,16 +31,11 @@ import {
   StatusChip,
   useDebouncedValue,
 } from '../components/WorkspacePrimitives';
-import { paginationTextControls } from '../theme';
+import { useMediaQuery } from '../hooks/useMediaQuery';
 
 type OrderTab = 'all' | 'sign' | 'payment' | 'complete';
 
 const mobileQuery = '(max-width: 767px)';
-const subscribeMobile = (notify: () => void) => {
-  const media = window.matchMedia(mobileQuery);
-  media.addEventListener('change', notify);
-  return () => media.removeEventListener('change', notify);
-};
 
 function tableStatus(orderStatus: OrderSummary['orderStatus']) {
   return { label: orderStatusLabel({ orderStatus }), tone: orderStatusTone({ orderStatus }) };
@@ -76,11 +72,7 @@ function downloadOrdersCsv(orders: readonly OrderSummary[]) {
 }
 
 export function BuyerOrdersScreen() {
-  const isMobile = useSyncExternalStore(
-    subscribeMobile,
-    () => window.matchMedia(mobileQuery).matches,
-    () => false,
-  );
+  const isMobile = useMediaQuery(mobileQuery);
   const [searchParams] = useSearchParams();
   const deepLinkOrderId = searchParams.get('orderId');
   const [tab, setTab] = useState<OrderTab>('all');
@@ -88,13 +80,14 @@ export function BuyerOrdersScreen() {
   const debouncedQuery = useDebouncedValue(query);
   const [status, setStatus] = useState('all');
   const [cancelTarget, setCancelTarget] = useState<OrderSummary>();
-  const [page, setPage] = useState(1);
-  useEffect(() => setPage(1), [query, status, tab]);
   const navigate = useNavigate();
-  const ordersQuery = useOrders();
+  const ordersQuery = useInfiniteOrders();
   const licensesQuery = useLicenses();
   const mutations = useOrderMutations();
-  const orders = ordersQuery.data ?? [];
+  const orders = useMemo(
+    () => mergeUniqueById(ordersQuery.data?.pages),
+    [ordersQuery.data?.pages],
+  );
   const data = useMemo(
     () =>
       orders.filter((order) => {
@@ -109,8 +102,17 @@ export function BuyerOrdersScreen() {
       }),
     [orders, debouncedQuery, status, tab],
   );
-  const currentPage = Math.min(page, Math.max(1, Math.ceil(data.length / 10)));
-  const pageItems = data.slice((currentPage - 1) * 10, currentPage * 10);
+  const { licenseByOrderId, licenseById } = useMemo(() => {
+    const byOrder = new Map<string, NonNullable<typeof licensesQuery.data>[number]>();
+    const byId = new Map<string, NonNullable<typeof licensesQuery.data>[number]>();
+    for (const item of licensesQuery.data ?? []) {
+      if (item.originOrderId && !byOrder.has(item.originOrderId)) {
+        byOrder.set(item.originOrderId, item);
+      }
+      byId.set(item.id, item);
+    }
+    return { licenseByOrderId: byOrder, licenseById: byId };
+  }, [licensesQuery.data]);
 
   if (deepLinkOrderId) {
     return <Navigate replace to={`/buyer/orders/${encodeURIComponent(deepLinkOrderId)}`} />;
@@ -175,7 +177,6 @@ export function BuyerOrdersScreen() {
             aria-pressed={tab === 'sign'}
             onClick={() => {
               setTab('sign');
-              setPage(1);
             }}
             type="button"
           >
@@ -194,7 +195,6 @@ export function BuyerOrdersScreen() {
             aria-pressed={tab === 'complete'}
             onClick={() => {
               setTab('complete');
-              setPage(1);
             }}
             type="button"
           >
@@ -226,7 +226,6 @@ export function BuyerOrdersScreen() {
               aria-label="Lọc trạng thái đơn hàng"
               onChange={(value) => {
                 setStatus(value);
-                setPage(1);
               }}
               options={[
                 { label: 'Tất cả trạng thái', value: 'all' },
@@ -266,11 +265,11 @@ export function BuyerOrdersScreen() {
             />
           ) : isMobile ? (
             <div className="buyer-card-list" role="list" aria-label="Danh sách đơn hàng">
-              {pageItems.map((order) => {
+              {data.map((order) => {
                 const state = tableStatus(order.orderStatus);
-                const license = licensesQuery.data?.find(
-                  (item) => item.originOrderId === order.id || item.id === order.targetLicenseId,
-                );
+                const license =
+                  licenseByOrderId.get(order.id) ??
+                  (order.targetLicenseId ? licenseById.get(order.targetLicenseId) : undefined);
                 const progress = license ? providerHandoffStatus(license) : null;
                 return (
                   <article className="buyer-order-card" key={order.id} role="listitem">
@@ -355,12 +354,11 @@ export function BuyerOrdersScreen() {
                   </tr>
                 </thead>
                 <tbody>
-                  {pageItems.map((order) => {
+                  {data.map((order) => {
                     const state = tableStatus(order.orderStatus);
-                    const license = licensesQuery.data?.find(
-                      (item) =>
-                        item.originOrderId === order.id || item.id === order.targetLicenseId,
-                    );
+                    const license =
+                      licenseByOrderId.get(order.id) ??
+                      (order.targetLicenseId ? licenseById.get(order.targetLicenseId) : undefined);
                     const progress = license ? providerHandoffStatus(license) : null;
                     return (
                       <tr key={order.id}>
@@ -438,18 +436,14 @@ export function BuyerOrdersScreen() {
             </DataTableFrame>
           )}
 
-          {data.length > 10 ? (
+          {ordersQuery.hasNextPage ? (
             <div className="buyer-pagination-bar">
-              <Pagination
-                {...paginationTextControls}
-                current={currentPage}
-                pageSize={10}
-                total={data.length}
-                onChange={setPage}
-                hideOnSinglePage
-                showSizeChanger={false}
-                showLessItems
-              />
+              <Button
+                loading={ordersQuery.isFetchingNextPage}
+                onClick={() => void ordersQuery.fetchNextPage()}
+              >
+                Tải thêm
+              </Button>
             </div>
           ) : null}
         </Section>

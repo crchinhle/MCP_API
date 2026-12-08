@@ -168,6 +168,33 @@ export function useLicenses() {
   });
 }
 
+export function useLicense(licenseId: string | undefined) {
+  const queryClient = useQueryClient();
+  return useQuery({
+    enabled: Boolean(licenseId),
+    queryKey: ['licenses', 'detail', licenseId],
+    queryFn: () =>
+      requestJson<LicenseProjectionDto>(
+        `/licenses/${encodeURIComponent(licenseId!)}`,
+      ),
+    initialData: () =>
+      licenseId
+        ? queryClient
+            .getQueryData<LicenseProjectionDto[]>(['licenses'])
+            ?.find((item) => item.id === licenseId)
+        : undefined,
+    initialDataUpdatedAt: () =>
+      queryClient.getQueryState(['licenses'])?.dataUpdatedAt,
+    refetchInterval: (query) => {
+      const license = query.state.data;
+      return license?.fulfillmentMode === 'PROVIDER_HANDOFF' &&
+        !['DELIVERED', 'FAILED'].includes(license.providerDeliveryStatus ?? '')
+        ? 5000
+        : false;
+    },
+  });
+}
+
 export function useOrderLicense(
   orderId: string,
   enabled: boolean,
@@ -200,7 +227,7 @@ export function useOrderLicense(
       if (!continuePollingAfterReady && expiryUpdated && license && ['SUSPENDED', 'EXPIRED', 'REVOKED'].includes(license.status)) return false;
       return 2_000;
     },
-    refetchIntervalInBackground: true,
+    refetchIntervalInBackground: false,
   });
 }
 

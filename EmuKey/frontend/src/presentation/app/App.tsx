@@ -1,5 +1,5 @@
 import { InboxOutlined, SwapRightOutlined } from '@ant-design/icons';
-import { useEffect } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { Button, ConfigProvider } from 'antd';
 import type { ReactElement } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -12,35 +12,7 @@ import {
   useLocation,
 } from 'react-router-dom';
 
-import { AuthScreen } from '../screens/AuthScreen';
-import { AccountProfileScreen } from '../screens/AccountProfileScreen';
-import { BuyerCheckoutScreen } from '../screens/BuyerCheckoutScreen';
-import { BuyerHomeScreen } from '../screens/BuyerHomeScreen';
-import { BuyerAssistanceScreen } from '../screens/BuyerAssistanceScreen';
-import { BuyerLicenseEmailRoutes } from '../screens/BuyerLicenseEmailRoutes';
-import { BuyerLicenseHubScreen } from '../screens/BuyerLicenseHubScreen';
-import { BuyerLicenseInfoScreen } from '../screens/BuyerLicenseInfoScreen';
-import { BuyerLicenseManageScreen } from '../screens/BuyerLicenseManageScreen';
-import { BuyerOrdersScreen } from '../screens/BuyerOrdersScreen';
-import { BuyerPaymentHistoryScreen } from '../screens/BuyerPaymentHistoryScreen';
-import { BuyerRenewalScreen } from '../screens/BuyerRenewalScreen';
-import { CatalogScreen } from '../screens/CatalogScreen';
 import { PublicHomeScreen } from '../screens/PublicHomeScreen';
-import { ComparePlansScreen } from '../screens/ComparePlansScreen';
-import { PaymentStatusScreen } from '../screens/PaymentStatusScreen';
-import { ProductDetailScreen } from '../screens/ProductDetailScreen';
-import { PublicVerificationScreen } from '../screens/PublicVerificationScreen';
-import { AiKnowledgeScreen } from '../screens/AiKnowledgeScreen';
-import { ProviderCatalogScreen } from '../screens/ProviderCatalogScreen';
-import { ProviderLicensesScreen } from '../screens/ProviderLicensesScreen';
-import { ProviderDashboardScreen } from '../screens/ProviderDashboardScreen';
-import { ProviderIntegrationScreen } from '../screens/ProviderIntegrationScreen';
-import { ProviderOperationsScreen } from '../screens/ProviderOperationsScreen';
-import { SupportConsoleScreen } from '../screens/SupportConsoleScreen';
-import { SupportPaymentsScreen } from '../screens/SupportPaymentsScreen';
-import { SystemConsoleScreen } from '../screens/SystemConsoleScreen';
-import { PublicHelpScreen } from '../screens/PublicHelpScreen';
-import { PublicHelpDetailScreen } from '../screens/PublicHelpDetailScreen';
 import { CustomerLayout } from '../components/CustomerLayout';
 import {
   providerShell,
@@ -55,6 +27,155 @@ import { NotFoundPage } from '../components/NotFoundPage';
 import { EmptyState, PageLoading } from '../components/WorkspacePrimitives';
 import { antTheme, themeCssVariables, themeRootCss } from '../theme';
 import { AuthProvider, useAuth } from '../../application/auth/authContext';
+
+const AuthScreen = lazy(() =>
+  import('../screens/AuthScreen').then((module) => ({ default: module.AuthScreen })),
+);
+const AccountProfileScreen = lazy(() =>
+  import('../screens/AccountProfileScreen').then((module) => ({
+    default: module.AccountProfileScreen,
+  })),
+);
+const BuyerCheckoutScreen = lazy(() =>
+  import('../screens/BuyerCheckoutScreen').then((module) => ({
+    default: module.BuyerCheckoutScreen,
+  })),
+);
+const BuyerHomeScreen = lazy(() =>
+  import('../screens/BuyerHomeScreen').then((module) => ({ default: module.BuyerHomeScreen })),
+);
+const BuyerAssistanceScreen = lazy(() =>
+  import('../screens/BuyerAssistanceScreen').then((module) => ({
+    default: module.BuyerAssistanceScreen,
+  })),
+);
+const BuyerLicenseEmailRoutes = lazy(() =>
+  import('../screens/BuyerLicenseEmailRoutes').then((module) => ({
+    default: module.BuyerLicenseEmailRoutes,
+  })),
+);
+const BuyerLicenseHubScreen = lazy(() =>
+  import('../screens/BuyerLicenseHubScreen').then((module) => ({
+    default: module.BuyerLicenseHubScreen,
+  })),
+);
+const BuyerLicenseInfoScreen = lazy(() =>
+  import('../screens/BuyerLicenseInfoScreen').then((module) => ({
+    default: module.BuyerLicenseInfoScreen,
+  })),
+);
+const BuyerLicenseManageScreen = lazy(() =>
+  import('../screens/BuyerLicenseManageScreen').then((module) => ({
+    default: module.BuyerLicenseManageScreen,
+  })),
+);
+const BuyerOrdersScreen = lazy(() =>
+  import('../screens/BuyerOrdersScreen').then((module) => ({ default: module.BuyerOrdersScreen })),
+);
+const BuyerPaymentHistoryScreen = lazy(() =>
+  import('../screens/BuyerPaymentHistoryScreen').then((module) => ({
+    default: module.BuyerPaymentHistoryScreen,
+  })),
+);
+const BuyerRenewalScreen = lazy(() =>
+  import('../screens/BuyerRenewalScreen').then((module) => ({
+    default: module.BuyerRenewalScreen,
+  })),
+);
+const CatalogScreen = lazy(() =>
+  import('../screens/CatalogScreen').then((module) => ({ default: module.CatalogScreen })),
+);
+const ComparePlansScreen = lazy(() =>
+  import('../screens/ComparePlansScreen').then((module) => ({
+    default: module.ComparePlansScreen,
+  })),
+);
+const PaymentStatusScreen = lazy(() =>
+  import('../screens/PaymentStatusScreen').then((module) => ({
+    default: module.PaymentStatusScreen,
+  })),
+);
+const ProductDetailScreen = lazy(() =>
+  import('../screens/ProductDetailScreen').then((module) => ({
+    default: module.ProductDetailScreen,
+  })),
+);
+const PublicVerificationScreen = lazy(() =>
+  import('../screens/PublicVerificationScreen').then((module) => ({
+    default: module.PublicVerificationScreen,
+  })),
+);
+const AiKnowledgeScreen = lazy(() =>
+  import('../screens/AiKnowledgeScreen').then((module) => ({ default: module.AiKnowledgeScreen })),
+);
+const ProviderCatalogScreen = lazy(() =>
+  import('../screens/ProviderCatalogScreen').then((module) => ({
+    default: module.ProviderCatalogScreen,
+  })),
+);
+const ProviderLicensesScreen = lazy(() =>
+  import('../screens/ProviderLicensesScreen').then((module) => ({
+    default: module.ProviderLicensesScreen,
+  })),
+);
+const ProviderDashboardScreen = lazy(() =>
+  import('../screens/ProviderDashboardScreen').then((module) => ({
+    default: module.ProviderDashboardScreen,
+  })),
+);
+const ProviderIntegrationScreen = lazy(() =>
+  import('../screens/ProviderIntegrationScreen').then((module) => ({
+    default: module.ProviderIntegrationScreen,
+  })),
+);
+const ProviderOperationsScreen = lazy(() =>
+  import('../screens/ProviderOperationsScreen').then((module) => ({
+    default: module.ProviderOperationsScreen,
+  })),
+);
+const ProviderPromotionsScreen = lazy(() =>
+  import('../screens/ProviderPromotionsScreen').then((module) => ({
+    default: module.ProviderPromotionsScreen,
+  })),
+);
+const ProviderStatisticsScreen = lazy(() =>
+  import('../screens/ProviderStatisticsScreen').then((module) => ({
+    default: module.ProviderStatisticsScreen,
+  })),
+);
+const SupportConsoleScreen = lazy(() =>
+  import('../screens/SupportConsoleScreen').then((module) => ({
+    default: module.SupportConsoleScreen,
+  })),
+);
+const SupportPaymentsScreen = lazy(() =>
+  import('../screens/SupportPaymentsScreen').then((module) => ({
+    default: module.SupportPaymentsScreen,
+  })),
+);
+const SystemConsoleScreen = lazy(() =>
+  import('../screens/SystemConsoleScreen').then((module) => ({
+    default: module.SystemConsoleScreen,
+  })),
+);
+const SystemPromotionsScreen = lazy(() =>
+  import('../screens/SystemPromotionsScreen').then((module) => ({
+    default: module.SystemPromotionsScreen,
+  })),
+);
+const SystemStatisticsScreen = lazy(() =>
+  import('../screens/SystemStatisticsScreen').then((module) => ({
+    default: module.SystemStatisticsScreen,
+  })),
+);
+const PublicHelpScreen = lazy(() =>
+  import('../screens/PublicHelpScreen').then((module) => ({ default: module.PublicHelpScreen })),
+);
+const PublicHelpDetailScreen = lazy(() =>
+  import('../screens/PublicHelpDetailScreen').then((module) => ({
+    default: module.PublicHelpDetailScreen,
+  })),
+);
 
 interface AppProps {
   readonly initialEntries?: readonly string[];
@@ -120,7 +241,8 @@ function AppRoutes() {
   return (
     <>
       <DocumentTitle />
-      <Routes>
+      <Suspense fallback={<PageLoading />}>
+        <Routes>
       <Route element={<PublicHomeScreen />} path="/" />
       <Route element={<AuthScreen />} path="/auth" />
       <Route element={<CatalogScreen />} path="/products" />
@@ -158,6 +280,8 @@ function AppRoutes() {
         <Route element={<AccountProfileScreen />} path="profile" />
         <Route element={<AiKnowledgeScreen />} path="knowledge" />
         <Route element={<ProviderOperationsScreen />} path="operations" />
+        <Route element={<ProviderPromotionsScreen />} path="promotions" />
+        <Route element={<ProviderStatisticsScreen />} path="statistics" />
       </Route>
       <Route element={<ProtectedRoute roles={['SUPPORT_STAFF']}><RoleShell config={supportShell} /></ProtectedRoute>} path="/support">
         <Route index element={<SupportConsoleScreen />} />
@@ -170,16 +294,30 @@ function AppRoutes() {
       >
         <Route index element={<SystemConsoleScreen />} />
         <Route element={<AiKnowledgeScreen />} path="knowledge" />
+        <Route element={<SystemPromotionsScreen />} path="promotions" />
+        <Route element={<SystemStatisticsScreen />} path="statistics" />
         <Route element={<AccountProfileScreen />} path="profile" />
       </Route>
       <Route element={<NotFoundPage />} path="*" />
-      </Routes>
+        </Routes>
+      </Suspense>
     </>
   );
 }
 
 export function App({ initialEntries }: AppProps) {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const [queryClient] = useState(
+    () =>
+      new QueryClient({
+        defaultOptions: {
+          queries: {
+            retry: false,
+            staleTime: 30_000,
+            refetchOnWindowFocus: false,
+          },
+        },
+      }),
+  );
   const testUser = testUserForEntries(initialEntries);
   const routes = initialEntries ? (
     <MemoryRouter initialEntries={[...initialEntries]}>

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import { Logger } from '@nestjs/common';
 import { Pool, type PoolClient } from 'pg';
+import { chainRpcDeadline } from '../../../platform/blockchain/viem-rpc-transport.js';
 import { errorDiagnostics } from '../../../platform/observability/error-diagnostics.js';
 import type { NotificationWriter } from '../../operations/application/notification-writer.js';
 
@@ -95,8 +96,18 @@ const PROJECTION_MISMATCH = `(
     license.activation_commitment IS DISTINCT FROM canonical.activation_commitment))
 )`;
 
+const commandMismatch = (commandParam: '$1' | '$3') => `EXISTS (
+  SELECT 1 FROM chain_commands command
+  LEFT JOIN chain_events event ON event.confirmed_chain_command_id=command.id
+  WHERE command.license_id=license.id AND (${commandParam}::uuid IS NULL OR command.id=${commandParam})
+    AND ((command.status='CONFIRMED' AND event.id IS NULL)
+      OR (command.status<>'CONFIRMED' AND event.id IS NOT NULL))
+)`;
+
 export class ChainEventRepository {
   private readonly logger = new Logger(ChainEventRepository.name);
+  private projectionCursor: string | null = null;
+  private expiryCursor: { id: string; expires_at: string } | null = null;
   constructor(
     private readonly pool: Pool,
     private readonly notifications?:NotificationWriter,
@@ -123,6 +134,7 @@ export class ChainEventRepository {
     event: ObservedChainEvent,
   ): Promise<{ created: boolean; id: string }> {
     return this.transaction(async (client) => {
+      await client.query('SELECT id FROM licenses WHERE id=$1 FOR UPDATE', [event.licenseId]);
       const id = randomUUID();
       // PostgreSQL checks the proposed row before ON CONFLICT. Some historical
       // rotations have previous-key evidence in the event columns only.
@@ -230,6 +242,7 @@ export class ChainEventRepository {
     canonicalBlockHash: string,
   ): Promise<boolean> {
     return this.transaction(async (client) => {
+      if (!await this.lockEventLicense(client, eventId)) return false;
       const result = await client.query<Record<string, unknown>>(
         `UPDATE chain_events SET finality_status='CONFIRMED',
            confirmation_count=GREATEST(confirmation_count,$2), finalized_at=now(),
@@ -266,6 +279,7 @@ export class ChainEventRepository {
 
   async markReorged(eventId: string): Promise<void> {
     await this.transaction(async (client) => {
+      if (!await this.lockEventLicense(client, eventId)) return;
       const event = await client.query<Record<string, unknown>>(
         `UPDATE chain_events SET finality_status='REORGED',
            reorg_count=reorg_count + 1,
@@ -284,19 +298,23 @@ export class ChainEventRepository {
       await this.notifyTransition(client,row,true);
       await client.query(
         `UPDATE chain_commands SET status='SUBMITTED_UNKNOWN', confirmed_at=NULL,
-           confirmation_chain_event_id=NULL, updated_at=now() WHERE id=$1`,
+           confirmation_chain_event_id=NULL, locked_by=NULL, locked_at=NULL,
+           updated_at=now() WHERE id=$1`,
         [row.chain_command_id],
       );
       await client.query(
         `UPDATE chain_commands descendant
-         SET status='DEAD_LETTER', last_error='CHAIN_BASIS_REORGED',
+         SET status=CASE
+               WHEN descendant.status IN ('SUBMITTED','SUBMITTED_UNKNOWN') THEN 'SUBMITTED_UNKNOWN'
+               ELSE 'DEAD_LETTER'
+             END, last_error='CHAIN_BASIS_REORGED',
              locked_by=NULL, locked_at=NULL, updated_at=now()
          WHERE descendant.license_id=$1
            AND descendant.license_command_sequence > (
              SELECT reorged.license_command_sequence
              FROM chain_commands reorged WHERE reorged.id=$2
            )
-           AND descendant.status IN ('PENDING','SUBMITTED','RETRYABLE_FAILED')`,
+           AND descendant.status IN ('PENDING','SUBMITTED','SUBMITTED_UNKNOWN','RETRYABLE_FAILED')`,
         [row.license_id, row.chain_command_id],
       );
       if (row.event_type === 'LICENSE_ISSUED') {
@@ -322,16 +340,33 @@ export class ChainEventRepository {
     });
   }
 
+  private async lockEventLicense(client: PoolClient, eventId: string): Promise<boolean> {
+    const event = await client.query<{ license_id: string }>(
+      'SELECT license_id FROM chain_events WHERE id=$1', [eventId],
+    );
+    const licenseId = event.rows[0]?.license_id;
+    if (!licenseId) return false;
+    const license = await client.query('SELECT id FROM licenses WHERE id=$1 FOR UPDATE', [licenseId]);
+    return license.rows.length !== 0;
+  }
+
   async reconcileCanonicalProjections(
     limit = 100,
     licenseId?: string,
     commandId?: string,
     canonicalTime?: Date,
+    automatic = false,
   ): Promise<CanonicalProjectionRepairReport> {
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 1_000) {
       throw new Error('INVALID_RECONCILIATION_LIMIT');
     }
-    return this.transaction(async (client) => {
+    let nextCursor = this.projectionCursor;
+    const deadline = automatic ? chainRpcDeadline.getStore() : undefined;
+    const report = await this.transaction(async (client) => {
+      if (deadline) {
+        deadline.throwIfAborted();
+        await client.query("SET LOCAL statement_timeout = '3s'");
+      }
       const locked = await client.query<{ acquired: boolean }>(
         `SELECT pg_try_advisory_xact_lock(
            hashtextextended('emukey.blockchain-projection-reconcile', 0)
@@ -348,64 +383,48 @@ export class ChainEventRepository {
         };
       }
 
-      const confirmedCommands = await client.query<{ id: string }>(
-        `WITH canonical AS (
-           SELECT DISTINCT ON (event.chain_command_id)
-             event.chain_command_id, event.finalized_at, event.id
-           FROM chain_events event
-           WHERE event.finality_status='CONFIRMED'
-             AND ($1::uuid IS NULL OR event.license_id=$1)
-             AND ($2::uuid IS NULL OR event.chain_command_id=$2)
-           ORDER BY event.chain_command_id, event.block_number DESC,
-             event.log_index DESC
-         )
-         UPDATE chain_commands command
-         SET status='CONFIRMED',
-             confirmed_at=GREATEST(
-               COALESCE(command.confirmed_at, canonical.finalized_at),
-               command.submitted_at
-             ),
-             confirmation_chain_event_id=canonical.id,
-             locked_by=NULL, locked_at=NULL, last_error=NULL, updated_at=now()
-         FROM canonical
-         WHERE command.id=canonical.chain_command_id
-           AND command.status <> 'CONFIRMED'
-         RETURNING command.id`,
-        [licenseId ?? null, commandId ?? null],
+      const ids = automatic
+        ? await this.projectionBatch(client, limit)
+        : await this.operationsRepairCandidates(client, limit, licenseId, commandId, canonicalTime);
+      if (automatic) nextCursor = ids.length === limit ? ids.at(-1)! : null;
+      const lockedIds = await client.query<{ id: string }>(
+        'SELECT id FROM licenses WHERE id=ANY($1::uuid[]) ORDER BY id FOR UPDATE SKIP LOCKED',
+        [ids],
       );
-      const orphanedCommands = await client.query<{ id: string }>(
-        `UPDATE chain_commands command
-         SET status='SUBMITTED_UNKNOWN', confirmed_at=NULL,
-             confirmation_chain_event_id=NULL,
-             locked_by=NULL, locked_at=NULL,
-             last_error='Confirmed projection has no canonical event',
-             updated_at=now()
-         WHERE command.status='CONFIRMED'
-           AND ($1::uuid IS NULL OR command.license_id=$1)
-           AND ($2::uuid IS NULL OR command.id=$2)
-           AND NOT EXISTS (
-             SELECT 1 FROM chain_events event
-             WHERE event.chain_command_id=command.id
-               AND event.finality_status='CONFIRMED'
-           )
-         RETURNING command.id`,
-        [licenseId ?? null, commandId ?? null],
+      const candidates = await client.query<{ id: string; projection_drift: boolean; command_drift: boolean }>(
+        `SELECT license.id, ${PROJECTION_MISMATCH} AS projection_drift, ${commandMismatch('$3')} AS command_drift
+         FROM licenses license ${CANONICAL_PROJECTION}
+         WHERE license.id=ANY($1::uuid[]) ORDER BY license.id`,
+        [lockedIds.rows.map(({ id }) => id), canonicalTime ?? null, commandId ?? null],
       );
-
-      const candidates = await this.projectionMismatches(client, limit, licenseId, canonicalTime);
       const licenseIds: string[] = [];
       const expiredLicenseIds: string[] = [];
+      let commandRepairs = 0;
       let licenseFailures = 0;
-      for (const { id } of candidates) {
+      let lastProcessed = this.projectionCursor;
+      for (const { id, projection_drift, command_drift } of candidates.rows) {
+        if (deadline?.aborted) {
+          nextCursor = lastProcessed;
+          break;
+        }
+        lastProcessed = id;
+        if (!projection_drift && !command_drift) continue;
         await client.query('SAVEPOINT repair_license_projection');
         try {
-          const repair = await this.rebuildProjection(client, id, canonicalTime);
-          if (!repair.expiryOnly) await this.handoff?.publish(client, id, 'TRUST_CHANGED');
-          // Check the deferred triggers on the license UPDATE inside its savepoint.
-          await client.query('SET CONSTRAINTS trg_licenses_latest_canonical_projection, trg_licenses_pending_activation_relation IMMEDIATE');
-          await client.query('SET CONSTRAINTS trg_licenses_latest_canonical_projection, trg_licenses_pending_activation_relation DEFERRED');
-          licenseIds.push(id);
-          if (repair.expired) expiredLicenseIds.push(id);
+          const repairedCommands = command_drift ? await this.repairCommands(client, id, commandId) : 0;
+          const needsProjection = command_drift
+            ? (await this.projectionMismatches(client, 1, id, canonicalTime)).length !== 0
+            : projection_drift;
+          const repair = needsProjection ? await this.rebuildProjection(client, id, canonicalTime) : undefined;
+          if (repair && !repair.expiryOnly) await this.handoff?.publish(client, id, 'TRUST_CHANGED');
+          // Check deferred invariants before releasing each license's savepoint.
+          await client.query('SET CONSTRAINTS ALL IMMEDIATE');
+          await client.query('SET CONSTRAINTS ALL DEFERRED');
+          commandRepairs += repairedCommands;
+          if (repair) {
+            licenseIds.push(id);
+            if (repair.expired) expiredLicenseIds.push(id);
+          }
         } catch (error) {
           await client.query('ROLLBACK TO SAVEPOINT repair_license_projection');
           licenseFailures++;
@@ -413,45 +432,73 @@ export class ChainEventRepository {
         }
         await client.query('RELEASE SAVEPOINT repair_license_projection');
       }
-      const remaining = await this.projectionMismatches(client, 1, licenseId, canonicalTime);
+      const remainingMismatches = automatic
+        ? Number(licenseFailures > 0)
+        : (await this.projectionMismatches(client, 1, licenseId, canonicalTime)).length;
       if (licenseFailures) {
         this.logger.warn({ event: 'blockchain.projection.repair_batch', licenseFailures, licenseRepairs: licenseIds.length });
       }
 
       return {
-        commandRepairs:
-          (confirmedCommands.rowCount ?? 0) + (orphanedCommands.rowCount ?? 0),
+        commandRepairs,
         licenseIds,
         licenseRepairs: licenseIds.length,
         licenseFailures,
         expiredLicenseIds,
-        remainingMismatches: remaining.length,
+        remainingMismatches,
       };
     });
+    if (automatic) this.projectionCursor = nextCursor;
+    return report;
   }
 
-  async deriveExpiredFromCanonicalChain(canonicalTime: Date, licenseId?: string): Promise<string[]> {
+  async deriveExpiredFromCanonicalChain(canonicalTime: Date, licenseId?: string, limit?: number): Promise<string[]> {
     if (Number.isNaN(canonicalTime.getTime())) throw new Error('INVALID_CANONICAL_CHAIN_TIME');
-    return this.transaction(async (client) => {
+    let nextCursor = this.expiryCursor;
+    const expired = await this.transaction(async (client) => {
+      let selected: string[] | undefined;
+      if (limit !== undefined) {
+        const deadline = chainRpcDeadline.getStore();
+        deadline?.throwIfAborted();
+        await client.query("SET LOCAL statement_timeout = '3s'");
+        const cursor = licenseId === undefined ? this.expiryCursor : null;
+        const { rows } = await client.query<{ id: string; expires_at: string }>(
+          `SELECT license.id, license.expires_at::text
+           FROM licenses license
+           WHERE ($1::uuid IS NULL OR license.id=$1) AND license.status='ACTIVE'
+             AND license.expires_at < date_trunc('second', $2::timestamptz) + interval '1 second'
+             AND ($4::timestamptz IS NULL OR (license.expires_at, license.id) > ($4::timestamptz, $5::uuid))
+           ORDER BY license.expires_at, license.id LIMIT $3 FOR UPDATE OF license SKIP LOCKED`,
+          [licenseId ?? null, canonicalTime, limit, cursor?.expires_at ?? null, cursor?.id ?? null],
+        );
+        nextCursor = rows.length === limit ? rows.at(-1)! : null;
+        if (rows.length === 0) return [];
+        selected = rows.map(({ id }) => id);
+        deadline?.throwIfAborted();
+      }
       const result = await client.query<{ id: string }>(
         `WITH due AS (
            SELECT license.id FROM licenses license ${CANONICAL_PROJECTION}
-           WHERE ($1::uuid IS NULL OR license.id=$1) AND license.status='ACTIVE' AND expected.status='EXPIRED'
+           WHERE ${selected ? 'license.id=ANY($1::uuid[])' : '($1::uuid IS NULL OR license.id=$1)'}
+             AND license.status='ACTIVE' AND expected.status='EXPIRED'
+             AND license.expires_at < date_trunc('second', $2::timestamptz) + interval '1 second'
              AND (license.last_applied_chain_event_id,license.expires_at,license.suspended_at,license.revoked_at,
                   license.activation_key_trust_status) IS NOT DISTINCT FROM
                  (canonical.id,expected.expires_at,canonical.suspended_at,canonical.revoked_at,expected.trust)
              AND license.activation_key_version=canonical.activation_key_version
              AND license.activation_commitment=canonical.activation_commitment
-           FOR UPDATE OF license SKIP LOCKED
+           ${selected ? '' : 'FOR UPDATE OF license SKIP LOCKED'}
          )
          UPDATE licenses l
          SET status='EXPIRED', status_reason='ONCHAIN_EXPIRY', updated_at=now()
          FROM due WHERE l.id=due.id
          RETURNING l.id`,
-        [licenseId ?? null, canonicalTime],
+        [selected ?? licenseId ?? null, canonicalTime],
       );
       return result.rows.map(({ id }) => id);
     });
+    if (limit !== undefined && licenseId === undefined) this.expiryCursor = nextCursor;
+    return expired;
   }
 
   private async applyEvent(
@@ -598,7 +645,8 @@ export class ChainEventRepository {
     licenseId: string,
   ): Promise<void> {
     const events = await client.query<Record<string, unknown>>(
-      `SELECT * FROM chain_events WHERE license_id=$1 AND finality_status='CONFIRMED'
+      `SELECT id, license_id, event_type, payload, finalized_at, observed_at
+       FROM chain_events WHERE license_id=$1 AND finality_status='CONFIRMED'
        ORDER BY block_number, log_index, id`,
       [licenseId],
     );
@@ -700,11 +748,56 @@ export class ChainEventRepository {
     const result = await client.query<{ id: string }>(
       `SELECT license.id FROM licenses license ${CANONICAL_PROJECTION}
        WHERE ($1::uuid IS NULL OR license.id=$1) AND ${PROJECTION_MISMATCH}
-       ORDER BY license.updated_at, license.id LIMIT $3
-       FOR UPDATE OF license SKIP LOCKED`,
+       ORDER BY license.updated_at, license.id LIMIT $3`,
       [licenseId ?? null, canonicalTime ?? null, limit],
     );
     return result.rows;
+  }
+
+  private async projectionBatch(client: PoolClient, limit: number): Promise<string[]> {
+    const { rows } = await client.query<{ id: string }>(
+      this.projectionCursor === null
+        ? 'SELECT id FROM licenses ORDER BY id LIMIT $1'
+        : 'SELECT id FROM licenses WHERE id > $2 ORDER BY id LIMIT $1',
+      this.projectionCursor === null ? [limit] : [limit, this.projectionCursor],
+    );
+    return rows.map(({ id }) => id);
+  }
+
+  private async operationsRepairCandidates(
+    client: PoolClient, limit: number, licenseId?: string, commandId?: string, canonicalTime?: Date,
+  ): Promise<string[]> {
+    if (licenseId !== undefined) return [licenseId];
+    const mismatches = await this.projectionMismatches(client, limit, licenseId, canonicalTime);
+    const { rows } = await client.query<{ id: string }>(
+      `SELECT license.id FROM licenses license WHERE ${commandMismatch('$1')}`,
+      [commandId ?? null],
+    );
+    return [...new Set([...mismatches, ...rows].map(({ id }) => id))];
+  }
+
+  private async repairCommands(client: PoolClient, licenseId: string, commandId?: string): Promise<number> {
+    const values = [licenseId, commandId ?? null];
+    const confirmed = await client.query(
+      `UPDATE chain_commands command
+       SET status='CONFIRMED',
+           confirmed_at=GREATEST(COALESCE(command.confirmed_at, event.finalized_at), command.submitted_at),
+           confirmation_chain_event_id=event.id,
+           locked_by=NULL, locked_at=NULL, last_error=NULL, updated_at=now()
+       FROM chain_events event
+       WHERE command.license_id=$1 AND ($2::uuid IS NULL OR command.id=$2)
+         AND command.status<>'CONFIRMED' AND event.confirmed_chain_command_id=command.id`,
+      values,
+    );
+    const orphaned = await client.query(
+      `UPDATE chain_commands command
+       SET status='SUBMITTED_UNKNOWN', confirmed_at=NULL, confirmation_chain_event_id=NULL,
+           locked_by=NULL, locked_at=NULL, last_error='Confirmed projection has no canonical event', updated_at=now()
+       WHERE command.license_id=$1 AND ($2::uuid IS NULL OR command.id=$2) AND command.status='CONFIRMED'
+         AND NOT EXISTS (SELECT 1 FROM chain_events event WHERE event.confirmed_chain_command_id=command.id)`,
+      values,
+    );
+    return (confirmed.rowCount ?? 0) + (orphaned.rowCount ?? 0);
   }
 
   private async transaction<T>(

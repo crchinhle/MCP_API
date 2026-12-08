@@ -29,14 +29,9 @@ export function startTelemetry(
 
   const sdk = factory();
   sdk.start();
-  let stopped = false;
+  let shutdown: Promise<void> | undefined;
 
   return Promise.resolve({
-    shutdown: async () => {
-      if (!stopped) {
-        stopped = true;
-        await sdk.shutdown();
-      }
-    },
+    shutdown: () => shutdown ??= Promise.resolve().then(() => sdk.shutdown()),
   });
 }

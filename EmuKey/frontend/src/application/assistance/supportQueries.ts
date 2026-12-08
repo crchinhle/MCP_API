@@ -1,12 +1,22 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { requestJson, useOptionalAuth } from '../auth/authContext';
-import type { ConversationDto, MessageDto } from './assistanceQueries';
+import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { getPage, requestJson, useOptionalAuth } from '../auth/authContext';
+import {
+  useLatestMessagePolling,
+  type ConversationDto,
+  type MessageDto,
+} from './assistanceQueries';
 
 export function useSupportQueue(resolved = false) {
   const account = useOptionalAuth()?.user?.id;
-  return useQuery({
-    queryKey: ['assistance', 'support-queue', resolved, account],
-    queryFn: () => requestJson<ConversationDto[]>(resolved ? '/conversations' : '/conversations/queue'),
+  return useInfiniteQuery({
+    queryKey: ['assistance', 'support-queue', 'infinite', resolved, account],
+    queryFn: ({ pageParam }) =>
+      getPage<ConversationDto>(resolved ? '/conversations' : '/conversations/queue', {
+        limit: 20,
+        cursor: pageParam,
+      }),
+    initialPageParam: null as string | null,
+    getNextPageParam: (lastPage) => lastPage.nextCursor,
     refetchInterval: 3_000,
     refetchOnWindowFocus: 'always',
     refetchOnReconnect: 'always',
@@ -38,17 +48,46 @@ export function useClaimConversation() {
   });
 }
 
-export function useSupportConversationMessages(conversationId: string | undefined, preview = false) {
+export function useSupportConversationMessages(
+  conversationId: string | undefined,
+  preview = false,
+  conversationStatus?: ConversationDto['status'],
+) {
   const account = useOptionalAuth()?.user?.id;
-  return useQuery({
+  const path = conversationId
+    ? `/conversations/${encodeURIComponent(conversationId)}/messages${preview ? '/queue-preview' : ''}`
+    : '';
+  const queryKey = [
+    'assistance',
+    preview ? 'queue-preview' : 'messages',
+    conversationId,
+    'infinite',
+    account,
+  ] as const;
+
+  const query = useInfiniteQuery({
     enabled: Boolean(conversationId),
-    queryKey: ['assistance', preview ? 'queue-preview' : 'messages', conversationId, account],
-    queryFn: () => requestJson<MessageDto[]>(`/conversations/${encodeURIComponent(conversationId!)}/messages${preview ? '/queue-preview' : ''}`),
-    refetchInterval: 2_000,
-    refetchOnWindowFocus: 'always',
-    refetchOnReconnect: 'always',
-    refetchIntervalInBackground: false,
+    queryKey,
+    queryFn: async ({ pageParam }) =>
+      preview
+        ? { items: await requestJson<MessageDto[]>(path), nextCursor: null }
+        : getPage<MessageDto>(path, { limit: 20, cursor: pageParam }),
+    initialPageParam: null as string | null,
+    getNextPageParam: (lastPage) => (preview ? null : lastPage.nextCursor),
+    refetchInterval: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
   });
+
+  useLatestMessagePolling({
+    enabled: Boolean(conversationId),
+    path,
+    queryKey,
+    paginated: !preview,
+    getStatus: () => conversationStatus,
+  });
+
+  return query;
 }
 
 export function useReleaseSupportConversation() {

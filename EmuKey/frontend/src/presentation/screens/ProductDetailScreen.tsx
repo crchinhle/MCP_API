@@ -3,18 +3,22 @@ import {
   InboxOutlined,
   SafetyCertificateOutlined,
   SwapOutlined,
+  TagOutlined,
 } from '@ant-design/icons';
 import { Button, Select } from 'antd';
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 
 import { useOptionalAuth } from '../../application/auth/authContext';
-import { formatVnd, useProduct } from '../../application/catalog/catalogQueries';
+import { useProduct } from '../../application/catalog/catalogQueries';
+import { useProductPromotions } from '../../application/promotions/promotionQueries';
+import { formatDateVi, formatVnd } from '../formatters';
 import { ProductArtwork } from '../components/ProductArtwork';
 import { PublicFooter, useInAppLinkClick } from '../components/PublicFooter';
 import { PurchaseFlowModal } from '../components/PurchaseFlowModal';
 import { SiteHeader } from '../components/SiteHeader';
 import {
+  CodeValue,
   EmptyState,
   ErrorState,
   KeyValueList,
@@ -31,6 +35,7 @@ export function ProductDetailScreen({ authenticated = false }: { readonly authen
   const inAppLink = useInAppLinkClick();
   const auth = useOptionalAuth();
   const { data: product, isLoading, isError, refetch } = useProduct(slug, productId);
+  const { data: productPromotions } = useProductPromotions(product?.id ?? productId);
   const [selectedPlanId, setSelectedPlanId] = useState('');
   const [purchaseOpen, setPurchaseOpen] = useState(false);
 
@@ -293,6 +298,66 @@ export function ProductDetailScreen({ authenticated = false }: { readonly authen
             <Section title="Giới thiệu phần mềm">
               <p className="pub-detail-summary">{product.summary}</p>
             </Section>
+
+            {productPromotions && productPromotions.length > 0 ? (
+              <Section title="Ưu đãi đang có" ariaLabel="Ưu đãi đang có">
+                <ul className="pub-detail-promotions">
+                  {productPromotions.map((promo) => {
+                    const matchedPlan = promo.planId
+                      ? product.plans.find((plan) => plan.id === promo.planId)
+                      : undefined;
+                    const discountText =
+                      promo.discountType === 'PERCENT'
+                        ? `Giảm ${promo.discountValue}%${promo.maxDiscountVnd ? ` (tối đa ${formatVnd(promo.maxDiscountVnd)})` : ''}`
+                        : `Giảm ${formatVnd(promo.discountValue)}`;
+                    const conditions: string[] = [];
+                    if (promo.minOrderVnd > 0) {
+                      conditions.push(`Đơn tối thiểu ${formatVnd(promo.minOrderVnd)}`);
+                    }
+                    if (promo.endsAt) {
+                      conditions.push(`Hạn dùng: ${formatDateVi(promo.endsAt)}`);
+                    }
+                    conditions.push(
+                      matchedPlan
+                        ? `Áp dụng cho gói: ${matchedPlan.label}`
+                        : promo.planId
+                          ? 'Áp dụng cho gói chỉ định'
+                          : 'Áp dụng cho mọi gói của sản phẩm',
+                    );
+                    if (promo.appliesTo === 'NEW_PURCHASE') {
+                      conditions.push('Chỉ áp dụng cho đơn mua mới');
+                    } else if (promo.appliesTo === 'RENEWAL') {
+                      conditions.push('Chỉ áp dụng cho đơn gia hạn');
+                    }
+
+                    return (
+                      <li key={promo.code} className="pub-detail-promotion-card">
+                        <div className="pub-detail-promotion-head">
+                          <div className="pub-detail-promotion-code">
+                            <TagOutlined aria-hidden="true" />
+                            <CodeValue
+                              value={promo.code}
+                              truncate={false}
+                              copyLabel="Sao chép mã khuyến mãi"
+                            />
+                          </div>
+                          <StatusChip tone="success">{discountText}</StatusChip>
+                        </div>
+                        <strong className="pub-detail-promotion-name">{promo.name}</strong>
+                        {promo.description ? (
+                          <p className="pub-detail-promotion-desc">{promo.description}</p>
+                        ) : null}
+                        <ul className="pub-detail-promotion-conditions">
+                          {conditions.map((condition) => (
+                            <li key={condition}>{condition}</li>
+                          ))}
+                        </ul>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </Section>
+            ) : null}
 
             {entitlementItems !== null ? (
               <Section title="Quyền lợi đi kèm">

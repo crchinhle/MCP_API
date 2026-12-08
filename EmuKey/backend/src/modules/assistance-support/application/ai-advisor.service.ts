@@ -32,6 +32,7 @@ export interface Requirements {
   durationMonths?: number;
 }
 export interface CatalogSearchInput extends Requirements {
+  signal?: AbortSignal;
   semanticOnly?: boolean;
   interpreted?: boolean;
   productReference?: string;
@@ -198,11 +199,12 @@ export class AiAdvisorService {
         planIds?: string[];
       }): Promise<GroundingSource[]>;
     },
+    private readonly requestTimeoutMs = 15_000,
   ) {}
 
   async searchCatalog(query: string): Promise<string[]> {
     const question = redactSecrets(query).replace(/\b[^\s@]+@[^\s@]+\.[^\s@]+\b/g, '[REDACTED]');
-    const sources = await this.catalog.search({ question, semanticOnly: true });
+    const sources = await this.catalog.search({ question, semanticOnly: true, signal: AbortSignal.timeout(this.requestTimeoutMs) });
     return [...new Set(sources.flatMap((source) =>
       source.retrievalMethod === 'VECTOR' && source.productId ? [source.productId] : [],
     ))];
@@ -262,6 +264,7 @@ export class AiAdvisorService {
 
   async answer(input: AdvisorInput): Promise<AdvisorAnswer> {
     const started = Date.now();
+    const signal = AbortSignal.timeout(this.requestTimeoutMs);
     let intent: AiIntent = this.gateway.understandQuestion
       ? 'OUT_OF_SCOPE'
       : classifyIntent(input.question);
@@ -294,6 +297,7 @@ export class AiAdvisorService {
     if (this.gateway.understandQuestion) {
       try {
         understanding = await this.gateway.understandQuestion({
+          signal,
           question,
           history: history.map((turn) => ({
             role: turn.role,
@@ -472,6 +476,7 @@ export class AiAdvisorService {
     let catalog: GroundingSource[];
     try {
       catalog = await this.catalog.search({
+        signal,
         question: retrievalQuestion,
         ...(understanding
           ? {
@@ -512,6 +517,7 @@ export class AiAdvisorService {
     if (understanding && catalog.length && this.gateway.selectCatalog) {
       try {
         const selection = await this.gateway.selectCatalog({
+          signal,
           question,
           sources: catalog.map((source) => ({
             ...source,
@@ -753,6 +759,7 @@ export class AiAdvisorService {
       );
     try {
       const result = await this.gateway.answerGrounded({
+        signal,
         question,
         sources,
         history: history.map((t) => ({ role: t.role, content: t.content })),

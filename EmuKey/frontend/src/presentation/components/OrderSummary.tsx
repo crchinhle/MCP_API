@@ -1,6 +1,7 @@
 ﻿import { CheckOutlined, ClockCircleOutlined, MinusOutlined } from '@ant-design/icons';
 import { useEffect, useState } from 'react';
 import type { StatusTone } from '../../domain/workspace';
+import { formatDateTimeVi } from '../formatters';
 import {
   CodeValue,
   formatMoney,
@@ -22,6 +23,9 @@ export interface OrderSummarySnapshot {
   readonly orderType?: string;
   readonly pricing?: { basePriceVnd: number; baseDeviceQuantity: number; baseDurationMonths: number } | null;
   readonly total: number;
+  readonly listPriceVnd?: number | null;
+  readonly discountVnd?: number | null;
+  readonly promotionCode?: string | null;
   readonly productName?: string;
   readonly planName?: string;
   readonly billingCycle?: string;
@@ -90,22 +94,6 @@ export function OrderEntitlements({
   );
 }
 
-function orderDate(value?: string): string | null {
-  if (!value) return null;
-  const date = new Date(value);
-  if (!Number.isFinite(date.getTime())) return null;
-  const parts = new Intl.DateTimeFormat('vi-VN', {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23',
-  }).formatToParts(date);
-  const part = (type: string) => parts.find((entry) => entry.type === type)?.value;
-  return `${part('day')}/${part('month')}/${part('year')}, ${part('hour')}:${part('minute')}`;
-}
-
 function hasValue(value?: string | null): value is string {
   return Boolean(value && value.trim() !== '' && value.trim() !== '—');
 }
@@ -154,8 +142,8 @@ export function OrderSummary({
   readonly className?: string;
 }) {
   const status = order.orderStatus ? orderStatuses[order.orderStatus] : undefined;
-  const createdLabel = orderDate(order.createdAt);
-  const dueLabel = orderDate(order.paymentDueAt);
+  const createdLabel = formatDateTimeVi(order.createdAt);
+  const dueLabel = formatDateTimeVi(order.paymentDueAt);
   const durationLabel = order.durationMonths
     ? `${order.durationMonths} tháng`
     : (billingCycleLabels[order.billingCycle ?? ''] ?? null);
@@ -220,6 +208,25 @@ export function OrderSummary({
           <p className="order-summary__missing-note">
             Chưa có thông tin: {missingLabels.join(', ')}.
           </p>
+        ) : null}
+
+        {(order.discountVnd ?? 0) > 0 ? (
+          <div className="order-summary__discount-breakdown">
+            <div className="order-summary__subtotal-row">
+              <span>Giá gốc</span>
+              <MoneyValue
+                amount={formatMoney(order.listPriceVnd ?? order.total + (order.discountVnd ?? 0))}
+              />
+            </div>
+            <div className="order-summary__discount-row">
+              <span>Giảm giá{order.promotionCode ? ` (${order.promotionCode})` : ''}</span>
+              <MoneyValue
+                amount={formatMoney(order.discountVnd!)}
+                prefix="-"
+                className="order-summary__discount-amount"
+              />
+            </div>
+          </div>
         ) : null}
 
         <div className="order-summary__total-row">

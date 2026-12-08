@@ -55,6 +55,9 @@ export function usePublicKnowledgeList(params: {
 
   useEffect(() => {
     void load();
+    return () => {
+      generationRef.current += 1;
+    };
   }, [load]);
 
   return {
@@ -96,6 +99,9 @@ export function usePublicKnowledgeDetail(documentId: string | undefined) {
 
   useEffect(() => {
     void load();
+    return () => {
+      generationRef.current += 1;
+    };
   }, [load]);
 
   return {

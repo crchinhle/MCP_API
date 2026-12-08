@@ -247,7 +247,7 @@ describe('Provider Admin and System Admin notifications (UC3)', () => {
       const url = String(input);
       if (url.includes('/notifications') && init?.method === 'POST') return Response.json({ ok: true });
       if (url.includes('/notifications')) return Response.json(reviewOnlyNotifications);
-      if (url.endsWith('/payments/review')) return Response.json(reviewFixtures);
+      if (new URL(url, 'http://localhost').pathname.endsWith('/payments/review')) return Response.json(reviewFixtures);
       if (url.endsWith('/payments/history')) return Response.json(historyItems);
       return original(input, init);
     });
@@ -348,7 +348,7 @@ describe('Provider Admin and System Admin notifications (UC3)', () => {
       }
       if (url.includes('/notifications') && init?.method === 'POST') return Response.json({ ok: true });
       if (url.includes('/notifications')) return Response.json(notifs);
-      if (url.endsWith('/payments/review')) return Response.json(reviewFixtures);
+      if (new URL(url, 'http://localhost').pathname.endsWith('/payments/review')) return Response.json(reviewFixtures);
       if (url.endsWith('/payments/history')) return Response.json([]);
       return original(input, init);
     });
@@ -458,7 +458,7 @@ describe('Provider Admin and System Admin notifications (UC3)', () => {
       }
       if (url.includes('/notifications') && init?.method === 'POST') return Response.json({ ok: true });
       if (url.includes('/notifications')) return Response.json(notifs);
-      if (url.endsWith('/payments/review')) return Response.json(reviewFixtures);
+      if (new URL(url, 'http://localhost').pathname.endsWith('/payments/review')) return Response.json(reviewFixtures);
       if (url.endsWith('/payments/history')) return Response.json([]);
       return original(input, init);
     });
@@ -538,7 +538,7 @@ describe('Provider Admin and System Admin notifications (UC3)', () => {
       }
       if (url.includes('/notifications') && init?.method === 'POST') return Response.json({ ok: true });
       if (url.includes('/notifications')) return Response.json(notifs);
-      if (url.endsWith('/payments/review')) return Response.json(reviewFixtures);
+      if (new URL(url, 'http://localhost').pathname.endsWith('/payments/review')) return Response.json(reviewFixtures);
       if (url.endsWith('/payments/history')) return Response.json([]);
       return original(input, init);
     });

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import {
   FlatList,
   Pressable,
@@ -13,6 +13,7 @@ import {
   useCatalogProducts,
   type CatalogSort,
 } from '../../../application/catalog/useCatalog';
+import type { MobileProduct } from '../../../infrastructure/api/client';
 import { ProductCard } from '../../components/ProductCard';
 import { AppHeader } from '../../components/layout/AppHeader';
 import { Screen } from '../../components/layout/Screen';
@@ -70,6 +71,17 @@ export function CatalogScreen({
     }
     return filtered;
   }, [products, query, sort]);
+
+  const renderProductItem = useCallback(
+    ({ item }: { item: MobileProduct }) => (
+      <ProductCard
+        compact={numColumns > 1}
+        onOpen={onOpenProduct}
+        product={item}
+      />
+    ),
+    [numColumns, onOpenProduct],
+  );
 
   return (
     <Screen
@@ -227,13 +239,7 @@ export function CatalogScreen({
               tintColor={colors.primary}
             />
           }
-          renderItem={({ item }) => (
-            <ProductCard
-              compact={numColumns > 1}
-              onOpen={onOpenProduct}
-              product={item}
-            />
-          )}
+          renderItem={renderProductItem}
         />
       )}
     </Screen>

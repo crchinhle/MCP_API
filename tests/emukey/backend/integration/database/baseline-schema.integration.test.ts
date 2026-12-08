@@ -1,4 +1,4 @@
-import { readDatabaseSql, transactionBody } from '../../../../../EmuKey/backend/src/platform/database/database-cli.js';
+import { readDatabaseSql, readManagedIndexes, RETIRED_INDEXES, transactionBody } from '../../../../../EmuKey/backend/src/platform/database/database-cli.js';
 import { readFile, readdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { execFile } from 'node:child_process';
@@ -49,7 +49,7 @@ describe('account-linked Customer PostgreSQL baseline', () => {
       matchesBaseline: true,
       missingExtensions: [],
       missingTables: [],
-      tables: 24,
+      tables: 25,
     });
   });
 
@@ -57,6 +57,142 @@ describe('account-linked Customer PostgreSQL baseline', () => {
     const files = await readdir(resolve(process.cwd(), 'database'), { recursive: true });
     expect(files.filter((name) => name.endsWith('.sql'))).toEqual(['schema.sql']);
   });
+
+  it('serializes online builds, verifies before retirement, and repairs an invalid index', async () => {
+    await database.query('CREATE DATABASE emukey_online_index_migration');
+    const url = new URL(container.getConnectionUri());
+    url.pathname = '/emukey_online_index_migration';
+    const isolated = new Client({ connectionString: url.toString() });
+    const run = promisify(execFile);
+    const apply = (...args: string[]) => run(process.execPath, ['dist/entrypoints/database/apply-indexes.js', ...args], {
+      env: { ...process.env, NODE_ENV: 'test', DATABASE_URL: url.toString() },
+      timeout: 90_000,
+    });
+    const indexDefinitions = `SELECT indexname, indexdef FROM pg_indexes
+      WHERE schemaname = 'public' ORDER BY indexname`;
+
+    try {
+      await isolated.connect();
+      await expect(apply()).rejects.toMatchObject({
+        stderr: expect.stringContaining('Missing baseline tables'),
+      });
+      // Pin the revision so the fixture still exercises the upgrade after C6 lands.
+      const { stdout: previousSchema } = await run('git', [
+        'show', '936b3424881e4a264b3881694ba0ab1f54123379:EmuKey/backend/database/schema.sql',
+      ], { cwd: new URL('../../../../../', import.meta.url) });
+      await isolated.query(previousSchema);
+      await run(process.execPath, ['dist/entrypoints/database/migrate.js', '--apply'], {
+        env: { ...process.env, NODE_ENV: 'test', DATABASE_URL: url.toString() },
+      });
+      const previousReport = await verifyBaselineDatabase(isolated);
+      expect(previousReport.missingCriticalIndexes).toContain('ix_orders_customer_cursor');
+      expect(previousReport.retiredIndexes).toEqual(
+        expect.arrayContaining(['ix_chain_commands_causal_order', 'ix_messages_timeline']),
+      );
+
+      await isolated.query('ALTER TABLE messages DROP CONSTRAINT uq_messages_sequence');
+      for (const args of [[], ['--retire']]) {
+        await expect(apply(...args)).rejects.toMatchObject({
+          stderr: expect.stringContaining('uq_messages_sequence'),
+        });
+      }
+      expect(await verifyBaselineDatabase(isolated)).toMatchObject({
+        missingCriticalIndexes: previousReport.missingCriticalIndexes,
+        retiredIndexes: previousReport.retiredIndexes,
+      });
+      await isolated.query('ALTER TABLE messages ADD CONSTRAINT uq_messages_sequence UNIQUE (conversation_id, server_sequence)');
+      await expect(apply('--retire')).rejects.toMatchObject({
+        stderr: expect.stringContaining('Database does not match baseline'),
+      });
+
+      // Hold up the first build until the second process is retrying the maintenance lock.
+      const waitForSession = (condition: string) => expect.poll(async () => {
+        const { rows } = await database.query(
+          `SELECT 1 FROM pg_stat_activity
+           WHERE datname = 'emukey_online_index_migration'
+             AND application_name = 'emukey-database-cli' AND ${condition}`,
+        );
+        return rows.length;
+      }, { timeout: 10_000 }).toBeGreaterThan(0);
+      await isolated.query('BEGIN; LOCK TABLE public.notification_deliveries IN ROW EXCLUSIVE MODE');
+      const runs = [Promise.allSettled([apply()])];
+      try {
+        await waitForSession("wait_event_type = 'Lock' AND query LIKE 'CREATE INDEX CONCURRENTLY%ix_notification_deliveries_push_token%'");
+        runs.push(Promise.allSettled([apply()]));
+        await waitForSession("state = 'idle' AND query LIKE 'SELECT pg_try_advisory_lock%'");
+      } finally {
+        await isolated.query('ROLLBACK');
+        await Promise.all(runs);
+      }
+      const results = (await Promise.all(runs)).flat();
+      for (const result of results) {
+        if (result.status === 'rejected') throw result.reason;
+      }
+      expect(results[0]).toMatchObject({
+        value: { stdout: expect.stringContaining('"action":"create"') },
+      });
+      expect(results[1]).toMatchObject({
+        value: { stdout: expect.stringContaining('"action":"skip-valid"') },
+      });
+
+      const stagedReport = await verifyBaselineDatabase(isolated, { allowRetiredIndexes: true });
+      expect(stagedReport).toMatchObject({
+        matchesBaseline: true, retiredIndexes: previousReport.retiredIndexes, invalidIndexes: [],
+      });
+      expect(await verifyBaselineDatabase(isolated)).toMatchObject({ matchesBaseline: false });
+      expect((await apply('--retire')).stdout).toContain('"action":"drop-retired"');
+      expect((await apply('--retire')).stdout).not.toContain('"action":"drop-retired"');
+      const freshReport = await verifyBaselineDatabase(database);
+      expect(freshReport.indexes).toBe(previousReport.indexes + 42);
+      expect(await verifyBaselineDatabase(isolated)).toMatchObject({
+        matchesBaseline: true, indexes: freshReport.indexes, invalidIndexes: [],
+      });
+      expect((await isolated.query(indexDefinitions)).rows).toEqual((await database.query(indexDefinitions)).rows);
+
+      const indexOid = async () => (await isolated.query<{ oid: string }>(
+        "SELECT 'public.ix_orders_customer_cursor'::regclass::oid::text AS oid",
+      )).rows[0].oid;
+      const originalOid = await indexOid();
+      const { stdout: secondRun } = await apply();
+      expect(secondRun).toContain('"action":"skip-valid"');
+      expect(secondRun).not.toMatch(/"action":"(?:create|drop-invalid|drop-retired)"/);
+      expect(await indexOid()).toBe(originalOid);
+
+      // Inject the catalog state left by an interrupted build in this disposable database.
+      await isolated.query(`UPDATE pg_index SET indisvalid = false
+        WHERE indexrelid = 'public.ix_orders_customer_cursor'::regclass`);
+      expect(await verifyBaselineDatabase(isolated)).toMatchObject({
+        matchesBaseline: false, invalidIndexes: ['ix_orders_customer_cursor'],
+      });
+      const { stdout: repairRun } = await apply();
+      expect(repairRun).toContain('"action":"drop-invalid"');
+      expect(await indexOid()).not.toBe(originalOid);
+      expect(await verifyBaselineDatabase(isolated)).toMatchObject({ matchesBaseline: true, invalidIndexes: [] });
+      expect((await isolated.query(indexDefinitions)).rows).toEqual((await database.query(indexDefinitions)).rows);
+
+      for (const wrongDefinition of [
+        'ON public.products (name DESC, id) WHERE status = \'PUBLISHED\'',
+        'ON public.products (name, id) WHERE status = \'published\'',
+      ]) {
+        await isolated.query(`DROP INDEX public.ix_products_public_name_cursor;
+          CREATE INDEX ix_products_public_name_cursor ${wrongDefinition}`);
+        await isolated.query('BEGIN READ ONLY');
+        try {
+          expect(await verifyBaselineDatabase(isolated)).toMatchObject({
+            matchesBaseline: false, mismatchedCriticalIndexes: ['ix_products_public_name_cursor'],
+          });
+        } finally {
+          await isolated.query('ROLLBACK');
+        }
+        await expect(apply()).rejects.toMatchObject({
+          stderr: expect.stringContaining('Definition mismatch for public.ix_products_public_name_cursor'),
+        });
+      }
+    } finally {
+      await isolated.end();
+      await database.query('DROP DATABASE emukey_online_index_migration');
+    }
+  }, 120_000);
 
   it('rehearses and applies the historical nonce upgrade on a database with chain commands', async () => {
     await database.query('CREATE DATABASE emukey_historical_nonce_migration');
@@ -86,12 +222,57 @@ describe('account-linked Customer PostgreSQL baseline', () => {
       expect((await run(process.execPath, [entrypoint], { env })).stdout).toContain('REHEARSAL_ROLLED_BACK');
       expect((await verifyBaselineDatabase(isolated)).missingCriticalColumns).toContain('chain_commands.verified_historical_nonce');
       expect((await run(process.execPath, [entrypoint, '--apply'], { env })).stdout).toContain('HISTORICAL_NONCE_SCHEMA_UPGRADED');
+      // Dropping the historical nonce column also removed an index that uses it.
+      await run(process.execPath, ['dist/entrypoints/database/apply-indexes.js'], { env });
       expect(await verifyBaselineDatabase(isolated)).toMatchObject({ matchesBaseline: true });
       expect((await commands()).rows).toEqual(original);
       expect((await run(process.execPath, [entrypoint, '--apply'], { env })).stdout).toContain('ALREADY_CURRENT');
     } finally {
       await isolated.end();
       await database.query('DROP DATABASE emukey_historical_nonce_migration');
+    }
+  });
+
+  it('adds promotions to the pre-promotions baseline and preserves historical orders', async () => {
+    await database.query('CREATE DATABASE emukey_promotions_migration');
+    const url = new URL(container.getConnectionUri());
+    url.pathname = '/emukey_promotions_migration';
+    const isolated = new Client({ connectionString: url.toString() });
+    const run = promisify(execFile);
+    const env = { ...process.env, NODE_ENV: 'test', DATABASE_URL: url.toString() };
+    const migrate = (...args: string[]) => run(process.execPath, ['dist/entrypoints/database/migrate.js', ...args], { env });
+    try {
+      await isolated.connect();
+      // Pin the old schema from EmuKey HEAD. The workspace revision also supports checkouts without nested Git.
+      const previous = await run('git', ['show', '7a9810e531a8ad479dec9ac8d565d905f14b9ed0:backend/database/schema.sql'],
+        { cwd: resolve(process.cwd(), '..') }).catch(() =>
+        run('git', ['show', '936b3424881e4a264b3881694ba0ab1f54123379:EmuKey/backend/database/schema.sql'],
+          { cwd: resolve(process.cwd(), '../..') }));
+      await isolated.query(`BEGIN; SET LOCAL emukey.seed_demo = 'true'; SET LOCAL emukey.seed_environment = 'development';
+        SET LOCAL emukey.seed_password_hash = '$argon2id$garbage'; ${transactionBody(previous.stdout, 'schema.sql')}`);
+      await enqueueFreshDemoIssues(isolated, demoRegistry);
+      await isolated.query('COMMIT');
+      // Apply the independent online-index baseline to the historical schema fixture.
+      for (const index of await readManagedIndexes()) await isolated.query(index.createConcurrently);
+      for (const name of Object.keys(RETIRED_INDEXES)) await isolated.query(`DROP INDEX IF EXISTS public.${name}`);
+      const original = (await isolated.query('SELECT to_jsonb(o) AS snapshot FROM orders o ORDER BY id')).rows;
+      expect(original.length).toBeGreaterThan(0);
+      expect((await migrate()).stdout).toContain('REHEARSAL_ROLLED_BACK');
+      expect((await verifyBaselineDatabase(isolated)).missingTables).toEqual(['promotions']);
+      await isolated.query('ALTER TABLE orders ADD COLUMN promotion_id UUID');
+      await expect(migrate('--apply')).rejects.toMatchObject({ stderr: expect.stringContaining('MIGRATION_UNKNOWN_SCHEMA_DRIFT') });
+      await isolated.query('ALTER TABLE orders DROP COLUMN promotion_id');
+      expect((await migrate('--apply')).stdout).toContain('"migration":"promotions-v1"');
+      expect(await verifyBaselineDatabase(isolated)).toMatchObject({ matchesBaseline: true, tables: 25 });
+      expect((await isolated.query(`
+        SELECT to_jsonb(o) - ARRAY['list_price_vnd_snapshot', 'discount_vnd', 'promotion_id', 'promotion_code_snapshot'] AS snapshot
+        FROM orders o ORDER BY id`)).rows).toEqual(original);
+      expect((await isolated.query(`SELECT count(*)::int AS count FROM orders
+        WHERE list_price_vnd_snapshot IS NOT NULL OR discount_vnd <> 0 OR promotion_id IS NOT NULL OR promotion_code_snapshot IS NOT NULL`)).rows).toEqual([{ count: 0 }]);
+      expect((await migrate('--apply')).stdout).toContain('ALREADY_CURRENT');
+    } finally {
+      await isolated.end();
+      await database.query('DROP DATABASE emukey_promotions_migration');
     }
   });
 
@@ -115,7 +296,7 @@ describe('account-linked Customer PostgreSQL baseline', () => {
       expect((await isolated.query('SELECT * FROM public.schema_versions')).rows).toEqual(original);
       await isolated.query('DROP TABLE unrelated_sentinel');
       expect((await run(process.execPath, [entrypoint, '--apply'], { env })).stdout).toContain('LEGACY_METADATA_ARCHIVED');
-      expect(await verifyBaselineDatabase(isolated)).toMatchObject({ matchesBaseline: true, tables: 24 });
+      expect(await verifyBaselineDatabase(isolated)).toMatchObject({ matchesBaseline: true, tables: 25 });
       expect((await isolated.query('SELECT * FROM emukey_maintenance.schema_versions')).rows).toEqual(original);
       expect((await run(process.execPath, [entrypoint, '--apply'], { env })).stdout).toContain('ALREADY_CURRENT');
       await isolated.query('BEGIN; ALTER TABLE emukey_maintenance.schema_versions SET SCHEMA public; COMMIT;');
@@ -138,7 +319,7 @@ describe('account-linked Customer PostgreSQL baseline', () => {
     const env = { ...process.env, NODE_ENV: 'development', DATABASE_URL: url.toString() };
     try {
       await run(process.execPath, [entrypoint], { env });
-      expect(await verifyBaselineDatabase(isolated)).toMatchObject({ matchesBaseline: true, tables: 24 });
+      expect(await verifyBaselineDatabase(isolated)).toMatchObject({ matchesBaseline: true, tables: 25 });
       expect((await isolated.query("SELECT to_regclass('public.schema_versions') AS name")).rows[0].name).toBeNull();
       await isolated.query('CREATE TABLE rebuild_sentinel (id integer); INSERT INTO rebuild_sentinel VALUES (1)');
       await expect(run(process.execPath, [entrypoint], { env })).rejects.toMatchObject({
@@ -147,7 +328,7 @@ describe('account-linked Customer PostgreSQL baseline', () => {
       expect((await isolated.query('SELECT * FROM rebuild_sentinel')).rows).toEqual([{ id: 1 }]);
       await run(process.execPath, [entrypoint, '--allow-destructive'], { env });
       expect((await isolated.query("SELECT to_regclass('public.rebuild_sentinel') AS name")).rows[0].name).toBeNull();
-      expect(await verifyBaselineDatabase(isolated)).toMatchObject({ matchesBaseline: true, tables: 24 });
+      expect(await verifyBaselineDatabase(isolated)).toMatchObject({ matchesBaseline: true, tables: 25 });
     } finally {
       await isolated.end();
       await database.query('DROP DATABASE emukey_rebuild_cli_test');
@@ -205,7 +386,7 @@ describe('account-linked Customer PostgreSQL baseline', () => {
     expect(counts).toEqual({ users: 30, products: 50, plans: 30, licenses: 30, pending_issues: 30, chain_events: 0 });
     const account = (await database.query("SELECT password_hash FROM users WHERE email='admin01@demo.emukey.local'")).rows[0];
     expect(await verify(account.password_hash, 'Emu@1234')).toBe(true);
-    expect(await verifyBaselineDatabase(database)).toMatchObject({ matchesBaseline: true, tables: 24 });
+    expect(await verifyBaselineDatabase(database)).toMatchObject({ matchesBaseline: true, tables: 25 });
   });
 
   it('recreates the final schema by default and removes old public objects without seeding', async () => {
@@ -216,9 +397,9 @@ describe('account-linked Customer PostgreSQL baseline', () => {
       await database.query(transactionBody(sql, 'schema.sql'));
       expect((await database.query("SELECT to_regclass('public.obsolete_table') AS name")).rows[0].name).toBeNull();
       expect((await database.query('SELECT count(*)::int AS total FROM users')).rows[0].total).toBe(0);
-      expect(await verifyBaselineDatabase(database)).toMatchObject({ matchesBaseline: true, tables: 24 });
+      expect(await verifyBaselineDatabase(database)).toMatchObject({ matchesBaseline: true, tables: 25 });
       await database.query(transactionBody(sql, 'schema.sql'));
-      expect(await verifyBaselineDatabase(database)).toMatchObject({ matchesBaseline: true, tables: 24 });
+      expect(await verifyBaselineDatabase(database)).toMatchObject({ matchesBaseline: true, tables: 25 });
     } finally { await database.query('ROLLBACK'); }
   });
 
@@ -229,7 +410,7 @@ describe('account-linked Customer PostgreSQL baseline', () => {
       await database.query('SAVEPOINT before_reset');
       await database.query(transactionBody(await readDatabaseSql(), 'schema.sql'));
       expect((await database.query('SELECT count(*)::int AS total FROM users')).rows[0].total).toBe(0);
-      expect(await verifyBaselineDatabase(database)).toMatchObject({ matchesBaseline: true, tables: 24 });
+      expect(await verifyBaselineDatabase(database)).toMatchObject({ matchesBaseline: true, tables: 25 });
       await database.query('ROLLBACK TO SAVEPOINT before_reset');
       expect((await database.query("SELECT count(*)::int AS total FROM users WHERE email='reset-check@example.test'")).rows[0].total).toBe(1);
     } finally { await database.query('ROLLBACK'); }
@@ -266,7 +447,7 @@ describe('account-linked Customer PostgreSQL baseline', () => {
       expect((await fresh.query("SELECT to_regclass('public.old_data') AS name")).rows[0].name).toBeNull();
       expect((await fresh.query('SELECT count(*)::int AS total FROM products')).rows[0].total).toBe(50);
       expect((await fresh.query('SELECT count(*)::int AS total FROM chain_commands')).rows[0].total).toBe(30);
-      expect(await verifyBaselineDatabase(fresh)).toMatchObject({ matchesBaseline: true, tables: 24 });
+      expect(await verifyBaselineDatabase(fresh)).toMatchObject({ matchesBaseline: true, tables: 25 });
     } finally {
       await fresh.end();
       await database.query('DROP DATABASE emukey_demo_initialize_test');

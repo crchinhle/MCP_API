@@ -16,9 +16,10 @@ import {
   ForbiddenException,
   UseGuards,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiTags, ApiCreatedResponse, ApiOkResponse } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiOperation, ApiTags, ApiCreatedResponse, ApiOkResponse, ApiQuery } from '@nestjs/swagger';
 import type { Request, Response } from 'express';
 
+import { ApiCursorPagination, setNextCursorHeader } from '../../platform/http/cursor-pagination.js';
 import {
   ChangePasswordDto,
   CredentialsDto,
@@ -35,7 +36,9 @@ import {
   ProviderInvitationPreviewDto,
   NativeRefreshDto,
   NativeSessionDto,
+  PublicIdentityUserDto,
 } from './identity.dto.js';
+import { parseIdentityPagination } from './identity-pagination.js';
 import { IdentityService } from './identity.service.js';
 import { CurrentUser, Roles } from './security.decorators.js';
 import { AuthGuard, RolesGuard } from './security.guards.js';
@@ -68,9 +71,15 @@ export class IdentityController {
   @UseGuards(AuthGuard, RolesGuard)
   @Roles('SYSTEM_ADMIN')
   @ApiBearerAuth()
-  @ApiOkResponse({ type: ProviderInvitationDto, isArray: true })
-  listProviderInvitations(@CurrentUser() actor: AuthPrincipal) {
-    return this.service.listProviderInvitations(actor);
+  @ApiCursorPagination({ type: ProviderInvitationDto, isArray: true })
+  async listProviderInvitations(
+    @CurrentUser() actor: AuthPrincipal,
+    @Query() query: Record<string, unknown>,
+    @Res({ passthrough: true }) response: Response,
+  ) {
+    const { items, nextCursor } = await this.service.listProviderInvitations(actor, parseIdentityPagination(query));
+    setNextCursorHeader(response, nextCursor);
+    return items;
   }
 
   @Post('provider-invitations/inspect')
@@ -291,8 +300,18 @@ export class IdentityController {
   @UseGuards(AuthGuard, RolesGuard)
   @Roles('SYSTEM_ADMIN')
   @ApiBearerAuth()
-  listUsers(@Query('q') query?: string) {
-    return this.service.listUsers(query);
+  @ApiQuery({ name: 'q', required: false, type: String })
+  @ApiCursorPagination({ type: PublicIdentityUserDto, isArray: true })
+  async listUsers(
+    @Query() query: Record<string, unknown>,
+    @Res({ passthrough: true }) response: Response,
+  ) {
+    const { items, nextCursor } = await this.service.listUsers(
+      typeof query.q === 'string' ? query.q : undefined,
+      parseIdentityPagination(query),
+    );
+    setNextCursorHeader(response, nextCursor);
+    return items;
   }
 
   @Get('users/:id')

@@ -126,7 +126,7 @@ for (const token of ['provider', 'customer']) {
     assert.match(sql, /command\.command_type=ANY\(\$4::text\[\]\)/);
     assert.match(sql, /ORDER BY command\.created_at DESC, command\.license_command_sequence DESC/);
     assert.deepEqual(parameters, [licenseId, principals[token].sub, principals[token].role,
-      ['SUSPEND_LICENSE', 'RESUME_LICENSE', 'REVOKE_LICENSE']]);
+      ['SUSPEND_LICENSE', 'RESUME_LICENSE', 'REVOKE_LICENSE'], 501]);
   });
 }
 

@@ -69,7 +69,10 @@ beforeEach(() => {
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string, init?: RequestInit) => {
-      const path = String(url).replace("/api/v1", "");
+      const path = new URL(String(url), "http://localhost").pathname.replace(
+        "/api/v1",
+        "",
+      );
       const body = JSON.parse(String(init?.body ?? "{}"));
       calls.push({ path, body });
       return respond(path, body);

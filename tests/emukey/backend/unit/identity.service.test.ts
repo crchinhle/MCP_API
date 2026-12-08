@@ -9,8 +9,10 @@ class FakeRedis implements IdentityRedis {
   set(key: string, value: string) { this.data.set(key, value); return Promise.resolve('OK'); }
   get(key: string) { return Promise.resolve(this.data.get(key) ?? null); }
   del(key: string) { return Promise.resolve(this.data.delete(key) ? 1 : 0); }
-  eval(script: string, numKeys: number, ...args: (number | string)[]) {
+  eval(scriptValue: string | Buffer, numKeys: string | number, ...args: unknown[]) {
+    const script = String(scriptValue);
     const key = String(args[0]);
+    if (script.includes("redis.call('INCR'")) return this.incr(key);
     const value = this.data.get(key) ?? null;
     if (script.includes("GET',KEYS[1]) == ARGV[1]")) {
       if (value !== String(args[1])) return Promise.resolve(0);
@@ -32,7 +34,7 @@ class FakeRedis implements IdentityRedis {
   incr(key: string) { const value = Number(this.data.get(key) ?? 0) + 1; this.data.set(key, String(value)); return Promise.resolve(value); }
   expire() { return Promise.resolve(1); }
 }
-function repo(): PasswordRepository { return { findByEmail: vi.fn(() => Promise.resolve(user)), findById: vi.fn(() => Promise.resolve(user)), listUsers: vi.fn(() => Promise.resolve([user])), activateCustomer: vi.fn(), createCustomer: vi.fn(), createProviderInvitation: vi.fn(), listProviderInvitations: vi.fn(), markProviderInvitationSent: vi.fn().mockResolvedValue(true), acceptProviderInvitation: vi.fn(), findPendingProviderInvitation: vi.fn().mockResolvedValue({ email: 'provider@example.test', expiresAt: '2026-10-22T00:00:00Z' }), updatePassword: vi.fn(), touchLogin: vi.fn(), bumpSessionVersion: vi.fn(), updateProfile: vi.fn(), changeStateByAdmin: vi.fn(), recordFailedLogin: vi.fn(), unlockExpired: vi.fn() }; }
+function repo(): PasswordRepository { return { findByEmail: vi.fn(() => Promise.resolve(user)), findById: vi.fn(() => Promise.resolve(user)), findByEmailForLogin: vi.fn().mockResolvedValue(user), findPasswordHash: vi.fn().mockResolvedValue(user.passwordHash), findPrincipal: vi.fn().mockResolvedValue(user), listUsers: vi.fn().mockResolvedValue({ items: [user], nextCursor: null }), activateCustomer: vi.fn(), createCustomer: vi.fn(), createProviderInvitation: vi.fn(), listProviderInvitations: vi.fn(), markProviderInvitationSent: vi.fn().mockResolvedValue(true), acceptProviderInvitation: vi.fn(), findPendingProviderInvitation: vi.fn().mockResolvedValue({ email: 'provider@example.test', expiresAt: '2026-10-22T00:00:00Z' }), updatePassword: vi.fn(), touchLogin: vi.fn(), bumpSessionVersion: vi.fn(), updateProfile: vi.fn(), changeStateByAdmin: vi.fn(), recordFailedLogin: vi.fn(), unlockExpired: vi.fn() }; }
 
 describe('IdentityService', () => {
   const providerInput = { email: 'provider@example.test' };
