@@ -1,5 +1,6 @@
 import {
   decodeFunctionData,
+  HttpRequestError,
   keccak256,
   parseTransaction,
   type Hex,
@@ -56,6 +57,8 @@ describe('ViemChainRelayer', () => {
     await expect(relayer.confirmedTransactionNonce(hash, from)).resolves.toBeNull();
     rpc.getTransactionReceipt.mockRejectedValueOnce(new Error('not found'));
     await expect(relayer.confirmedTransactionNonce(hash, from)).resolves.toBeNull();
+    rpc.getTransactionReceipt.mockRejectedValueOnce(new HttpRequestError({ status: 503, url: 'http://rpc.test' }));
+    await expect(relayer.confirmedTransactionNonce(hash, from)).rejects.toMatchObject({ code: 'CHAIN_RPC_UNAVAILABLE' });
   });
 
   it('reserves a nonce for namespace issuance only on the separately configured registry', async () => {
@@ -149,7 +152,16 @@ describe('ViemChainRelayer', () => {
       pendingNonce: 9,
       relayerAddress: account.address.toLowerCase(),
     });
-    const transaction = await relayer.prepare(input, 9);
+    await relayer.getSubmissionContext(input);
+    expect(rpc.getChainId).toHaveBeenCalledOnce();
+    expect(rpc.getTransactionCount).toHaveBeenCalledTimes(2);
+    const estimate = await relayer.estimate(input);
+    expect(rpc.estimateFeesPerGas).toHaveBeenCalledOnce();
+    expect(rpc.estimateGas).toHaveBeenCalledOnce();
+    const transaction = await relayer.prepare(estimate, 9);
+    expect(rpc.estimateFeesPerGas).toHaveBeenCalledOnce();
+    expect(rpc.estimateGas).toHaveBeenCalledOnce();
+    expect(rpc.getTransactionCount).toHaveBeenCalledTimes(2);
     await relayer.broadcast(transaction);
 
     expect(serializedTransaction).toBe(transaction.rawTransaction);
@@ -157,7 +169,10 @@ describe('ViemChainRelayer', () => {
       keccak256(transaction.rawTransaction as Hex),
     );
     const parsed = parseTransaction(transaction.rawTransaction as Hex);
-    expect(parsed).toMatchObject({ chainId: 11_155_111, gas: 120_000n, nonce: 9 });
+    expect(parsed).toMatchObject({
+      chainId: 11_155_111, gas: 120_000n, nonce: 9,
+      maxFeePerGas: 3_200_000_000n, maxPriorityFeePerGas: 1_200_000_000n,
+    });
     const decoded = decodeFunctionData({
       abi: licenseRegistryAbi,
       data: parsed.data!,
@@ -191,7 +206,7 @@ describe('ViemChainRelayer', () => {
         sign: (digest) => account.sign({ hash: digest }),
       },
     });
-    const transaction = await relayer.prepare(input, 0);
+    const transaction = await relayer.prepare(await relayer.estimate(input), 0);
 
     await expect(relayer.broadcast(transaction)).rejects.toMatchObject({
       message: 'CHAIN_SUBMISSION_UNKNOWN',
@@ -202,7 +217,7 @@ describe('ViemChainRelayer', () => {
   it('refuses to reserve a nonce when the RPC is connected to another chain', async () => {
     const account = privateKeyToAccount(`0x${'42'.repeat(32)}`);
     const rpc = {
-      getChainId: vi.fn().mockResolvedValue(1),
+      getChainId: vi.fn().mockResolvedValueOnce(1).mockResolvedValue(11_155_111),
       estimateFeesPerGas: vi.fn(),
       estimateGas: vi.fn(),
       getTransactionCount: vi.fn(),
@@ -224,5 +239,8 @@ describe('ViemChainRelayer', () => {
       'CHAIN_RPC_CHAIN_ID_MISMATCH',
     );
     expect(rpc.getTransactionCount).not.toHaveBeenCalled();
+    await relayer.getSubmissionContext(input);
+    await relayer.getSubmissionContext(input);
+    expect(rpc.getChainId).toHaveBeenCalledTimes(2);
   });
 });

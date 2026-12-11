@@ -20,7 +20,7 @@ import { ChainEventRepository } from '../dist/modules/blockchain/infrastructure/
 import { ViemChainEventSource } from '../dist/modules/blockchain/infrastructure/viem-chain-event-source.js';
 import { ViemChainRelayer } from '../dist/modules/blockchain/infrastructure/viem-chain-relayer.js';
 import { BlockchainOperationsController } from '../dist/modules/blockchain/presentation/blockchain-operations.controller.js';
-import { ChainReconciliationProcessor } from '../dist/modules/blockchain/worker/chain-command.processor.js';
+import { CHAIN_RECONCILIATION_JOB, ChainReconciliationProcessor } from '../dist/modules/blockchain/worker/chain-command.processor.js';
 import { IdentityService } from '../dist/modules/identity-access/identity.service.js';
 import { ChainRpcError, createViemRpcTransport } from '../dist/platform/blockchain/viem-rpc-transport.js';
 import { ApiExceptionFilter } from '../dist/platform/http/api-exception.filter.js';
@@ -162,7 +162,9 @@ test('checks only the selected command and returns the updated license and comma
   assert.equal(body.license.status, 'ACTIVE');
   assert.equal(body.license.licenseId, licenseId);
   assert.deepEqual(receipt.mock.calls[0].arguments, [hash]);
-  assert.deepEqual(registry.indexCommand.mock.calls[0].arguments, [commandId, hash, 900]);
+  assert.deepEqual(registry.indexCommand.mock.calls[0].arguments, [
+    commandId, hash, { blockNumber: 900, blockHash, status: 'SUCCESS', transactionHash: hash },
+  ]);
   assert.deepEqual(projections.reconcileCanonicalProjections.mock.calls[0].arguments, [1, licenseId, commandId, updatedAt]);
   const claim = transactionQuery.mock.calls.find(({ arguments: [sql] }) => sql.includes('FOR NO KEY UPDATE NOWAIT'));
   assert.deepEqual(claim.arguments[1], [commandId]);
@@ -296,7 +298,7 @@ test('fails over after three lag attempts per provider and throttles persistent 
   t.mock.method(processor.logger, 'error', error);
   let time = 100_000;
   t.mock.method(Date, 'now', () => time);
-  const poll = () => processor.process({ id: 'poller' });
+  const poll = () => processor.process({ id: 'poller', name: CHAIN_RECONCILIATION_JOB });
 
   await assert.rejects(poll(), { code: 'CHAIN_RPC_UNAVAILABLE' });
   rpcError = new ChainRpcError('CHAIN_RPC_BLOCK_TIMESTAMP_FAILED', failure);
@@ -400,7 +402,7 @@ test('coalesces consecutive reconciliation RPC warnings and keeps full diagnosti
   const warn = t.mock.method(Logger.prototype, 'warn', () => {});
   const error = t.mock.method(Logger.prototype, 'error', () => {});
   const now = t.mock.method(Date, 'now', () => 100_000);
-  const job = { id: 'poller' };
+  const job = { id: 'poller', name: CHAIN_RECONCILIATION_JOB };
 
   await assert.rejects(processor.process(job), { code: 'CHAIN_RPC_HISTORY_UNAVAILABLE' });
   await assert.rejects(processor.process(job), { code: 'CHAIN_RPC_HISTORY_UNAVAILABLE' });
@@ -447,7 +449,7 @@ test('throttles per operation across poll successes and escalates once per RPC o
   t.mock.method(Date, 'now', () => time);
   const warn = t.mock.method(Logger.prototype, 'warn', () => {});
   const error = t.mock.method(Logger.prototype, 'error', () => {});
-  const poll = () => processor.process({ id: 'poller' });
+  const poll = () => processor.process({ id: 'poller', name: CHAIN_RECONCILIATION_JOB });
 
   await assert.rejects(poll());
   failure = null;
@@ -558,31 +560,37 @@ test('grows catch-up batches, shrinks on lower range hints and preserves overlap
   assert.equal(release.mock.callCount(), 0);
 });
 
-test('bounds checkpoint and receipt log scans by confirmations and the two-block buffer', async () => {
+test('adds the two-block buffer only to checkpoint ranges and old observations', async () => {
   let head = 100;
   const timestamp = mock.fn(async () => updatedAt);
   const contractEvents = mock.fn(async () => []);
+  const receiptBlockEvents = mock.fn(async () => []);
   const blockHashAt = mock.fn(async () => blockHash);
   const claimRange = mock.fn(async (_owner, _worker, _deployment, toBlock) => ({ fromBlock: 92, toBlock }));
   const release = mock.fn();
   const completeRange = mock.fn();
   const index = new RpcChainIndexerService({
     claimRange, completeRange, release, eventIdentities: async () => [],
-    pendingReceiptBlocks: async () => [93, 96],
+    pendingReceiptBlocks: async (_owner, _deployment, finalized, after) =>
+      [93, 96].filter((block) => block <= finalized && block > after)
+        .map((blockNumber) => ({ blockNumber, blockHash, targets: [{ commandId, transactionHash: hash }] })),
     commandEventBlocks: async () => [94, 97],
   }, {}, {
-    latestBlock: async () => head, contractEvents, blockHash: blockHashAt, blockTimestamp: timestamp,
+    latestBlock: async () => head, contractEvents, receiptBlockEvents, blockHash: blockHashAt, blockTimestamp: timestamp,
   }, { ...registryOwner, deploymentBlock: 90, requiredConfirmations: 4, batchSize: 50 });
 
   assert.equal(await index.poll('worker'), 0);
   assert.equal(claimRange.mock.calls[0].arguments[3], 95);
   assert.deepEqual(completeRange.mock.calls[0].arguments[2], { fromBlock: 92, toBlock: 95 });
   assert.deepEqual(blockHashAt.mock.calls[0].arguments, [95]);
-  await index.indexCommand(commandId, hash, 96);
+  const receipt = { blockNumber: 96, blockHash, status: 'SUCCESS', transactionHash: hash };
+  await index.indexCommand(commandId, hash, receipt);
   head++;
-  await index.indexCommand(commandId, hash, 96);
+  await index.indexCommand(commandId, hash, receipt);
   assert.deepEqual(contractEvents.mock.calls.map(({ arguments: args }) => args),
-    [[93, 93], [92, 95], [94, 94], [94, 94], [96, 96]]);
+    [[92, 95], [94, 94], [94, 94]]);
+  assert.deepEqual(receiptBlockEvents.mock.calls.map(({ arguments: args }) => args),
+    [[93, blockHash], [96, blockHash], [96, blockHash], [96, blockHash]]);
   assert.equal(await index.canonicalTime(), updatedAt);
   assert.deepEqual(timestamp.mock.calls[0].arguments, [98]);
 
@@ -604,9 +612,9 @@ test('does not ingest logs for another command in the same receipt block', async
     commandEventBlocks: async () => [], eventIdentities,
     commandContext: async () => ({ commandId, licenseId, providerUserId: 'provider' }),
   }, { ingest }, {
-    latestBlock: async () => 910, contractEvents: async () => [target, unrelated],
+    latestBlock: async () => 910, receiptBlockEvents: async () => [target, unrelated],
   }, { ...registryOwner, deploymentBlock: 800, requiredConfirmations: 2, batchSize: 500 });
-  await index.indexCommand(commandId, hash, 900);
+  await index.indexCommand(commandId, hash, { blockNumber: 900, blockHash, status: 'SUCCESS', transactionHash: hash });
   assert.equal(eventIdentities.mock.calls[0].arguments[3], commandId);
   assert.equal(ingest.mock.callCount(), 1);
   assert.equal(ingest.mock.calls[0].arguments[0].chainCommandId, commandId);

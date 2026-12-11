@@ -58,6 +58,11 @@ export interface OperationsCommandRow {
   updatedAt: Date;
 }
 
+const RECEIPT_RECHECK_MS = 15_000;
+// Leave room for completion time and scheduler jitter on a 3s poll.
+const FRESH_RECEIPT_RECHECK_MS = 2_500;
+const FRESH_SUBMISSION_WINDOW_MS = 120_000;
+
 const OPERATIONS_COMMAND_COLUMNS = `c.id AS "commandId", c.license_id AS "licenseId",
   l.public_license_id AS "publicLicenseId", c.command_type AS "commandType", c.status,
   c.attempt_count AS "attemptCount", c.last_error AS "lastError",
@@ -280,8 +285,8 @@ export class ChainCommandRepository {
       let query: string;
       let values: unknown[];
       if (mode === 'REQUEUE_NO_SUBMISSION') {
-        // A reserved nonce is not a submitted transaction. Keep that reservation
-        // unchanged so prepareTransaction retries the same nonce, never a new one.
+        // The failure transition releases unsigned reservations. A remaining
+        // legacy reservation can still be reused by prepareTransaction.
         if (hasRaw) throw new Error('DEAD_LETTER_SUBMISSION_EVIDENCE_EXISTS');
         query = `UPDATE chain_commands
                  SET status='PENDING', next_attempt_at=NULL, last_error=NULL,
@@ -334,12 +339,35 @@ export class ChainCommandRepository {
     });
   }
 
-  async claimUnknown(workerId: string): Promise<ChainCommandRecord | null> {
-    return this.claimStatus(workerId, 'SUBMITTED_UNKNOWN');
+  async claimUnknown(workerId: string, freshOnly = false): Promise<ChainCommandRecord | null> {
+    return this.claimStatus(workerId, 'SUBMITTED_UNKNOWN', freshOnly);
   }
 
-  async claimSubmitted(workerId: string): Promise<ChainCommandRecord | null> {
-    return this.claimStatus(workerId, 'SUBMITTED');
+  async hasFastReceiptWork(): Promise<boolean> {
+    const { rows } = await this.pool.query<{ pending: boolean }>(
+      `SELECT EXISTS (
+         SELECT 1 FROM chain_commands
+         WHERE status IN ('SUBMITTED', 'SUBMITTED_UNKNOWN') AND verified_historical_nonce IS NULL
+           AND receipt_status IS DISTINCT FROM 'SUCCESS'
+           AND submitted_at >= now() - $1 * interval '1 millisecond'
+           AND (locked_at IS NULL OR locked_at < now() - interval '2 minutes')
+         UNION ALL
+         SELECT 1 FROM chain_commands
+         WHERE status IN ('SUBMITTED', 'SUBMITTED_UNKNOWN')
+           AND receipt_status='SUCCESS' AND receipt_block_number IS NOT NULL
+           AND (status='SUBMITTED' OR (
+             verified_historical_nonce IS NULL
+             AND submitted_at >= now() - $1 * interval '1 millisecond'
+             AND (locked_at IS NULL OR locked_at < now() - interval '2 minutes')
+           ))
+       ) AS pending`,
+      [FRESH_SUBMISSION_WINDOW_MS],
+    );
+    return rows[0]?.pending === true;
+  }
+
+  async claimSubmitted(workerId: string, freshOnly = false): Promise<ChainCommandRecord | null> {
+    return this.claimStatus(workerId, 'SUBMITTED', freshOnly);
   }
 
   async getLicenseCommitment(licenseId: string): Promise<{
@@ -497,6 +525,8 @@ export class ChainCommandRepository {
         [row.network, row.chain_id, relayerAddress, suggestedNonce],
       );
       const blocker = historical.rows[0];
+      // The row may have been reorged while dispatch fetched historical evidence.
+      if (evidence && !blocker) throw new UnverifiedNonceReservationError(null);
       if (blocker) {
         if (!evidence || evidence.transactionHash !== blocker.transaction_hash ||
             !Number.isSafeInteger(evidence.nonce) || evidence.nonce < 0 || evidence.nonce >= suggestedNonce) {
@@ -741,16 +771,20 @@ export class ChainCommandRepository {
     attemptCount: number,
     message: string,
     claim?: ChainCommandClaim,
+    rpcRetryDelaySeconds?: number,
   ): Promise<void> {
-    const terminal = attemptCount >= 5;
+    const rpcRetry = rpcRetryDelaySeconds !== undefined;
+    const terminal = !rpcRetry && attemptCount >= 5;
     const status = terminal ? 'DEAD_LETTER' : 'RETRYABLE_FAILED';
+    const delay = terminal ? null : rpcRetryDelaySeconds ?? Math.min(300, 2 ** attemptCount);
     const reason = message.slice(0, 500);
     await this.transaction(async (client) => {
-      const values: unknown[] = [id, status, reason, attemptCount];
+      const values: unknown[] = [id, status, reason, delay, rpcRetry];
+      // The failure trigger releases any unsigned reservation in this update.
       const result = await client.query(
         `UPDATE chain_commands SET status = $2::varchar, last_error = $3,
-           next_attempt_at = CASE WHEN $2::varchar = 'RETRYABLE_FAILED'
-             THEN now() + make_interval(secs => LEAST(300, power(2, $4)::int)) END,
+           next_attempt_at = CASE WHEN $4::int IS NOT NULL THEN now() + make_interval(secs => $4::int) END,
+           attempt_count = CASE WHEN $5::boolean THEN GREATEST(0, attempt_count - 1) ELSE attempt_count END,
            locked_by = NULL, locked_at = NULL, updated_at = now()
          WHERE id = $1 AND status IN ('PENDING','RETRYABLE_FAILED') ${claimPredicate(values, claim)}`,
         values,
@@ -783,16 +817,21 @@ export class ChainCommandRepository {
   private async claimStatus(
     workerId: string,
     status: 'SUBMITTED' | 'SUBMITTED_UNKNOWN',
+    freshOnly = false,
   ): Promise<ChainCommandRecord | null> {
     return this.transaction(async (client) => {
+      const values = freshOnly ? [workerId, FRESH_RECEIPT_RECHECK_MS, FRESH_SUBMISSION_WINDOW_MS] : [workerId, RECEIPT_RECHECK_MS];
+      const recheckThreshold = "now() - $2 * interval '1 millisecond'";
+      const freshnessFilter = freshOnly ? "AND submitted_at >= now() - $3 * interval '1 millisecond'" : '';
       // The normal branch can use ix_chain_commands_receipt_work. The separate
       // success branch uses updated_at because definitive receipt evidence is immutable.
       const candidates = (reorgedSuccess: boolean) => `SELECT id, updated_at FROM chain_commands WHERE status = '${status}'
              AND verified_historical_nonce IS NULL
              AND ${reorgedSuccess
-               ? "receipt_status = 'SUCCESS' AND updated_at <= now() - interval '15 seconds'"
+               ? `receipt_status = 'SUCCESS' AND updated_at <= ${recheckThreshold}`
                : `receipt_status IS DISTINCT FROM 'SUCCESS'
-             AND (receipt_checked_at IS NULL OR receipt_checked_at <= now() - interval '15 seconds')`}
+             AND (receipt_checked_at IS NULL OR receipt_checked_at <= ${recheckThreshold})`}
+             ${freshnessFilter}
              AND (locked_at IS NULL OR locked_at < now() - interval '2 minutes')
            ORDER BY updated_at, id FOR UPDATE SKIP LOCKED LIMIT 1`;
       const candidate = status === 'SUBMITTED_UNKNOWN'
@@ -805,7 +844,7 @@ export class ChainCommandRepository {
          )
          UPDATE chain_commands c SET locked_by = $1, locked_at = now(), updated_at = now()
          FROM candidate WHERE c.id = candidate.id RETURNING c.*, c.locked_at::text AS claimed_at`,
-        [workerId],
+        values,
       );
       return result.rows[0] ? mapCommand(result.rows[0]) : null;
     });

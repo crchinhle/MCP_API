@@ -194,7 +194,7 @@ describe('account-linked Customer PostgreSQL baseline', () => {
     }
   }, 120_000);
 
-  it('rehearses and applies the historical nonce upgrade on a database with chain commands', async () => {
+  it('rehearses and applies both nonce upgrades while preserving signed reservations', async () => {
     await database.query('CREATE DATABASE emukey_historical_nonce_migration');
     const url = new URL(container.getConnectionUri());
     url.pathname = '/emukey_historical_nonce_migration';
@@ -205,27 +205,40 @@ describe('account-linked Customer PostgreSQL baseline', () => {
     const env = { ...process.env, NODE_ENV: 'test', DATABASE_URL: url.toString() };
     try {
       const schema = await readDatabaseSql({ demo: true });
-      await isolated.query(`BEGIN; SET LOCAL emukey.seed_environment='development'; ${transactionBody(schema, 'schema.sql')}`);
+      const legacySchema = schema.replace(
+        /^    -- Release only after the immutability checks[^\r\n]*\r?\n[\s\S]*?^    END IF;\r?\n\r?\n/m, '',
+      );
+      expect(legacySchema).not.toBe(schema);
+      await isolated.query(`BEGIN; SET LOCAL emukey.seed_environment='development'; ${transactionBody(legacySchema, 'schema.sql')}`);
       await enqueueFreshDemoIssues(isolated, demoRegistry);
       // Exercise preservation of a reserved transaction alongside pristine ISSUE commands.
-      await isolated.query(`UPDATE chain_commands SET relayer_address=$1, nonce=68,
+      await isolated.query(`UPDATE chain_commands SET status='DEAD_LETTER', relayer_address=$1, nonce=68,
           signed_transaction='0x01', transaction_hash=$2
         WHERE id=(SELECT id FROM chain_commands ORDER BY id LIMIT 1)`,
       [`0x${'13'.repeat(20)}`, `0x${'7a'.repeat(32)}`]);
+      await isolated.query(`UPDATE chain_commands SET status='DEAD_LETTER', relayer_address=$1, nonce=67
+        WHERE id=(SELECT id FROM chain_commands ORDER BY id OFFSET 1 LIMIT 1)`, [`0x${'13'.repeat(20)}`]);
       await isolated.query('COMMIT');
       await isolated.query('ALTER TABLE chain_commands DROP COLUMN verified_historical_nonce');
       await isolated.query(LEGACY_RELAYER_NONCE_INDEX);
-      const commands = () => isolated.query('SELECT id, nonce, status, transaction_hash FROM chain_commands ORDER BY id');
+      const commands = () => isolated.query('SELECT id, nonce, relayer_address, status, transaction_hash FROM chain_commands ORDER BY id');
       const original = (await commands()).rows;
       expect(original).toHaveLength(30);
       expect(original[0]).toMatchObject({ nonce: '68', transaction_hash: `0x${'7a'.repeat(32)}` });
+      expect(original[1]).toMatchObject({ nonce: '67', status: 'DEAD_LETTER', transaction_hash: null });
       expect((await run(process.execPath, [entrypoint], { env })).stdout).toContain('REHEARSAL_ROLLED_BACK');
+      expect((await commands()).rows).toEqual(original);
       expect((await verifyBaselineDatabase(isolated)).missingCriticalColumns).toContain('chain_commands.verified_historical_nonce');
-      expect((await run(process.execPath, [entrypoint, '--apply'], { env })).stdout).toContain('HISTORICAL_NONCE_SCHEMA_UPGRADED');
+      const applied = await run(process.execPath, [entrypoint, '--apply'], { env });
+      expect(applied.stdout).toContain('HISTORICAL_NONCE_SCHEMA_UPGRADED');
+      expect(applied.stdout).toContain('UNSIGNED_NONCE_RELEASE_ENABLED');
+      expect(applied.stdout).toContain('"releasedReservations":1');
       // Dropping the historical nonce column also removed an index that uses it.
       await run(process.execPath, ['dist/entrypoints/database/apply-indexes.js'], { env });
       expect(await verifyBaselineDatabase(isolated)).toMatchObject({ matchesBaseline: true });
-      expect((await commands()).rows).toEqual(original);
+      expect((await commands()).rows).toEqual(
+        original.map((row, index) => index === 1 ? { ...row, nonce: null, relayer_address: null } : row),
+      );
       expect((await run(process.execPath, [entrypoint, '--apply'], { env })).stdout).toContain('ALREADY_CURRENT');
     } finally {
       await isolated.end();

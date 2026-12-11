@@ -19,10 +19,13 @@ import {
   type ChainCommandInput,
   type ChainReceipt,
   type ChainRelayerPort,
+  type ChainTransactionEstimate,
   type PreparedChainTransaction,
 } from '../application/ports/chain-relayer.port.js';
 import { licenseRegistryAbi } from './license-registry-contract.js';
-import { ChainRpcError, createViemRpcTransport } from '../../../platform/blockchain/viem-rpc-transport.js';
+import { ChainRpcError, createViemRpcTransport, findChainRpcError } from '../../../platform/blockchain/viem-rpc-transport.js';
+
+const PRIORITY_FEE_BUMP_PERCENT = 20n;
 
 export interface ChainDigestSigner {
   publicAddress(): Promise<Address>;
@@ -186,6 +189,7 @@ export function encodeChainCommand(input: ChainCommandInput): Hex {
 export class ViemChainRelayer implements ChainRelayerPort {
   private readonly rpc: ViemRelayerRpc;
   private readonly historyFallback?: Pick<ViemRelayerRpc, 'getTransaction' | 'getTransactionReceipt'>;
+  private verifiedChainId?: number;
 
   constructor(private readonly options: ViemChainRelayerOptions) {
     if (options.rpc) {
@@ -225,15 +229,7 @@ export class ViemChainRelayer implements ChainRelayerPort {
   }
 
   async getSubmissionContext(input: ChainCommandInput) {
-    await this.assertInputNetwork(input);
-    const [signerAddress, rpcChainId] = await Promise.all([
-      this.options.signer.publicAddress(),
-      this.rpc.getChainId(),
-    ]);
-    const relayerAddress = signerAddress.toLowerCase() as Address;
-    if (rpcChainId !== this.options.chainId) {
-      throw new Error('CHAIN_RPC_CHAIN_ID_MISMATCH');
-    }
+    const relayerAddress = await this.getRelayerAddress(input);
     return {
       pendingNonce: await this.rpc.getTransactionCount({
         address: relayerAddress,
@@ -243,26 +239,45 @@ export class ViemChainRelayer implements ChainRelayerPort {
     };
   }
 
-  async prepare(
-    input: ChainCommandInput,
-    nonce: number,
-  ): Promise<PreparedChainTransaction> {
-    await this.assertInputNetwork(input);
-    const relayerAddress = (await this.options.signer.publicAddress()).toLowerCase() as Address;
+  async estimate(input: ChainCommandInput): Promise<ChainTransactionEstimate> {
+    const relayerAddress = await this.getRelayerAddress(input);
     const to = getAddress(input.contractAddress);
     const data = encodeChainCommand(input);
     const [fees, estimatedGas] = await Promise.all([
       this.rpc.estimateFeesPerGas(),
       this.rpc.estimateGas({ account: relayerAddress, data, to }),
     ]);
-    const transaction = {
-      chainId: this.options.chainId,
+    const priorityFeeDelta = fees.maxPriorityFeePerGas * PRIORITY_FEE_BUMP_PERCENT / 100n;
+    return {
+      network: input.network,
+      relayerAddress,
       data,
       gas: (estimatedGas * 120n) / 100n,
-      maxFeePerGas: fees.maxFeePerGas,
-      maxPriorityFeePerGas: fees.maxPriorityFeePerGas,
-      nonce,
+      maxFeePerGas: fees.maxFeePerGas + priorityFeeDelta,
+      maxPriorityFeePerGas: fees.maxPriorityFeePerGas + priorityFeeDelta,
       to,
+    };
+  }
+
+  private async getRelayerAddress(input: ChainCommandInput): Promise<Address> {
+    await this.assertInputNetwork(input);
+    const [signerAddress, rpcChainId] = await Promise.all([
+      this.options.signer.publicAddress(),
+      this.verifiedChainId ?? this.rpc.getChainId(),
+    ]);
+    if (rpcChainId !== this.options.chainId) {
+      throw new Error('CHAIN_RPC_CHAIN_ID_MISMATCH');
+    }
+    this.verifiedChainId = rpcChainId;
+    return signerAddress.toLowerCase() as Address;
+  }
+
+  async prepare(estimate: ChainTransactionEstimate, nonce: number): Promise<PreparedChainTransaction> {
+    const { network, relayerAddress, ...estimated } = estimate;
+    const transaction = {
+      ...estimated,
+      chainId: this.options.chainId,
+      nonce,
       type: 'eip1559' as const,
       value: 0n,
     };
@@ -270,7 +285,7 @@ export class ViemChainRelayer implements ChainRelayerPort {
     const signature = parseSignature(await this.options.signer.sign(digest));
     const rawTransaction = serializeTransaction(transaction, signature);
     return {
-      network: input.network,
+      network,
       nonce,
       rawTransaction,
       relayerAddress,
@@ -318,6 +333,7 @@ export class ViemChainRelayer implements ChainRelayerPort {
 
   async confirmedTransactionNonce(transactionHash: string, relayerAddress: string): Promise<number | null> {
     const hash = transactionHash as Hex;
+    let rpcFailure: ChainRpcError | undefined;
     for (const rpc of [this.rpc, this.historyFallback]) {
       if (!rpc?.getTransaction) continue;
       try {
@@ -332,10 +348,13 @@ export class ViemChainRelayer implements ChainRelayerPort {
             receipt.transactionHash.toLowerCase() === hash.toLowerCase() &&
             transaction.from.toLowerCase() === relayerAddress.toLowerCase() &&
             transaction.chainId === this.options.chainId) return transaction.nonce;
-      } catch {
+      } catch (error) {
         // An RPC can be missing historical data that another endpoint retains.
+        const failure = findChainRpcError(error);
+        if (failure?.code) rpcFailure = failure;
       }
     }
+    if (rpcFailure) throw rpcFailure;
     return null;
   }
 

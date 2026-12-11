@@ -31,12 +31,12 @@ export class ChainIndexerService {
       canonicalBlockHash,
     );
     if (!confirmed) {
-      await this.repository.markReorged(eventId);
+      // The row may already have been replaced by a concurrent canonical scan.
       throw new Error('NON_CANONICAL_BLOCK');
     }
   }
 
-  markReorged(eventId: string) {
-    return this.repository.markReorged(eventId);
+  markReorged(eventId: string, observedBlockHash: string) {
+    return this.repository.markReorged(eventId, observedBlockHash);
   }
 }

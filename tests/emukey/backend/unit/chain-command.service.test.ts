@@ -1,13 +1,16 @@
 import type { Mocked } from 'vitest';
+import { EstimateGasExecutionError, ExecutionRevertedError, HttpRequestError, TimeoutError } from 'viem';
 
 import { ChainCommandService } from '../../../../EmuKey/backend/src/modules/blockchain/application/chain-command.service.js';
+import { ChainCommandProcessor } from '../../../../EmuKey/backend/src/modules/blockchain/worker/chain-command.processor.js';
 import type { ActivationEnvelopePort } from '../../../../EmuKey/backend/src/modules/blockchain/application/ports/activation-envelope.port.js';
 import {
   ChainSubmissionUnknownError,
   type ChainRelayerPort,
+  type ChainTransactionEstimate,
   type PreparedChainTransaction,
 } from '../../../../EmuKey/backend/src/modules/blockchain/application/ports/chain-relayer.port.js';
-import { UnverifiedNonceReservationError, type ChainCommandRepository } from '../../../../EmuKey/backend/src/modules/blockchain/infrastructure/chain-command.repository.js';
+import { ChainCommandClaimLostError, UnverifiedNonceReservationError, type ChainCommandRepository } from '../../../../EmuKey/backend/src/modules/blockchain/infrastructure/chain-command.repository.js';
 
 const transaction: PreparedChainTransaction = {
   network: 'sepolia',
@@ -15,6 +18,11 @@ const transaction: PreparedChainTransaction = {
   rawTransaction: `0x${'ab'.repeat(80)}`,
   relayerAddress: '0x0000000000000000000000000000000000001337',
   transactionHash: `0x${'22'.repeat(32)}`,
+};
+
+const estimate: ChainTransactionEstimate = {
+  network: transaction.network, relayerAddress: transaction.relayerAddress,
+  to: '0x1234', data: '0x1234', gas: 120_000n, maxFeePerGas: 3n, maxPriorityFeePerGas: 1n,
 };
 
 const command = {
@@ -44,6 +52,62 @@ const preparedCommand = {
 };
 
 describe('ChainCommandService durable submission handling', () => {
+  it.each([
+    ['503', new HttpRequestError({ status: 503, url: 'http://rpc.test' }), 'CHAIN_RPC_UNAVAILABLE', 2],
+    ['timeout', new TimeoutError({ url: 'http://rpc.test' }), 'CHAIN_RPC_UNAVAILABLE', 2],
+    ['socket closed', new HttpRequestError({ cause: new Error('socket closed'), url: 'http://rpc.test' }), 'CHAIN_RPC_UNAVAILABLE', 2],
+    ['quota', new HttpRequestError({ status: 429, url: 'http://rpc.test' }), 'CHAIN_RPC_QUOTA_EXCEEDED', 15],
+    ['revert', new ExecutionRevertedError({ message: 'License already issued' }), undefined, undefined],
+  ] as const)('records an estimate failure before reserving a nonce (%s)', async (_kind, cause, code, retryDelay) => {
+    const claim = { workerId: 'worker', claimedAt: 'claim-time', status: 'PENDING' } as const;
+    const error = new EstimateGasExecutionError(cause, {});
+    const repository = {
+      claimNext: vi.fn().mockResolvedValue({ ...command, attemptCount: 6, claim }),
+      reserveNonce: vi.fn(),
+      markFailure: vi.fn(),
+    };
+    const relayer = {
+      getSubmissionContext: vi.fn().mockResolvedValue({ pendingNonce: 7, relayerAddress: transaction.relayerAddress }),
+      estimate: vi.fn().mockRejectedValue(error),
+      prepare: vi.fn(),
+      broadcast: vi.fn(),
+      receipt: vi.fn(),
+    };
+    const service = new ChainCommandService(repository as unknown as ChainCommandRepository, relayer, {} as ActivationEnvelopePort);
+    await expect(service.processNext('worker')).resolves.toBe(command.commandId);
+    expect(relayer.getSubmissionContext).not.toHaveBeenCalled();
+    expect(repository.reserveNonce).not.toHaveBeenCalled();
+    expect(relayer.prepare).not.toHaveBeenCalled();
+    expect(relayer.broadcast).not.toHaveBeenCalled();
+    expect(repository.markFailure).toHaveBeenCalledExactlyOnceWith(
+      command.commandId, 6, code ?? error.message, claim, ...(retryDelay ? [retryDelay] : []),
+    );
+  });
+
+  it('drains through a lost claim and a recorded failure without sending either command', async () => {
+    const lost = { ...command, claim: { workerId: 'bullmq:dispatch:job', claimedAt: 'first', status: 'PENDING' } };
+    const failed = { ...command, commandId: 'failed' };
+    const prepared = { ...preparedCommand, commandId: 'prepared' };
+    const repository = {
+      claimNext: vi.fn().mockResolvedValueOnce(lost).mockResolvedValueOnce(failed).mockResolvedValueOnce(prepared).mockResolvedValue(null),
+      reserveNonce: vi.fn().mockRejectedValueOnce(new ChainCommandClaimLostError()).mockRejectedValueOnce(new Error('RPC_FAILED')),
+      markFailure: vi.fn().mockResolvedValue(undefined),
+      markSubmitted: vi.fn().mockResolvedValue(undefined),
+    };
+    const relayer = {
+      getSubmissionContext: vi.fn().mockResolvedValue({ pendingNonce: 7, relayerAddress: transaction.relayerAddress }),
+      broadcast: vi.fn().mockResolvedValue(undefined),
+      estimate: vi.fn().mockResolvedValue(estimate),
+      prepare: vi.fn(),
+      receipt: vi.fn(),
+    };
+    const service = new ChainCommandService(repository as unknown as ChainCommandRepository, relayer, {} as ActivationEnvelopePort);
+    await new ChainCommandProcessor(service).process({ id: 'job', name: 'poll-postgres' } as never);
+    expect(repository.claimNext).toHaveBeenCalledTimes(4);
+    expect(repository.markFailure).toHaveBeenCalledExactlyOnceWith('failed', 1, 'RPC_FAILED');
+    expect(repository.markSubmitted).toHaveBeenCalledExactlyOnceWith('prepared');
+    expect(relayer.broadcast).toHaveBeenCalledExactlyOnceWith(transaction);
+  });
   it.each([50, 68, null])('checks historical nonce evidence and only signs with the RPC nonce when verified: %s', async (historicalNonce) => {
     const oldHash = `0x${'44'.repeat(32)}`;
     const current = { ...transaction, nonce: 68 };
@@ -57,6 +121,7 @@ describe('ChainCommandService durable submission handling', () => {
     const relayer = {
       getSubmissionContext: vi.fn().mockResolvedValue({ pendingNonce: 68, relayerAddress: current.relayerAddress }),
       confirmedTransactionNonce: vi.fn().mockResolvedValue(historicalNonce),
+      estimate: vi.fn().mockResolvedValue(estimate),
       prepare: vi.fn().mockResolvedValue(current), broadcast: vi.fn(), receipt: vi.fn(),
     };
     const service = new ChainCommandService(repository as unknown as ChainCommandRepository, relayer, {} as ActivationEnvelopePort);
@@ -88,6 +153,7 @@ describe('ChainCommandService durable submission handling', () => {
     const envelopes = { read: vi.fn().mockRejectedValue(new Error('Redis offline')) };
     const relayer = {
       getSubmissionContext: vi.fn().mockResolvedValue({ pendingNonce: 7, relayerAddress: transaction.relayerAddress }),
+      estimate: vi.fn().mockResolvedValue(estimate),
       prepare: vi.fn().mockResolvedValue(transaction), broadcast: vi.fn(), receipt: vi.fn(),
     };
     const handoff = { hasDurableCommandKey: vi.fn().mockResolvedValue(true) };
@@ -124,6 +190,7 @@ describe('ChainCommandService durable submission handling', () => {
     const relayer = {
       broadcast: vi.fn().mockResolvedValue(undefined),
       getSubmissionContext: vi.fn().mockResolvedValue({ pendingNonce: 5, relayerAddress: transaction.relayerAddress }),
+      estimate: vi.fn().mockResolvedValue(estimate),
       prepare: vi.fn().mockResolvedValue(transaction),
       receipt: vi.fn(),
     } satisfies Mocked<ChainRelayerPort>;
@@ -148,6 +215,7 @@ describe('ChainCommandService durable submission handling', () => {
         pendingNonce: 5,
         relayerAddress: transaction.relayerAddress,
       }),
+      estimate: vi.fn().mockResolvedValue(estimate),
       prepare: vi.fn().mockResolvedValue(transaction),
       receipt: vi.fn(),
     } satisfies Mocked<ChainRelayerPort>;
@@ -164,11 +232,37 @@ describe('ChainCommandService durable submission handling', () => {
       transaction.relayerAddress,
       5,
     ]);
-    expect(repository.markPrepared.mock.invocationCallOrder[0]).toBeLessThan(
-      relayer.broadcast.mock.invocationCallOrder[0]!,
-    );
+    expect(relayer.estimate).toHaveBeenCalledBefore(relayer.getSubmissionContext);
+    expect(relayer.getSubmissionContext).toHaveBeenCalledBefore(repository.reserveNonce);
+    expect(repository.reserveNonce).toHaveBeenCalledBefore(relayer.prepare);
+    expect(relayer.prepare).toHaveBeenCalledExactlyOnceWith(estimate, transaction.nonce);
+    expect(repository.markPrepared).toHaveBeenCalledBefore(relayer.broadcast);
     expect(relayer.broadcast.mock.calls).toEqual([[transaction]]);
     expect(repository.markSubmitted.mock.calls).toEqual([[command.commandId]]);
+  });
+
+  it('reuses an existing unsigned reservation when the signer address still matches', async () => {
+    const reserved = { ...command, nonce: transaction.nonce, relayerAddress: transaction.relayerAddress };
+    const repository = {
+      claimNext: vi.fn().mockResolvedValue(reserved),
+      reserveNonce: vi.fn(),
+      markPrepared: vi.fn().mockResolvedValue(preparedCommand),
+      markSubmitted: vi.fn(),
+      markFailure: vi.fn(),
+    };
+    const relayer = {
+      broadcast: vi.fn(), getSubmissionContext: vi.fn(),
+      estimate: vi.fn().mockResolvedValueOnce(estimate).mockResolvedValueOnce({ ...estimate, relayerAddress: '0x1234' }),
+      prepare: vi.fn().mockResolvedValue(transaction), receipt: vi.fn(),
+    };
+    const service = new ChainCommandService(repository as unknown as ChainCommandRepository, relayer, {} as ActivationEnvelopePort);
+    await service.processNext('worker');
+    await service.processNext('worker');
+    expect(relayer.getSubmissionContext).not.toHaveBeenCalled();
+    expect(repository.reserveNonce).not.toHaveBeenCalled();
+    expect(relayer.prepare).toHaveBeenCalledExactlyOnceWith(estimate, transaction.nonce);
+    expect(relayer.broadcast).toHaveBeenCalledExactlyOnceWith(transaction);
+    expect(repository.markFailure).toHaveBeenCalledExactlyOnceWith(command.commandId, 1, 'CHAIN_RELAYER_CHANGED_DURING_PREPARATION');
   });
 
   it('rebroadcasts exactly the persisted transaction after an uncertain restart', async () => {
@@ -183,6 +277,7 @@ describe('ChainCommandService durable submission handling', () => {
     const relayer = {
       broadcast: vi.fn().mockResolvedValue(undefined),
       getSubmissionContext: vi.fn(),
+      estimate: vi.fn(),
       prepare: vi.fn(),
       receipt: vi.fn().mockResolvedValue(null),
     } satisfies Mocked<ChainRelayerPort>;
@@ -192,14 +287,15 @@ describe('ChainCommandService durable submission handling', () => {
       {} as Mocked<ActivationEnvelopePort>,
     );
 
-    await service.reconcileUnknown('replacement-worker');
+    await service.reconcileUnknown('replacement-worker', undefined, true);
 
+    expect(repository.claimUnknown).toHaveBeenCalledExactlyOnceWith('replacement-worker', true);
     expect(relayer.prepare.mock.calls).toHaveLength(0);
     expect(relayer.broadcast.mock.calls).toEqual([[transaction]]);
     expect(repository.markSubmitted.mock.calls).toEqual([[command.commandId]]);
   });
 
-  it('keeps an uncertain transaction for another lookup when RPC fails again', async () => {
+  it.each([false, true])('keeps an uncertain transaction when RPC fails again (freshOnly=%s)', async (freshOnly) => {
     const unknown = {
       ...preparedCommand,
       status: 'SUBMITTED_UNKNOWN' as const,
@@ -215,6 +311,7 @@ describe('ChainCommandService durable submission handling', () => {
           new ChainSubmissionUnknownError(transaction.transactionHash),
         ),
       getSubmissionContext: vi.fn(),
+      estimate: vi.fn(),
       prepare: vi.fn(),
       receipt: vi.fn().mockResolvedValue(null),
     } satisfies Mocked<ChainRelayerPort>;
@@ -224,11 +321,36 @@ describe('ChainCommandService durable submission handling', () => {
       {} as Mocked<ActivationEnvelopePort>,
     );
 
-    await service.reconcileUnknown('reconciliation-worker');
+    await expect(service.reconcileUnknown('reconciliation-worker', undefined, freshOnly))
+      .resolves.toBe(command.commandId);
 
+    expect(repository.claimUnknown).toHaveBeenCalledExactlyOnceWith('reconciliation-worker', freshOnly);
     expect(repository.markUnknown.mock.calls).toEqual([
       [command.commandId, transaction.transactionHash],
     ]);
+  });
+
+  it('passes a replacement receipt to the indexer without overwriting a prior success', async () => {
+    const unknown = { ...preparedCommand, signedTransaction: transaction.rawTransaction,
+      status: 'SUBMITTED_UNKNOWN' as const, receiptStatus: 'SUCCESS' as const };
+    const receipt = {
+      status: 'SUCCESS' as const, blockNumber: 100, blockHash: `0x${'ff'.repeat(32)}`, transactionHash: transaction.transactionHash,
+    };
+    const repository = {
+      claimUnknown: vi.fn().mockResolvedValue(unknown),
+      markReceipt: vi.fn(),
+      releaseUnknown: vi.fn(),
+    };
+    const relayer = {
+      broadcast: vi.fn(), getSubmissionContext: vi.fn(), estimate: vi.fn(), prepare: vi.fn(), receipt: vi.fn().mockResolvedValue(receipt),
+    };
+    const indexReceipt = vi.fn();
+    const service = new ChainCommandService(repository as unknown as ChainCommandRepository, relayer, {} as ActivationEnvelopePort);
+    await service.reconcileUnknown('worker', indexReceipt);
+    expect(indexReceipt).toHaveBeenCalledExactlyOnceWith(unknown, receipt);
+    expect(repository.releaseUnknown).toHaveBeenCalledExactlyOnceWith(unknown.commandId);
+    expect(repository.markReceipt).not.toHaveBeenCalled();
+    expect(relayer.broadcast).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -244,13 +366,15 @@ describe('ChainCommandService durable submission handling', () => {
     const relayer = {
       broadcast: vi.fn().mockResolvedValue(undefined),
       getSubmissionContext: vi.fn().mockResolvedValue({ pendingNonce, relayerAddress }),
+      estimate: vi.fn(),
       prepare: vi.fn(),
       receipt: vi.fn().mockResolvedValue(null),
     } satisfies Mocked<ChainRelayerPort>;
     const service = new ChainCommandService(repository, relayer, {} as Mocked<ActivationEnvelopePort>);
 
-    await service.reconcileReceipt('receipt-worker');
+    await service.reconcileReceipt('receipt-worker', true);
 
+    expect(repository.claimSubmitted).toHaveBeenCalledExactlyOnceWith('receipt-worker', true);
     expect(relayer.broadcast.mock.calls).toEqual(shouldBroadcast ? [[transaction]] : []);
     expect(relayer.prepare.mock.calls).toHaveLength(0);
     expect(repository.releaseSubmitted).toHaveBeenCalledExactlyOnceWith(command.commandId);
@@ -271,6 +395,7 @@ describe('ChainCommandService durable submission handling', () => {
     const relayer = {
       broadcast: vi.fn(),
       getSubmissionContext: vi.fn(),
+      estimate: vi.fn(),
       prepare: vi.fn(),
       receipt: vi.fn().mockResolvedValue(receipt),
     } satisfies Mocked<ChainRelayerPort>;

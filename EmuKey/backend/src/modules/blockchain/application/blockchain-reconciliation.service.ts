@@ -11,9 +11,17 @@ import type { ChainEventRepository } from '../infrastructure/chain-event.reposit
 const MAX_RECONCILIATION_STEPS = 25;
 const AUTOMATIC_BATCH_SIZE = 100;
 const AUTOMATIC_BUDGET_MS = 20_000;
+const FAST_HEAD_BUDGET_MS = 1_000;
+const FAST_RECEIPT_CHECK_BUDGET_MS = 1_000;
+const FAST_RECEIPT_INDEX_BUDGET_MS = 2_000;
+const FAST_RECEIPT_CHECK_BATCH_SIZE = 5;
+const FAST_UNKNOWN_CHECK_BATCH_SIZE = 2;
+const FAST_RECHECK_INTERVAL_MS = 3_000;
 
 export class BlockchainReconciliationService {
   private nextAutomaticPhase = 0;
+  private lastFastHead: number | undefined;
+  private lastFastCheckAt = -Infinity;
 
   constructor(
     private readonly pool: Pool,
@@ -105,7 +113,7 @@ export class BlockchainReconciliationService {
       return indexer;
     });
     if (receipt?.status !== 'REVERTED') {
-      await registry.indexCommand(commandId, transactionHash, receipt?.blockNumber);
+      await registry.indexCommand(commandId, transactionHash, receipt ?? undefined);
     }
     return { licenseId, registry };
   }
@@ -134,6 +142,44 @@ export class BlockchainReconciliationService {
 
   runAutomatic(workerId: string, deadline = AbortSignal.timeout(AUTOMATIC_BUDGET_MS)) {
     return chainRpcDeadline.run(deadline, () => this.reconcile(workerId, deadline));
+  }
+
+  async runFast(workerId: string): Promise<void> {
+    if (!await this.commands.hasFastReceiptWork()) return;
+    const latestBlock = await chainRpcDeadline.run(
+      AbortSignal.timeout(FAST_HEAD_BUDGET_MS), () => this.indexer.latestBlock(),
+    );
+    const previousHead = this.lastFastHead;
+    this.lastFastHead = latestBlock;
+    const now = performance.now();
+    if (previousHead !== undefined && latestBlock <= previousHead && now - this.lastFastCheckAt < FAST_RECHECK_INTERVAL_MS) return;
+    this.lastFastCheckAt = now;
+
+    const receiptDeadline = AbortSignal.timeout(FAST_RECEIPT_CHECK_BUDGET_MS);
+    const unknownDeadline = AbortSignal.timeout(FAST_RECEIPT_CHECK_BUDGET_MS);
+    const checks = await Promise.allSettled([
+      chainRpcDeadline.run(receiptDeadline, () => this.reconcileCommands(
+        () => this.commands.reconcileReceipt(workerId, true), [], receiptDeadline, FAST_RECEIPT_CHECK_BATCH_SIZE,
+      )),
+      chainRpcDeadline.run(unknownDeadline, () => this.reconcileCommands(
+        () => this.reconcileUnknown(workerId, true), [], unknownDeadline, FAST_UNKNOWN_CHECK_BATCH_SIZE,
+      )),
+    ]);
+    const failures = checks.flatMap((check) => check.status === 'rejected' ? [check.reason as unknown] : []);
+    // Event confirmation applies the license projection in the same transaction.
+    try {
+      await chainRpcDeadline.run(
+        AbortSignal.timeout(FAST_RECEIPT_INDEX_BUDGET_MS), () => this.indexer.pollReceiptBlocks(latestBlock),
+      );
+    } catch (error) {
+      failures.push(error);
+    }
+    if (failures.length === 1) throw failures[0];
+    if (failures.length > 1) {
+      throw new AggregateError(failures, 'CHAIN_FAST_RECONCILIATION_FAILED', {
+        cause: failures.find((error) => findChainRpcError(error)) ?? failures[0],
+      });
+    }
   }
 
   async recoverDeadLetter(
@@ -167,10 +213,7 @@ export class BlockchainReconciliationService {
     let indexedEvents = 0;
     let repaired: Awaited<ReturnType<BlockchainReconciliationService['repairProjections']>> | undefined;
     const phases = [
-      () => this.reconcileCommands(() => this.commands.reconcileUnknown(workerId, async (command, receipt) => {
-        const registry = await this.indexer.registry(command);
-        await registry?.indexCommand(command.commandId, receipt.transactionHash, receipt.blockNumber);
-      }), reconciledCommandIds, deadline),
+      () => this.reconcileCommands(() => this.reconcileUnknown(workerId), reconciledCommandIds, deadline),
       () => this.reconcileCommands(() => this.commands.reconcileReceipt(workerId), reconciledCommandIds, deadline),
       async () => {
         for (let index = 0; index < MAX_RECONCILIATION_STEPS && !deadline?.aborted; index += 1) {
@@ -200,10 +243,18 @@ export class BlockchainReconciliationService {
     };
   }
 
+  private reconcileUnknown(workerId: string, freshOnly = false) {
+    return this.commands.reconcileUnknown(workerId, async (command, receipt) => {
+      const registry = await this.indexer.registry(command);
+      await registry?.indexCommand(command.commandId, receipt.transactionHash, receipt);
+    }, freshOnly);
+  }
+
   private async reconcileCommands(
     reconcileOne: () => Promise<string | null>, ids: string[], deadline?: AbortSignal,
+    limit = MAX_RECONCILIATION_STEPS,
   ) {
-    for (let index = 0; index < MAX_RECONCILIATION_STEPS && !deadline?.aborted; index += 1) {
+    for (let index = 0; index < limit && !deadline?.aborted; index += 1) {
       const commandId = await reconcileOne();
       if (!commandId) break;
       ids.push(commandId);

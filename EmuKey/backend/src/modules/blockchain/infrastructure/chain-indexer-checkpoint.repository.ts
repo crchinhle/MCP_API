@@ -1,4 +1,5 @@
 import { Pool } from 'pg';
+import type { Hex } from 'viem';
 
 export interface ClaimedBlockRange {
   fromBlock: number;
@@ -7,6 +8,7 @@ export interface ClaimedBlockRange {
 
 export interface IndexedEventIdentity {
   blockHash: string;
+  blockNumber: number;
   finalityStatus: 'PENDING' | 'CONFIRMED';
   id: string;
   logIndex: number;
@@ -26,25 +28,81 @@ export interface CheckpointOwner {
   network: string;
 }
 
+export interface ReceiptEventTarget {
+  commandId: string;
+  transactionHash: string;
+}
+
+export interface PendingReceiptBlock {
+  blockNumber: number;
+  blockHash: Hex;
+  targets: ReceiptEventTarget[];
+}
+
+const SUBMITTED_RECEIPT_BLOCK = "status='SUBMITTED' AND receipt_status='SUCCESS' AND receipt_block_number IS NOT NULL";
+const REGISTRY_RECEIPT_WORK = `network=$1 AND chain_id=$2 AND contract_address=lower($3) AND ${SUBMITTED_RECEIPT_BLOCK}`;
+
 export class ChainIndexerCheckpointRepository {
   constructor(private readonly pool: Pool) {}
 
+  async pendingReceiptRegistries(
+    chain: Pick<CheckpointOwner, 'network' | 'chainId'>,
+    contractAddresses: string[],
+  ): Promise<string[]> {
+    const result = await this.pool.query<{ address: string }>(
+      `SELECT registry.address FROM unnest($3::text[]) AS registry(address)
+       WHERE EXISTS (
+         SELECT 1 FROM chain_commands
+         WHERE network=$1 AND chain_id=$2 AND contract_address=registry.address
+           AND ${SUBMITTED_RECEIPT_BLOCK}
+       )`,
+      [chain.network, chain.chainId, contractAddresses],
+    );
+    return result.rows.map(({ address }) => address);
+  }
+
   async pendingReceiptBlocks(
     owner: CheckpointOwner,
-    ...bounds: [] | [deploymentBlock: number, scanHead: number, afterBlock: number]
-  ): Promise<number[]> {
-    const rangeFilter = bounds.length
-      ? '\n         AND receipt_block_number BETWEEN $4 AND $5 AND receipt_block_number > $6'
-      : '';
-    const result = await this.pool.query<{ receipt_block_number: string }>(
-      `SELECT DISTINCT receipt_block_number FROM chain_commands
-       WHERE network=$1 AND chain_id=$2 AND contract_address=lower($3)
-         AND status='SUBMITTED'
-         AND receipt_status='SUCCESS' AND receipt_block_number IS NOT NULL${rangeFilter}
-       ORDER BY receipt_block_number LIMIT 100`,
-      [owner.network, owner.chainId, owner.contractAddress, ...bounds],
+    deploymentBlock: number,
+    finalizedHead: number,
+    afterBlock: number,
+    limit: number,
+  ): Promise<PendingReceiptBlock[]> {
+    const result = await this.pool.query<{ receipt_block_number: string; receipt_block_hash: Hex; targets: ReceiptEventTarget[] }>(
+      `WITH blocks AS (
+         SELECT DISTINCT receipt_block_number FROM chain_commands
+         WHERE ${REGISTRY_RECEIPT_WORK}
+           AND receipt_block_number BETWEEN $4 AND $5 AND receipt_block_number > $6
+         ORDER BY receipt_block_number LIMIT $7
+       )
+       SELECT receipt_block_number, receipt_block_hash,
+              json_agg(json_build_object('commandId', id, 'transactionHash', transaction_hash)) AS targets
+       FROM chain_commands JOIN blocks USING (receipt_block_number)
+       WHERE ${REGISTRY_RECEIPT_WORK}
+       GROUP BY receipt_block_number, receipt_block_hash ORDER BY receipt_block_number, receipt_block_hash`,
+      [owner.network, owner.chainId, owner.contractAddress, deploymentBlock, finalizedHead, afterBlock, limit],
     );
-    return result.rows.map((row) => Number(row.receipt_block_number));
+    return result.rows.map((row) => ({
+      blockNumber: Number(row.receipt_block_number), blockHash: row.receipt_block_hash, targets: row.targets,
+    }));
+  }
+
+  async recheckReceiptBlock(owner: CheckpointOwner, blockNumber: number, blockHash: Hex): Promise<void> {
+    // The receipt is immutable. Reuse the existing same-hash reconciliation
+    // path for a canonical mismatch, without taking over an active claim.
+    await this.pool.query(
+      `WITH candidates AS (
+         SELECT id FROM chain_commands WHERE ${REGISTRY_RECEIPT_WORK}
+           AND receipt_block_number=$4 AND receipt_block_hash=$5
+           AND verified_historical_nonce IS NULL
+           AND (locked_at IS NULL OR locked_at < now() - interval '2 minutes')
+         FOR UPDATE SKIP LOCKED
+       )
+       UPDATE chain_commands command
+       SET status='SUBMITTED_UNKNOWN', locked_at=NULL, locked_by=NULL, updated_at=now()
+       FROM candidates WHERE command.id=candidates.id`,
+      [owner.network, owner.chainId, owner.contractAddress, blockNumber, blockHash],
+    );
   }
 
   async namespaceRegistryOrigins(
@@ -137,13 +195,14 @@ export class ChainIndexerCheckpointRepository {
     toBlock: number,
     commandId?: string,
   ): Promise<IndexedEventIdentity[]> {
-    const range = `SELECT id, block_hash, transaction_hash, log_index, finality_status
+    const range = `SELECT id, block_hash, block_number, transaction_hash, log_index, finality_status
        FROM chain_events
        WHERE network=$1 AND chain_id=$2 AND contract_address=lower($3)
          AND finality_status IN ('PENDING','CONFIRMED') AND block_number BETWEEN $4 AND $5`;
     const values = [owner.network, owner.chainId, owner.contractAddress, fromBlock, toBlock];
     const result = await this.pool.query<{
       block_hash: string;
+      block_number: string;
       finality_status: IndexedEventIdentity['finalityStatus'];
       id: string;
       log_index: number;
@@ -154,6 +213,7 @@ export class ChainIndexerCheckpointRepository {
     );
     return result.rows.map((row) => ({
       blockHash: row.block_hash,
+      blockNumber: Number(row.block_number),
       finalityStatus: row.finality_status,
       id: row.id,
       logIndex: Number(row.log_index),

@@ -4,16 +4,19 @@ import { Module } from '@nestjs/common';
 import { BlockchainModule } from './blockchain.module.js';
 import {
   ChainCommandProcessor,
+  ChainFastProcessor,
   ChainReconciliationProcessor,
   CHAIN_COMMAND_QUEUE,
+  CHAIN_FAST_QUEUE,
+  CHAIN_RECONCILIATION_QUEUE,
 } from './worker/chain-command.processor.js';
 import { ChainCommandScheduler } from './worker/chain-command.scheduler.js';
 
 @Module({
   imports: [
     BlockchainModule,
-    BullModule.registerQueue({ name: CHAIN_COMMAND_QUEUE }),
+    BullModule.registerQueue({ name: CHAIN_COMMAND_QUEUE }, { name: CHAIN_RECONCILIATION_QUEUE }, { name: CHAIN_FAST_QUEUE }),
   ],
-  providers: [ChainCommandProcessor, ChainReconciliationProcessor, ChainCommandScheduler],
+  providers: [ChainCommandProcessor, ChainReconciliationProcessor, ChainFastProcessor, ChainCommandScheduler],
 })
 export class BlockchainWorkerModule {}

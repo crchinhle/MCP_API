@@ -1,5 +1,6 @@
 import { ConflictException, NotFoundException } from '@nestjs/common';
 import type { PoolClient } from 'pg';
+import { findChainRpcError } from '../../../platform/blockchain/viem-rpc-transport.js';
 import type { ActivationEnvelopePort } from './ports/activation-envelope.port.js';
 import {
   ChainSubmissionUnknownError,
@@ -19,6 +20,9 @@ import {
 import type { ActivationEnvelopeRecoveryService } from './activation-envelope-recovery.service.js';
 import type { ProviderHandoffService } from '../../licensing/application/provider-handoff.service.js';
 
+const RPC_RETRY_SECONDS = 2;
+const RPC_QUOTA_RETRY_SECONDS = 15;
+
 export class ChainCommandService {
   constructor(
     private readonly repository: ChainCommandRepository,
@@ -34,6 +38,10 @@ export class ChainCommandService {
 
   readReconciledCommand(commandId: string) {
     return this.repository.readReconciledCommand(commandId);
+  }
+
+  hasFastReceiptWork(): Promise<boolean> {
+    return this.repository.hasFastReceiptWork();
   }
 
   async reconcileCommandReceipt<T>(
@@ -131,11 +139,19 @@ export class ChainCommandService {
       await this.repository.markSubmitted(command.commandId, ...this.claimArgs(command.claim));
       return command.commandId;
     } catch (error) {
-      await this.onWorkerFailure(error, () => command.status === 'SUBMITTED' || error instanceof ChainSubmissionUnknownError
-        ? this.repository.markUnknown(command.commandId,
-          error instanceof ChainSubmissionUnknownError ? error.transactionHash : undefined, ...this.claimArgs(command.claim))
-        : this.repository.markFailure(command.commandId, command.attemptCount,
-          error instanceof Error ? error.message : 'CHAIN_SUBMIT_FAILED', ...this.claimArgs(command.claim)));
+      await this.onWorkerFailure(error, () => {
+        if (command.status === 'SUBMITTED' || error instanceof ChainSubmissionUnknownError) {
+          return this.repository.markUnknown(command.commandId,
+            error instanceof ChainSubmissionUnknownError ? error.transactionHash : undefined, ...this.claimArgs(command.claim));
+        }
+        const rpc = findChainRpcError(error);
+        if (rpc?.code) {
+          const delay = rpc.quotaExceeded ? RPC_QUOTA_RETRY_SECONDS : RPC_RETRY_SECONDS;
+          return this.repository.markFailure(command.commandId, command.attemptCount, rpc.code, command.claim, delay);
+        }
+        return this.repository.markFailure(command.commandId, command.attemptCount,
+          error instanceof Error ? error.message : 'CHAIN_SUBMIT_FAILED', ...this.claimArgs(command.claim));
+      });
       return command.commandId;
     }
   }
@@ -143,8 +159,9 @@ export class ChainCommandService {
   async reconcileUnknown(
     workerId: string,
     indexReceipt?: (command: ChainCommandRecord, receipt: ChainReceipt) => Promise<void>,
+    freshOnly = false,
   ): Promise<string | null> {
-    const command = await this.repository.claimUnknown(workerId);
+    const command = await this.repository.claimUnknown(workerId, freshOnly);
     if (!command) return null;
     try {
       const transaction = this.requirePrepared(command);
@@ -168,12 +185,14 @@ export class ChainCommandService {
           command.receiptStatus !== 'SUCCESS' && !command.basisReorged
         ? this.repository.markUnknown(command.commandId, error.transactionHash ?? command.transactionHash ?? undefined, ...this.claimArgs(command.claim))
         : this.repository.releaseUnknown(command.commandId, ...this.claimArgs(command.claim)));
+      // A lost rebroadcast response is already recorded as SUBMITTED_UNKNOWN and retried next tick.
+      if (freshOnly && !(error instanceof ChainCommandClaimLostError) && !(error instanceof ChainSubmissionUnknownError)) throw error;
       return command.commandId;
     }
   }
 
-  async reconcileReceipt(workerId: string): Promise<string | null> {
-    const command = await this.repository.claimSubmitted(workerId);
+  async reconcileReceipt(workerId: string, freshOnly = false): Promise<string | null> {
+    const command = await this.repository.claimSubmitted(workerId, freshOnly);
     if (!command) return null;
     try {
       const transaction = this.requirePrepared(command);
@@ -181,6 +200,7 @@ export class ChainCommandService {
       if (!receipt) {
         // A node can drop a submitted transaction. Resend the stored bytes only
         // when the relayer is ready for that nonce, without signing again.
+        // pendingNonce is only a rebroadcast hint. The DB still owns the nonce.
         const context = await this.relayer.getSubmissionContext(this.input(command));
         if (context.pendingNonce === transaction.nonce &&
             context.relayerAddress.toLowerCase() === transaction.relayerAddress.toLowerCase()) {
@@ -256,19 +276,23 @@ export class ChainCommandService {
       return this.requirePrepared(command);
     }
     const input = this.input(command);
-    let nonce = command.nonce;
-    let relayerAddress = command.relayerAddress;
-    if (nonce === null || !relayerAddress) {
-      const context = await this.relayer.getSubmissionContext(input);
-      relayerAddress = context.relayerAddress;
-      nonce = await this.reserveNonce(
+    const estimate = await this.relayer.estimate(input);
+    const context = command.nonce === null || !command.relayerAddress
+      ? await this.relayer.getSubmissionContext(input)
+      : undefined;
+    const relayerAddress = context?.relayerAddress ?? command.relayerAddress!;
+    if (estimate.relayerAddress.toLowerCase() !== relayerAddress.toLowerCase()) {
+      throw new Error('CHAIN_RELAYER_CHANGED_DURING_PREPARATION');
+    }
+    const nonce = context
+      ? await this.reserveNonce(
         command.commandId,
         relayerAddress,
         context.pendingNonce,
         command.claim,
-      );
-    }
-    const transaction = await this.relayer.prepare(input, nonce);
+      )
+      : command.nonce!;
+    const transaction = await this.relayer.prepare(estimate, nonce);
     if (
       transaction.relayerAddress.toLowerCase() !== relayerAddress.toLowerCase()
     ) {

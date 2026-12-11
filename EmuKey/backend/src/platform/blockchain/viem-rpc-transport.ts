@@ -1,7 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { Logger } from '@nestjs/common';
-import { BaseError, BlockNotFoundError, HttpRequestError, TimeoutError, http, type Transport } from 'viem';
+import { BaseError, BlockNotFoundError, ExecutionRevertedError, HttpRequestError, TimeoutError, http, type Transport } from 'viem';
 
 const RPC_TIMEOUT_MS = 10_000;
 const RPC_REQUEST_BUDGET_MS = 25_000;
@@ -62,7 +62,8 @@ function rpcFailure(errors: Error[], method?: string, status?: number, params?: 
   if (httpStatus === 429 || codes.includes(429)) reason = 'quota';
   else if (codes.includes(-32602) && isLagRead(method, params) && matches(LAG_MESSAGE)) reason = 'lag';
   else if ((!method || method === 'eth_getLogs') && matches(RANGE_HINT)) reason = 'range';
-  else if (codes.some((code) => [-32602, 3, 4001, 5000].includes(code)) || matches(DETERMINISTIC_MESSAGE)) reason = 'deterministic';
+  else if (errors.some((error) => error instanceof ExecutionRevertedError) ||
+    codes.some((code) => [-32602, 3, 4001, 5000].includes(code)) || matches(DETERMINISTIC_MESSAGE)) reason = 'deterministic';
   else if ((!method || HISTORY_RETRY_METHODS.has(method)) && (codes.includes(4444) || matches(HISTORY_MESSAGE))) reason = 'history';
   else if (codes.includes(-32005) || matches(QUOTA_MESSAGE)) reason = 'quota';
   else if (httpStatus === 408 || httpStatus === 504 || errors.some((error) => error instanceof TimeoutError) ||
@@ -70,7 +71,7 @@ function rpcFailure(errors: Error[], method?: string, status?: number, params?: 
   else if ((httpStatus !== undefined && httpStatus >= 500) || codes.some((code) => [-32603, -32002].includes(code)) ||
     errors.some((error) => error instanceof BlockNotFoundError || (error instanceof HttpRequestError && httpStatus === undefined) ||
       ('code' in error && ['ECONNRESET', 'ECONNREFUSED', 'EPIPE', 'EAI_AGAIN', 'ENOTFOUND', 'UND_ERR_SOCKET'].includes(String(error.code)))) ||
-    matches(/\b(?:network error|fetch failed|socket hang up|connection (?:reset|refused)|upstream (?:unavailable|error)|(?:service|temporarily) unavailable|bad gateway|internal (?:server )?error)\b/i)) reason = 'transient';
+    matches(/\b(?:network error|fetch failed|socket (?:hang up|closed)|connection (?:reset|refused|closed)|upstream (?:unavailable|error)|(?:service|temporarily) unavailable|bad gateway|internal (?:server )?error)\b/i)) reason = 'transient';
   return { reason, ...metadata };
 }
 
@@ -115,7 +116,10 @@ export function findChainRpcError(error: unknown): ChainRpcError | undefined {
   const rpc = errors.find((cause) => cause instanceof ChainRpcError);
   if (rpc) return rpc;
   const operation = errors.find((cause) => /^CHAIN_RPC_[A-Z0-9_]+$/.test(cause.message) && cause.cause !== undefined);
-  return operation && new ChainRpcError(operation.message, operation instanceof ChainRpcProviderError ? operation : operation.cause);
+  if (operation) return new ChainRpcError(operation.message, operation instanceof ChainRpcProviderError ? operation : operation.cause);
+  if (!errors.some((cause) => cause instanceof BaseError)) return undefined;
+  const wrapped = new ChainRpcError('CHAIN_RPC_REQUEST_FAILED', error);
+  return wrapped.code ? wrapped : undefined;
 }
 
 export function createViemRpcTransport(

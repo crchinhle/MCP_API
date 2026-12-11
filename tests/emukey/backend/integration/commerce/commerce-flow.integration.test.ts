@@ -18,8 +18,10 @@ import {
 import { RedisContainer, type StartedRedisContainer } from '@testcontainers/redis';
 import { Redis } from 'ioredis';
 import { Pool } from 'pg';
+import { EstimateGasExecutionError, ExecutionRevertedError, HttpRequestError } from 'viem';
 
 import { ActivationEnvelopeRecoveryService } from '../../../../../EmuKey/backend/src/modules/blockchain/application/activation-envelope-recovery.service.js';
+import { ChainCommandService } from '../../../../../EmuKey/backend/src/modules/blockchain/application/chain-command.service.js';
 import { ChainCommandRepository } from '../../../../../EmuKey/backend/src/modules/blockchain/infrastructure/chain-command.repository.js';
 import { RedisActivationEnvelope } from '../../../../../EmuKey/backend/src/modules/blockchain/infrastructure/redis-activation-envelope.js';
 import { CommerceService } from '../../../../../EmuKey/backend/src/modules/commerce-payment/application/commerce.service.js';
@@ -859,21 +861,21 @@ describe('customer commerce and payment flow', () => {
     expect((await pool.query<{ count: number }>('SELECT count(*)::int AS count FROM licenses WHERE origin_order_id=$1', [order.id])).rows[0]!.count).toBe(0);
   });
 
+  async function paidCommand() {
+    const id = randomUUID();
+    const order = await service.createOrder(customer, id, undefined, { planId });
+    await acceptTerms(order.id);
+    const checkout = await service.checkout(customer, order.id);
+    const payment = await sandboxService(true).ingestIpn(
+      sandboxPayload(checkout.checkoutReference, order.priceVndSnapshot, id), webhookSecret,
+    );
+    expect(payment.classification).toBe('MATCHED');
+    return payment.commandId!;
+  }
+
   it('allocates consecutive RPC nonces despite an already submitted far-future nonce', async () => {
     const commands = new ChainCommandRepository(pool);
     const relayerAddress = '0x0000000000000000000000000000000000001538';
-    const paidCommand = async () => {
-      const id = randomUUID();
-      const order = await service.createOrder(customer, id, undefined, { planId });
-      await acceptTerms(order.id);
-      const checkout = await service.checkout(customer, order.id);
-      const payment = await sandboxService(true).ingestIpn(
-        sandboxPayload(checkout.checkoutReference, order.priceVndSnapshot, id), webhookSecret,
-      );
-      expect(payment.classification).toBe('MATCHED');
-      return payment.commandId!;
-    };
-
     const old = await paidCommand();
     expect(await commands.reserveNonce(old, relayerAddress, 537)).toBe(537);
     const transactionHash = `0x${'ba'.repeat(32)}`;
@@ -889,19 +891,73 @@ describe('customer commerce and payment flow', () => {
     expect(stored.rows[0]).toEqual({ nonce: '537', status: 'SUBMITTED', transaction_hash: transactionHash });
   });
 
-  it('recovers a pre-signing failure using its reserved nonce, but rejects recovery after signing', async () => {
-    const order = await service.createOrder(customer, '00000000-0000-4000-8000-000000000706', undefined, { planId });
-    await acceptTerms(order.id);
-    const checkout = await service.checkout(customer, order.id);
-    const payment = await sandboxService(true).ingestIpn(sandboxPayload(checkout.checkoutReference, order.priceVndSnapshot, 'reserved-nonce-recovery'), webhookSecret);
+  it.each([[1, 'RETRYABLE_FAILED'], [5, 'DEAD_LETTER']] as const)(
+    'releases an unsigned reservation on attempt %i (%s) and retains a signed nonce',
+    async (attempt, status) => {
+      const commandId = await paidCommand();
+      const next = await paidCommand();
+      const commands = new ChainCommandRepository(pool);
+      const relayerAddress = `0x${commandId.replaceAll('-', '')}00000000`;
+      const read = async (id: string) => (await pool.query(
+        'SELECT nonce, relayer_address, status, signed_transaction, transaction_hash FROM chain_commands WHERE id=$1', [id],
+      )).rows[0];
+      expect(await commands.reserveNonce(commandId, relayerAddress, 27)).toBe(27);
+      await expect(pool.query('UPDATE chain_commands SET nonce=NULL, relayer_address=NULL WHERE id=$1', [commandId]))
+        .rejects.toThrow('Reserved nonce/raw transaction/hash evidence is immutable');
+      await commands.markFailure(commandId, attempt, 'Signer failed');
+      expect(await read(commandId)).toMatchObject({ status, nonce: null, relayer_address: null });
+      expect(await commands.reserveNonce(next, relayerAddress, 27)).toBe(27);
+      if (status === 'DEAD_LETTER') {
+        const recovered = await commands.recoverDeadLetter(commandId, 'REQUEUE_NO_SUBMISSION', 'Signer recovered');
+        expect(recovered).toMatchObject({ status: 'PENDING', nonce: null, relayerAddress: null });
+        expect(await commands.reserveNonce(commandId, relayerAddress, 27)).toBe(28);
+      }
+      const transactionHash = `0x${next.replaceAll('-', '').repeat(2)}`;
+      await commands.markPrepared(next, { network: 'sepolia', nonce: 27, relayerAddress, rawTransaction: '0x02aabb', transactionHash });
+      await commands.markFailure(next, attempt, 'Broadcast failed');
+      expect(await read(next)).toEqual({ status, nonce: '27', relayer_address: relayerAddress, signed_transaction: '0x02aabb', transaction_hash: transactionHash });
+      if (status === 'DEAD_LETTER') {
+        await expect(commands.recoverDeadLetter(next, 'REQUEUE_NO_SUBMISSION', 'Must reconcile same raw'))
+          .rejects.toThrow('DEAD_LETTER_SUBMISSION_EVIDENCE_EXISTS');
+      }
+    },
+  );
+
+  it('does not spend the dispatch attempt budget on seven temporary RPC failures', async () => {
+    const commandId = await paidCommand();
+    await pool.query(`UPDATE chain_commands SET created_at =
+      (SELECT min(created_at) - interval '1 second' FROM chain_commands) WHERE id=$1`, [commandId]);
     const commands = new ChainCommandRepository(pool);
-    const relayer = '0x0000000000000000000000000000000000001337';
-    await commands.reserveNonce(payment.commandId!, relayer, 27);
-    await commands.markFailure(payment.commandId!, 5, 'Invalid UUID');
-    const recovered = await commands.recoverDeadLetter(payment.commandId!, 'REQUEUE_NO_SUBMISSION', 'Fixed catalog UUID encoding', undefined, { userId: admin.sub, role: admin.role });
-    expect(recovered).toMatchObject({ status: 'PENDING', nonce: 27, relayerAddress: relayer, signedTransaction: null, transactionHash: null });
-    await commands.markPrepared(payment.commandId!, { network: 'sepolia', nonce: 27, relayerAddress: relayer, rawTransaction: '0x02aabb', transactionHash: `0x${'aa'.repeat(32)}` });
-    await commands.markFailure(payment.commandId!, 5, 'Broadcast failed');
-    await expect(commands.recoverDeadLetter(payment.commandId!, 'REQUEUE_NO_SUBMISSION', 'Must reconcile same raw')).rejects.toThrow('DEAD_LETTER_SUBMISSION_EVIDENCE_EXISTS');
+    const relayerAddress = `0x${commandId.replaceAll('-', '')}00000000`;
+    const revert = new EstimateGasExecutionError(new ExecutionRevertedError({ message: 'License already issued' }), {});
+    const temporary = new EstimateGasExecutionError(new HttpRequestError({ status: 503, url: 'http://rpc.test' }), {});
+    const estimate = vi.fn().mockRejectedValueOnce(revert).mockRejectedValue(temporary);
+    const broadcast = vi.fn();
+    const submitter = new ChainCommandService(commands, {
+      getSubmissionContext: async () => ({ pendingNonce: 27, relayerAddress }),
+      estimate, broadcast, prepare: vi.fn(), receipt: vi.fn(),
+    }, new RedisActivationEnvelope(redis, '00'.repeat(32)), undefined, { hasDurableCommandKey: async () => true });
+    const processAttempt = async () => {
+      await pool.query('UPDATE chain_commands SET next_attempt_at=NULL WHERE id=$1', [commandId]);
+      expect(await submitter.processNext('retry-test-worker')).toBe(commandId);
+      const { rows } = await pool.query(`
+        SELECT status, attempt_count, nonce, last_error,
+               extract(epoch FROM next_attempt_at - updated_at)::int AS retry_seconds
+        FROM chain_commands WHERE id=$1`, [commandId]);
+      return rows[0];
+    };
+    expect(await processAttempt()).toMatchObject({ status: 'RETRYABLE_FAILED', attempt_count: 1 });
+    for (let index = 0; index < 7; index += 1) {
+      expect(await processAttempt()).toEqual({
+        status: 'RETRYABLE_FAILED', attempt_count: 1, nonce: null,
+        last_error: 'CHAIN_RPC_UNAVAILABLE', retry_seconds: 2,
+      });
+    }
+    estimate.mockRejectedValue(revert);
+    for (let attempt = 2; attempt < 5; attempt += 1) {
+      expect(await processAttempt()).toMatchObject({ status: 'RETRYABLE_FAILED', attempt_count: attempt });
+    }
+    expect(await processAttempt()).toMatchObject({ status: 'DEAD_LETTER', attempt_count: 5, nonce: null, retry_seconds: null });
+    expect(broadcast).not.toHaveBeenCalled();
   });
 });

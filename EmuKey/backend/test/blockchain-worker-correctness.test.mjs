@@ -15,7 +15,7 @@ import { ChainIndexerCheckpointRepository } from '../dist/modules/blockchain/inf
 import { CompositeChainRpcIndexer, RpcChainIndexerService } from '../dist/modules/blockchain/application/rpc-chain-indexer.service.js';
 import { ViemChainEventSource } from '../dist/modules/blockchain/infrastructure/viem-chain-event-source.js';
 import { ChainCommandScheduler } from '../dist/modules/blockchain/worker/chain-command.scheduler.js';
-import { ChainCommandProcessor } from '../dist/modules/blockchain/worker/chain-command.processor.js';
+import { ChainCommandProcessor, ChainFastProcessor, ChainReconciliationProcessor } from '../dist/modules/blockchain/worker/chain-command.processor.js';
 import { chainRpcDeadline, ChainRpcError, createViemRpcTransport } from '../dist/platform/blockchain/viem-rpc-transport.js';
 
 const owner = { network: 'sepolia', chainId: 11155111, contractAddress: '0x1' };
@@ -42,10 +42,16 @@ test('finality resolves the event owner and locks its license before rechecking 
       if (sql.startsWith('SELECT license_id FROM chain_events')) return { rows: [{ license_id: 'license' }] };
       if (sql.includes('FROM licenses') && sql.includes('FOR UPDATE')) return { rows: [{ id: 'license' }] };
     });
-    await new ChainEventRepository(pool)[action]('event', 5, 'block');
+    const repository = new ChainEventRepository(pool);
+    if (action === 'confirm') await repository.confirm('event', 5, 'block');
+    else await repository.markReorged('event', 'observed-block');
     assert.match(calls[1].sql, /SELECT license_id FROM chain_events WHERE id=\$1/);
     assert.match(calls[2].sql, /FROM licenses WHERE id=\$1 FOR UPDATE/);
     assert.match(calls[3].sql, /UPDATE chain_events[\s\S]+WHERE id=\$1 AND finality_status/);
+    if (action === 'markReorged') {
+      assert.match(calls[3].sql, /block_hash=\$2/);
+      assert.deepEqual(calls[3].params, ['event', 'observed-block']);
+    }
   }
 });
 
@@ -55,34 +61,77 @@ test('receipt and dispatch SQL match the partial indexes and claim order', async
   await repo.claimNext('worker');
   await repo.claimUnknown('worker');
   await repo.claimSubmitted('worker');
-  const [forward, unknown, submitted] = calls.filter(({ sql }) => sql.includes('WITH candidate'));
+  await repo.claimSubmitted('worker', true);
+  await repo.claimUnknown('worker', true);
+  const [forward, unknown, submitted, fresh, freshUnknown] = calls.filter(({ sql }) => sql.includes('WITH candidate'));
   assert.match(forward.sql, /ORDER BY created_at,\s*id/);
   for (const [query, status] of [[unknown, 'SUBMITTED_UNKNOWN'], [submitted, 'SUBMITTED']]) {
     assert.ok(query.sql.includes(`status = '${status}'`));
-    assert.match(query.sql, /receipt_checked_at <= now\(\) - interval '15 seconds'/);
+    assert.match(query.sql, /receipt_checked_at <= now\(\) - \$2 \* interval '1 millisecond'/);
+    assert.doesNotMatch(query.sql, /submitted_at >=/);
+    assert.deepEqual(query.params, ['worker', 15000]);
     assert.match(query.sql, /ORDER BY updated_at,\s*id/);
   }
+  assert.match(fresh.sql, /status = 'SUBMITTED'/);
+  assert.match(fresh.sql, /submitted_at >= now\(\) - \$3 \* interval '1 millisecond'/);
+  assert.match(fresh.sql, /verified_historical_nonce IS NULL[\s\S]+receipt_status IS DISTINCT FROM 'SUCCESS'/);
+  assert.match(fresh.sql, /FOR UPDATE SKIP LOCKED/);
+  assert.deepEqual(fresh.params, ['worker', 2500, 120000]);
+  assert.deepEqual(freshUnknown.params, ['worker', 2500, 120000]);
+  assert.equal(freshUnknown.sql.match(/status = 'SUBMITTED_UNKNOWN'/g)?.length, 2);
+  assert.equal(freshUnknown.sql.match(/submitted_at >= now\(\) - \$3/g)?.length, 2);
 });
 
-test('lists pending receipt blocks in order without requiring scan bounds', async () => {
-  const { calls, pool } = database(() => ({ rows: [{ receipt_block_number: '100' }] }));
+test('does not reserve using stale historical evidence after the blocker is reorged', async () => {
+  const { calls, pool } = database((sql) => {
+    if (sql.startsWith('SELECT network, chain_id')) {
+      return { rows: [{ network: owner.network, chain_id: owner.chainId, nonce: null, relayer_address: null }] };
+    }
+  });
+  const repo = new ChainCommandRepository(pool);
+  await assert.rejects(repo.reserveNonce('command', '0x2', 68, { transactionHash: '0x3', nonce: 50 }),
+    { message: 'CHAIN_NONCE_RESERVATION_UNVERIFIED' });
+  assert.ok(calls.some(({ sql }) => sql.includes("status='CONFIRMED'") && sql.includes('FOR UPDATE')));
+  assert.ok(calls.every(({ sql }) => !sql.includes('WITH occupied')));
+});
+
+test('reads stored receipt hashes and command targets for each bounded block', async () => {
+  const targets = [{ commandId: 'command', transactionHash: 'transaction' }];
+  const { calls, pool } = database(() => ({ rows: [{ receipt_block_number: '100', receipt_block_hash: 'block', targets }] }));
   const repo = new ChainIndexerCheckpointRepository(pool);
-  assert.deepEqual(await repo.pendingReceiptBlocks(owner), [100]);
+  assert.deepEqual(await repo.pendingReceiptBlocks(owner, 10, 110, 9, 4), [{ blockNumber: 100, blockHash: 'block', targets }]);
   const [{ sql, params }] = calls;
-  assert.deepEqual(params, [owner.network, owner.chainId, owner.contractAddress]);
-  assert.doesNotMatch(sql, /receipt_block_number (?:BETWEEN|>)/);
-  assert.match(sql, /ORDER BY receipt_block_number LIMIT 100/);
+  assert.deepEqual(params, [owner.network, owner.chainId, owner.contractAddress, 10, 110, 9, 4]);
+  assert.match(sql, /ORDER BY receipt_block_number LIMIT \$7/);
+  assert.match(sql, /GROUP BY receipt_block_number, receipt_block_hash/);
+});
+
+test('probes either kind of fast work in one query and rechecks orphaned stored receipts without changing evidence', async () => {
+  const { calls, pool } = database(() => ({ rows: [{ pending: true }] }));
+  assert.equal(await new ChainCommandRepository(pool).hasFastReceiptWork(), true);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].params, [120000]);
+  assert.match(calls[0].sql, /SELECT EXISTS/);
+  assert.match(calls[0].sql, /submitted_at >= now\(\)/);
+  assert.match(calls[0].sql, /receipt_status='SUCCESS'/);
+  assert.match(calls[0].sql, /status IN \('SUBMITTED', 'SUBMITTED_UNKNOWN'\) AND verified_historical_nonce IS NULL/);
+  await new ChainIndexerCheckpointRepository(pool).recheckReceiptBlock(owner, 100, 'old-block');
+  assert.match(calls[1].sql, /receipt_block_number=\$4 AND receipt_block_hash=\$5/);
+  assert.match(calls[1].sql, /FOR UPDATE SKIP LOCKED/);
+  assert.match(calls[1].sql, /SET status='SUBMITTED_UNKNOWN'/);
+  assert.doesNotMatch(calls[1].sql.split('UPDATE chain_commands')[1], /receipt_(status|block|checked)/);
+  assert.deepEqual(calls[1].params, [...Object.values(owner), 100, 'old-block']);
 });
 
 test('bounds receipt blocks and avoids optional predicates on event identities', async () => {
   const { calls, pool } = database();
   const repo = new ChainIndexerCheckpointRepository(pool);
-  await repo.pendingReceiptBlocks(owner, 10, 30, 22);
+  await repo.pendingReceiptBlocks(owner, 10, 30, 22, 4);
   await repo.eventIdentities(owner, 10, 30);
   await repo.eventIdentities(owner, 10, 30, 'command');
   assert.match(calls[0].sql, /receipt_block_number BETWEEN \$4 AND \$5/);
   assert.match(calls[0].sql, /receipt_block_number > \$6/);
-  assert.deepEqual(calls[0].params.slice(3), [10, 30, 22]);
+  assert.deepEqual(calls[0].params.slice(3), [10, 30, 22, 4]);
   for (const { sql } of calls.slice(1)) {
     assert.match(sql, /contract_address=lower\(\$3\)/);
     assert.match(sql, /finality_status IN \('PENDING','CONFIRMED'\)/);
@@ -106,25 +155,33 @@ test('coalesces registry refreshes and refreshes immediately on an unknown origi
   assert.equal(discoveries, 2);
 });
 
-test('registers both durable schedulers again on Redis ready and detaches at shutdown', async () => {
+test('registers separate queues, removes the legacy scheduler and restores pollers on Redis ready', async () => {
   const redis = new EventEmitter();
   const registrations = [];
-  const queue = {
-    setGlobalConcurrency: async (count) => { assert.equal(count, 1); },
-    upsertJobScheduler: async (id, { every }, { name }) => { registrations.push({ id, every, name }); },
-  };
+  const queue = (queueName) => ({
+    setGlobalConcurrency: async (count) => { registrations.push([queueName, 'concurrency', count]); },
+    removeJobScheduler: async (id) => { registrations.push([queueName, 'remove', id]); },
+    upsertJobScheduler: async (id, { every }, { name }) => { registrations.push([queueName, id, every, name]); },
+  });
   let discoveries = 0;
-  const scheduler = new ChainCommandScheduler(queue, redis, {
+  const scheduler = new ChainCommandScheduler(queue('dispatch'), queue('reconciliation'), queue('fast'), redis, {
     initialize: async () => { discoveries++; },
   });
   await scheduler.onModuleInit();
   assert.deepEqual(registrations, [
-    { id: 'durable-chain-command-poller', every: 1000, name: 'poll-postgres' },
-    { id: 'durable-chain-reconciliation-poller', every: 10000, name: 'reconcile-postgres' },
+    ['dispatch', 'concurrency', 1],
+    ['reconciliation', 'concurrency', 1],
+    ['fast', 'concurrency', 1],
+    ['dispatch', 'remove', 'durable-chain-reconciliation-poller'],
+    ['reconciliation', 'remove', 'durable-chain-receipt-poller'],
+    ['reconciliation', 'remove', 'durable-chain-receipt-indexer'],
+    ['dispatch', 'durable-chain-command-poller', 1000, 'poll-postgres'],
+    ['reconciliation', 'durable-chain-reconciliation-poller', 10000, 'reconcile-postgres'],
+    ['fast', 'durable-chain-fast-poller', 1000, 'reconcile-receipts'],
   ]);
   redis.emit('ready');
   await new Promise(setImmediate);
-  assert.deepEqual(registrations.slice(2), registrations.slice(0, 2));
+  assert.deepEqual(registrations.slice(9), registrations.slice(0, 9));
   assert.equal(discoveries, 1);
   scheduler.onModuleDestroy();
   assert.equal(redis.listenerCount('ready'), 0);
@@ -217,23 +274,29 @@ test('operator receipt lookup completes before the short claim and discards a ch
     error.getResponse().code === 'CHAIN_COMMAND_RECONCILIATION_BUSY');
 });
 
-test('receipt block cursor visits later blocks and wraps independently of the historical scan', async () => {
+test('receipt block cursors visit later blocks and wrap independently across queues', async () => {
   const filters = [];
   const scanned = [];
   const indexer = new RpcChainIndexerService({
-    pendingReceiptBlocks: async (_owner, floor, head, after) => {
-      filters.push([floor, head, after]);
-      return [10, 22].filter((block) => block > after).slice(0, 1);
+    pendingReceiptBlocks: async (_owner, floor, head, after, limit) => {
+      filters.push([floor, head, after, limit]);
+      return [10, 22].filter((block) => block > after).slice(0, 1)
+        .map((blockNumber) => ({ blockNumber, blockHash: '0x01', targets: [] }));
     },
     claimRange: async () => null,
     eventIdentities: async () => [],
   }, {}, {
     latestBlock: async () => 35,
-    contractEvents: async (from) => { scanned.push(from); return []; },
+    receiptBlockEvents: async (block) => { scanned.push(block); return []; },
   }, { ...owner, deploymentBlock: 10, requiredConfirmations: 4, batchSize: 10 });
-  for (let i = 0; i < 3; i++) await indexer.poll('worker');
-  assert.deepEqual(filters, [[10, 30, 9], [10, 30, 10], [10, 30, 22], [10, 30, 9]]);
-  assert.deepEqual(scanned, [10, 22, 10]);
+  await indexer.poll('worker');
+  await indexer.pollReceiptBlocks(35);
+  await indexer.poll('worker');
+  await indexer.pollReceiptBlocks(35);
+  await indexer.pollReceiptBlocks(35);
+  assert.deepEqual(filters, [[10, 32, 9, 100], [10, 32, 9, 4], [10, 32, 10, 100],
+    [10, 32, 10, 4], [10, 32, 22, 4], [10, 32, 9, 4]]);
+  assert.deepEqual(scanned, [10, 10, 22, 22, 10]);
 });
 
 test('key reorg replay fetches only fields consumed by projection updates', async () => {
@@ -249,16 +312,46 @@ test('key reorg replay fetches only fields consumed by projection updates', asyn
     /^SELECT id, license_id, event_type, payload, finalized_at, observed_at\s+FROM chain_events/);
 });
 
-test('the command worker routes dispatch and reconciliation by job name', async () => {
+test('dispatch drains through an empty claim and ignores a queued legacy job', async () => {
   const processed = [];
   const processor = new ChainCommandProcessor({
-    processNext: async (worker) => { processed.push(worker); },
-  }, {
-    process: async (job) => { processed.push(job.name); },
+    processNext: async (worker) => { processed.push(worker); return processed.length <= 2 ? 'command' : null; },
   });
   await processor.process({ id: 'job', name: 'poll-postgres' });
   await processor.process({ id: 'job', name: 'reconcile-postgres' });
-  assert.deepEqual(processed, ['bullmq:dispatch:job', 'reconcile-postgres']);
+  assert.deepEqual(processed, Array(3).fill('bullmq:dispatch:job'));
+});
+
+test('dispatch stops starting commands at the count or time budget', async (t) => {
+  let claims = 0;
+  let elapsed = 0;
+  t.mock.method(globalThis.performance, 'now', () => elapsed);
+  const processor = new ChainCommandProcessor({ processNext: async () => ++claims });
+  const job = { id: 'job', name: 'poll-postgres' };
+  await processor.process(job);
+  assert.equal(claims, 20);
+
+  const slow = new ChainCommandProcessor({ processNext: async () => { elapsed += 5000; return ++claims; } });
+  await slow.process(job);
+  assert.equal(claims, 21);
+});
+
+test('the reconciliation worker routes the full and fast jobs separately', async () => {
+  const processed = [];
+  const fullRun = Promise.withResolvers();
+  const reconciliation = {
+    runAutomatic: async (id) => { processed.push(id); await fullRun.promise; },
+    runFast: async (id) => { processed.push(id); },
+  };
+  const processor = new ChainReconciliationProcessor(reconciliation);
+  const fast = new ChainFastProcessor(reconciliation);
+  const full = processor.process({ id: 'full', name: 'reconcile-postgres' });
+  await processor.process({ id: 'receipt', name: 'check-fresh-receipts' });
+  await processor.process({ id: 'receipt-index', name: 'index-receipt-blocks' });
+  await fast.process({ id: 'fast', name: 'reconcile-receipts' });
+  assert.deepEqual(processed, ['bullmq:reconcile:full', 'bullmq:fast:fast']);
+  fullRun.resolve();
+  await full;
 });
 
 test('a reorg that clears the dispatch claim after preparation prevents sending', async () => {
@@ -270,6 +363,7 @@ test('a reorg that clears the dispatch claim after preparation prevents sending'
   });
   let broadcasts = 0;
   const service = new ChainCommandService(new ChainCommandRepository(pool), {
+    estimate: async () => ({ relayerAddress: '0x03' }),
     prepare: async () => ({ rawTransaction: '0x01', transactionHash: '0x02', relayerAddress: '0x03', nonce: 5 }),
     broadcast: async () => { broadcasts++; },
   }, {});
@@ -448,4 +542,30 @@ test('block hash and timestamp share one in-flight read across registry sources'
   assert.equal(fetch.mock.callCount(), 1);
   await source.blockMetadata(16);
   assert.equal(fetch.mock.callCount(), 2);
+});
+
+test('receipt log reads use the exact hash and require a matching canonical block', async (t) => {
+  const blockHash = `0x${'a'.repeat(64)}`;
+  let canonicalHash = blockHash;
+  let unknownHash = true;
+  const fetch = t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    const { method, id, params } = JSON.parse(init.body);
+    const response = { jsonrpc: '2.0', id };
+    if (method === 'eth_getLogs') {
+      assert.equal(params[0].blockHash, blockHash);
+      assert.equal(params[0].fromBlock, undefined);
+      assert.equal(params[0].toBlock, undefined);
+      return Response.json({ ...response, ...(unknownHash ? { error: { code: -32000, message: 'unknown block' } } : { result: [] }) });
+    }
+    assert.equal(method, 'eth_getBlockByNumber');
+    assert.equal(params[0], '0x10');
+    return Response.json({ ...response, result: { hash: canonicalHash, timestamp: '0x2a', number: '0x10', transactions: [] } });
+  });
+  const source = new ViemChainEventSource({ ...owner, contractAddress: `0x${'1'.repeat(40)}`, rpcUrl: 'https://primary.test' });
+  await assert.rejects(source.receiptBlockEvents(16, blockHash), { message: 'CHAIN_RPC_GET_EVENTS_FAILED' });
+  unknownHash = false;
+  assert.deepEqual(await source.receiptBlockEvents(16, blockHash), []);
+  canonicalHash = `0x${'b'.repeat(64)}`;
+  assert.equal(await source.receiptBlockEvents(16, blockHash), null);
+  assert.equal(fetch.mock.callCount(), 6);
 });

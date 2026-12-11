@@ -1,5 +1,5 @@
 import { Processor, WorkerHost } from '@nestjs/bullmq';
-import { Injectable, Logger } from '@nestjs/common';
+import { Logger } from '@nestjs/common';
 import type { Job } from 'bullmq';
 
 import { ChainCommandService } from '../application/chain-command.service.js';
@@ -8,25 +8,29 @@ import { findChainRpcError, type ChainRpcError } from '../../../platform/blockch
 import { errorDiagnostics } from '../../../platform/observability/error-diagnostics.js';
 
 export const CHAIN_COMMAND_QUEUE = 'chain-command-trigger';
+export const CHAIN_RECONCILIATION_QUEUE = 'chain-reconciliation';
+export const CHAIN_FAST_QUEUE = 'chain-fast';
+export const CHAIN_COMMAND_JOB = 'poll-postgres';
 export const CHAIN_RECONCILIATION_JOB = 'reconcile-postgres';
+export const CHAIN_FAST_JOB = 'reconcile-receipts';
+const DISPATCH_BATCH_SIZE = 20;
+const DISPATCH_BUDGET_MS = 5_000;
 const RPC_WARNING_INTERVAL_MS = 60_000;
 const RPC_OUTAGE_MS = 5 * RPC_WARNING_INTERVAL_MS;
 
-@Injectable()
-export class ChainReconciliationProcessor {
-  private readonly logger = new Logger(ChainReconciliationProcessor.name);
+abstract class ReconciliationProcessor extends WorkerHost {
+  private readonly logger = new Logger(this.constructor.name);
   private readonly rpcWarnings = new Map<string, { nextWarningAt: number; repeatCount: number }>();
   private rpcOutage: { startedAt: number; escalated: boolean; failureCount: number } | undefined;
 
-  constructor(private readonly reconciliation: BlockchainReconciliationService) {}
+  constructor(protected readonly reconciliation: BlockchainReconciliationService) { super(); }
 
-  async process(job: Job): Promise<void> {
-    const workerId = `bullmq:reconcile:${job.id ?? 'scheduled'}`;
+  protected async run(job: Job, work: () => Promise<unknown>): Promise<void> {
     try {
-      await this.reconciliation.runAutomatic(workerId);
+      await work();
       this.rpcOutage = undefined;
     } catch (error) {
-      const context = { event: 'blockchain.reconciliation.failed', jobId: job.id };
+      const context = { event: 'blockchain.reconciliation.failed', jobId: job.id, jobName: job.name };
       const rpc = findChainRpcError(error);
       if (rpc?.code) {
         this.logRpcFailure(context, rpc);
@@ -42,7 +46,7 @@ export class ChainReconciliationProcessor {
     }
   }
 
-  private logRpcFailure(context: { event: string; jobId: Job['id'] }, error: ChainRpcError): void {
+  private logRpcFailure(context: { event: string; jobId: Job['id']; jobName: string }, error: ChainRpcError): void {
     const now = Date.now();
     const { operation, code, failure } = error;
     const warningKey = failure.reason === 'lag' ? `lag:${failure.rpcCode}` : operation;
@@ -75,17 +79,38 @@ export class ChainReconciliationProcessor {
   }
 }
 
+@Processor(CHAIN_RECONCILIATION_QUEUE, { concurrency: 1 })
+export class ChainReconciliationProcessor extends ReconciliationProcessor {
+  constructor(reconciliation: BlockchainReconciliationService) { super(reconciliation); }
+
+  async process(job: Job): Promise<void> {
+    if (job.name !== CHAIN_RECONCILIATION_JOB) return;
+    await this.run(job, () => this.reconciliation.runAutomatic(`bullmq:reconcile:${job.id ?? 'scheduled'}`));
+  }
+}
+
+@Processor(CHAIN_FAST_QUEUE, { concurrency: 1 })
+export class ChainFastProcessor extends ReconciliationProcessor {
+  constructor(reconciliation: BlockchainReconciliationService) { super(reconciliation); }
+
+  async process(job: Job): Promise<void> {
+    if (job.name !== CHAIN_FAST_JOB) return;
+    await this.run(job, () => this.reconciliation.runFast(`bullmq:fast:${job.id ?? 'scheduled'}`));
+  }
+}
+
 @Processor(CHAIN_COMMAND_QUEUE, { concurrency: 1 })
 export class ChainCommandProcessor extends WorkerHost {
-  constructor(
-    private readonly commands: ChainCommandService,
-    private readonly reconciliation: ChainReconciliationProcessor,
-  ) {
+  constructor(private readonly commands: ChainCommandService) {
     super();
   }
 
   async process(job: Job): Promise<void> {
-    if (job.name === CHAIN_RECONCILIATION_JOB) return this.reconciliation.process(job);
-    await this.commands.processNext(`bullmq:dispatch:${job.id ?? 'scheduled'}`);
+    if (job.name !== CHAIN_COMMAND_JOB) return;
+    const workerId = `bullmq:dispatch:${job.id ?? 'scheduled'}`;
+    const deadline = performance.now() + DISPATCH_BUDGET_MS;
+    for (let index = 0; index < DISPATCH_BATCH_SIZE && performance.now() < deadline; index += 1) {
+      if (await this.commands.processNext(workerId) === null) break;
+    }
   }
 }

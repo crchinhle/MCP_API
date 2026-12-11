@@ -277,7 +277,7 @@ export class ChainEventRepository {
     });
   }
 
-  async markReorged(eventId: string): Promise<void> {
+  async markReorged(eventId: string, observedBlockHash?: string): Promise<void> {
     await this.transaction(async (client) => {
       if (!await this.lockEventLicense(client, eventId)) return;
       const event = await client.query<Record<string, unknown>>(
@@ -289,8 +289,9 @@ export class ChainEventRepository {
              ELSE reorged_at + interval '1 microsecond'
            END,
            updated_at=now()
-         WHERE id=$1 AND finality_status <> 'REORGED' RETURNING *`,
-        [eventId],
+         WHERE id=$1 AND finality_status <> 'REORGED'
+           AND ($2::varchar IS NULL OR block_hash=$2) RETURNING *`,
+        [eventId, observedBlockHash ?? null],
       );
       const row = event.rows[0];
       if (!row) return;

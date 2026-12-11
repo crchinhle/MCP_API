@@ -3,8 +3,16 @@ import { Inject, Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nest
 import type { Queue } from 'bullmq';
 import { Redis } from 'ioredis';
 
-import { CHAIN_COMMAND_QUEUE, CHAIN_RECONCILIATION_JOB } from './chain-command.processor.js';
+import {
+  CHAIN_COMMAND_JOB, CHAIN_COMMAND_QUEUE, CHAIN_FAST_JOB, CHAIN_FAST_QUEUE,
+  CHAIN_RECONCILIATION_JOB, CHAIN_RECONCILIATION_QUEUE,
+} from './chain-command.processor.js';
 import { CHAIN_RPC_INDEXER, type ReconciliationIndexer } from '../application/rpc-chain-indexer.service.js';
+
+const DISPATCH_POLL_INTERVAL_MS = 1_000;
+const RECONCILIATION_POLL_INTERVAL_MS = 10_000;
+const FAST_RECEIPT_POLL_INTERVAL_MS = 1_000;
+const RECONCILIATION_SCHEDULER = 'durable-chain-reconciliation-poller';
 
 @Injectable()
 export class ChainCommandScheduler implements OnModuleInit, OnModuleDestroy {
@@ -15,6 +23,8 @@ export class ChainCommandScheduler implements OnModuleInit, OnModuleDestroy {
 
   constructor(
     @InjectQueue(CHAIN_COMMAND_QUEUE) private readonly queue: Queue,
+    @InjectQueue(CHAIN_RECONCILIATION_QUEUE) private readonly reconciliationQueue: Queue,
+    @InjectQueue(CHAIN_FAST_QUEUE) private readonly fastQueue: Queue,
     private readonly redis: Redis,
     @Inject(CHAIN_RPC_INDEXER) private readonly indexer: ReconciliationIndexer,
   ) {}
@@ -30,16 +40,17 @@ export class ChainCommandScheduler implements OnModuleInit, OnModuleDestroy {
   }
 
   private async registerPollers(): Promise<void> {
-    await this.queue.setGlobalConcurrency(1);
-    const job = {
-      name: 'poll-postgres',
-      data: {},
-      opts: { removeOnComplete: 100, removeOnFail: 100 },
-    };
+    await Promise.all([this.queue, this.reconciliationQueue, this.fastQueue].map((queue) => queue.setGlobalConcurrency(1)));
     await Promise.all([
-      this.queue.upsertJobScheduler('durable-chain-command-poller', { every: 1_000 }, job),
-      this.queue.upsertJobScheduler('durable-chain-reconciliation-poller', { every: 10_000 },
-        { ...job, name: CHAIN_RECONCILIATION_JOB }),
+      this.queue.removeJobScheduler(RECONCILIATION_SCHEDULER),
+      this.reconciliationQueue.removeJobScheduler('durable-chain-receipt-poller'),
+      this.reconciliationQueue.removeJobScheduler('durable-chain-receipt-indexer'),
+    ]);
+    const job = (name: string) => ({ name, data: {}, opts: { removeOnComplete: 100, removeOnFail: 100 } });
+    await Promise.all([
+      this.queue.upsertJobScheduler('durable-chain-command-poller', { every: DISPATCH_POLL_INTERVAL_MS }, job(CHAIN_COMMAND_JOB)),
+      this.reconciliationQueue.upsertJobScheduler(RECONCILIATION_SCHEDULER, { every: RECONCILIATION_POLL_INTERVAL_MS }, job(CHAIN_RECONCILIATION_JOB)),
+      this.fastQueue.upsertJobScheduler('durable-chain-fast-poller', { every: FAST_RECEIPT_POLL_INTERVAL_MS }, job(CHAIN_FAST_JOB)),
     ]);
   }
 }

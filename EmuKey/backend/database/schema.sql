@@ -1937,7 +1937,7 @@ BEFORE INSERT ON chain_commands
 FOR EACH ROW EXECUTE FUNCTION enforce_chain_command_admission_and_basis();
 
 -- Command identity/causal fields never change. Payload may be regenerated only
--- before any nonce/raw/hash evidence exists; reserved/built evidence is immutable.
+-- before any nonce/raw/hash evidence exists; only failed unsigned reservations can be cleared.
 CREATE FUNCTION guard_chain_command_immutable_fields()
 RETURNS TRIGGER
 LANGUAGE plpgsql
@@ -2046,6 +2046,18 @@ BEGIN
            NEW.basis_chain_event_id IS DISTINCT FROM v_latest_confirmed_event_id THEN
             RAISE EXCEPTION 'ChainCommand cannot reopen/submit from a stale or non-canonical basis';
         END IF;
+    END IF;
+
+    -- Release only after the immutability checks, so callers cannot rewrite a reservation.
+    IF OLD.status IN ('PENDING', 'RETRYABLE_FAILED', 'DEAD_LETTER') AND
+       NEW.status IN ('RETRYABLE_FAILED', 'DEAD_LETTER') AND NEW.locked_at IS NULL AND
+       OLD.nonce IS NOT NULL AND
+       OLD.signed_transaction IS NULL AND NEW.signed_transaction IS NULL AND
+       OLD.transaction_hash IS NULL AND NEW.transaction_hash IS NULL AND
+       OLD.verified_historical_nonce IS NULL AND NEW.verified_historical_nonce IS NULL AND
+       OLD.submitted_at IS NULL AND NEW.submitted_at IS NULL THEN
+        NEW.nonce := NULL;
+        NEW.relayer_address := NULL;
     END IF;
 
     RETURN NEW;

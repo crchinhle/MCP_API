@@ -201,7 +201,7 @@ import {
           // Existing cursors resume with their normal overlap. If an origin has
           // no cursor, replay from genesis rather than invent a deployment bound.
           createIndexer: (owner) => createIndexer({ ...options, ...owner, deploymentBlock: 0 }),
-        });
+        }, checkpoints);
       },
     },
     {

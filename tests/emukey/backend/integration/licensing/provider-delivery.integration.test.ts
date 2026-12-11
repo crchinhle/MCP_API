@@ -15,6 +15,8 @@ import { CommerceService } from '../../../../../EmuKey/backend/src/modules/comme
 import { FakePaymentGateway } from '../../../../../EmuKey/backend/src/modules/commerce-payment/infrastructure/fake-payment.gateway.js';
 import { ChainCommandRepository } from '../../../../../EmuKey/backend/src/modules/blockchain/infrastructure/chain-command.repository.js';
 import { ChainCommandService } from '../../../../../EmuKey/backend/src/modules/blockchain/application/chain-command.service.js';
+import { ChainIndexerService } from '../../../../../EmuKey/backend/src/modules/blockchain/application/chain-indexer.service.js';
+import { CompositeChainRpcIndexer, RpcChainIndexerService } from '../../../../../EmuKey/backend/src/modules/blockchain/application/rpc-chain-indexer.service.js';
 import { ChainIndexerCheckpointRepository } from '../../../../../EmuKey/backend/src/modules/blockchain/infrastructure/chain-indexer-checkpoint.repository.js';
 import { ChainEventRepository } from '../../../../../EmuKey/backend/src/modules/blockchain/infrastructure/chain-event.repository.js';
 import { ActivationEnvelopeRecoveryService } from '../../../../../EmuKey/backend/src/modules/blockchain/application/activation-envelope-recovery.service.js';
@@ -419,25 +421,93 @@ describe('durable provider handoff storage', () => {
       await integration.state(providerId,1,true);
       const command=(await pool.query('SELECT * FROM chain_commands WHERE id=$1',[issued.commandId])).rows[0];
       await expect(handoff.readCustomerKey(customer.sub,issued.licenseId!)).rejects.toBeDefined();
-      const txHash=`0x${'31'.repeat(32)}`,blockHash=`0x${'32'.repeat(32)}`,relayer=`0x${'33'.repeat(20)}`;
+      const txHash=`0x${'31'.repeat(32)}` as const,blockHash=`0x${'32'.repeat(32)}` as const,relayer=`0x${'33'.repeat(20)}`;
       const broadcast=vi.fn();
       const submitter=new ChainCommandService(commands,{
         getSubmissionContext:async()=>({pendingNonce:0,relayerAddress:relayer}),
+        estimate:async()=>({network:chain.network,relayerAddress:relayer,to:'0x0',data:'0x',gas:1n,maxFeePerGas:1n,maxPriorityFeePerGas:1n}),
         prepare:async()=>({network:chain.network,nonce:0,relayerAddress:relayer,rawTransaction:'0x01',transactionHash:txHash}),
         broadcast,receipt:async()=>null,
       },envelopes,new ActivationEnvelopeRecoveryService(commands,envelopes,handoff),handoff);
       await submitter.processNext('provider-issue-worker');
       expect(broadcast).toHaveBeenCalledTimes(1);
       expect((await pool.query('SELECT status FROM chain_commands WHERE id=$1',[command.id])).rows[0].status).toBe('SUBMITTED');
-      await commands.markReceipt(command.id,{blockHash,blockNumber:100,status:'SUCCESS',transactionHash:txHash});
+      await pool.query("UPDATE chain_commands SET submitted_at=now()-interval '3 minutes', receipt_checked_at=now()-interval '5 seconds' WHERE id=$1", [command.id]);
+      expect(await commands.claimSubmitted('fast', true)).toBeNull();
+      expect(await commands.hasFastReceiptWork()).toBe(false);
+      expect(await commands.claimSubmitted('full')).toBeNull();
+      await pool.query("UPDATE chain_commands SET receipt_checked_at=now()-interval '16 seconds' WHERE id=$1", [command.id]);
+      const oldClaim = await commands.claimSubmitted('full');
+      expect(oldClaim?.commandId).toBe(command.id);
+      await commands.releaseSubmitted(command.id, oldClaim?.claim);
+
+      await commands.markUnknown(command.id, txHash);
+      await pool.query("UPDATE chain_commands SET receipt_checked_at=now()-interval '16 seconds' WHERE id=$1", [command.id]);
+      expect(await commands.hasFastReceiptWork()).toBe(false);
+      expect(await commands.claimUnknown('fast', true)).toBeNull();
+      const oldUnknown = await commands.claimUnknown('full');
+      expect(oldUnknown?.commandId).toBe(command.id);
+      await commands.releaseUnknown(command.id, oldUnknown?.claim);
+
+      await pool.query("UPDATE chain_commands SET submitted_at=now() WHERE id=$1", [command.id]);
+      expect(await commands.hasFastReceiptWork()).toBe(true);
+      expect(await commands.claimUnknown('fast', true)).toBeNull();
+      await pool.query("UPDATE chain_commands SET receipt_checked_at=now()-interval '5 seconds' WHERE id=$1", [command.id]);
+      expect(await commands.claimUnknown('full')).toBeNull();
+      const freshUnknown = await commands.claimUnknown('fast', true);
+      expect(freshUnknown?.commandId).toBe(command.id);
+      await commands.markSubmitted(command.id, freshUnknown?.claim);
+
+      await pool.query("UPDATE chain_commands SET submitted_at=now(), receipt_checked_at=now()-interval '5 seconds' WHERE id=$1", [command.id]);
+      expect(await commands.claimSubmitted('full')).toBeNull();
+      expect(await commands.hasFastReceiptWork()).toBe(true);
+      const freshClaim = await commands.claimSubmitted('fast', true);
+      expect(freshClaim?.commandId).toBe(command.id);
+      await commands.markReceipt(command.id,{blockHash,blockNumber:100,status:'SUCCESS',transactionHash:txHash},freshClaim?.claim);
+      await pool.query(`UPDATE chain_commands SET status='SUBMITTED_UNKNOWN',
+        submitted_at=now()-interval '3 minutes', updated_at=now()-interval '5 seconds' WHERE id=$1`, [command.id]);
+      expect(await commands.hasFastReceiptWork()).toBe(false);
+      expect(await commands.claimUnknown('fast', true)).toBeNull();
+      await pool.query("UPDATE chain_commands SET submitted_at=now() WHERE id=$1", [command.id]);
+      expect(await commands.hasFastReceiptWork()).toBe(true);
+      const unknownWithReceipt = await commands.claimUnknown('fast', true);
+      expect(unknownWithReceipt).toMatchObject({ commandId: command.id, receiptStatus: 'SUCCESS' });
+      await commands.markSubmitted(command.id, unknownWithReceipt?.claim);
       const checkpoints=new ChainIndexerCheckpointRepository(pool);
-      expect(await checkpoints.pendingReceiptBlocks(chain)).toEqual([100]);
-      expect(await checkpoints.pendingReceiptBlocks({...chain,contractAddress:`0x${'ff'.repeat(20)}`})).toEqual([]);
+      expect(await commands.hasFastReceiptWork()).toBe(true);
+      expect(await checkpoints.pendingReceiptBlocks(chain, 1, 100, 0, 4)).toEqual([
+        { blockNumber: 100, blockHash, targets: [{ commandId: command.id, transactionHash: txHash }] },
+      ]);
+      expect(await checkpoints.pendingReceiptBlocks({...chain,contractAddress:`0x${'ff'.repeat(20)}`}, 1, 100, 0, 4)).toEqual([]);
       const events=new ChainEventRepository(pool,undefined,handoff);
-      const event=await events.ingest({blockHash,blockNumber:100,chainCommandId:command.id,chainId:chain.chainId,confirmationCount:2,contractAddress:chain.contractAddress,
-        eventType:'LICENSE_ISSUED',licenseId:issued.licenseId!,logIndex:0,network:chain.network,payload:{activationCommitment:command.payload.activationCommitment,keyVersion:1,planCommitment:command.payload.planCommitment,providerAddress:command.payload.providerAddress},providerUserId:providerId,transactionHash:txHash});
-      await events.confirm(event.id,2,blockHash);
-      expect(await checkpoints.pendingReceiptBlocks(chain)).toEqual([]);
+      const latestBlock = vi.fn().mockResolvedValueOnce(100).mockResolvedValue(101);
+      const receiptBlockEvents = vi.fn().mockResolvedValue([{
+        blockHash, blockNumber: 100n, eventName: 'LicenseIssued', logIndex: 0, transactionHash: txHash,
+        args: {
+          commandId: `0x${command.id.replaceAll('-', '')}`,
+          licenseId: `0x${issued.licenseId!.replaceAll('-', '')}`,
+          activationCommitment: command.payload.activationCommitment, activationKeyVersion: 1n,
+          planCommitment: command.payload.planCommitment, provider: command.payload.providerAddress,
+          expiresAt: BigInt(Math.floor(Date.parse(command.payload.expiresAt) / 1000)),
+        },
+      }]);
+      const owner = { ...chain, contractAddress: command.contract_address };
+      const registry = new RpcChainIndexerService(checkpoints, new ChainIndexerService(events, 2), {
+        latestBlock, receiptBlockEvents, contractEvents: vi.fn(), blockHash: vi.fn(), blockTimestamp: vi.fn(),
+      }, { ...owner, batchSize: 10, deploymentBlock: 1, requiredConfirmations: 2 });
+      const indexer = new CompositeChainRpcIndexer([{ owner, indexer: registry }], undefined, checkpoints);
+      expect(await indexer.pollReceiptBlocks()).toBe(0);
+      expect(receiptBlockEvents).not.toHaveBeenCalled();
+      expect(await indexer.pollReceiptBlocks()).toBe(1);
+      expect((await pool.query('SELECT status FROM chain_commands WHERE id=$1', [command.id])).rows[0].status).toBe('CONFIRMED');
+      expect((await pool.query('SELECT status FROM licenses WHERE id=$1', [issued.licenseId])).rows[0].status).toBe('ACTIVE');
+      expect((await pool.query('SELECT confirmation_count FROM chain_events WHERE chain_command_id=$1', [command.id])).rows).toEqual([
+        { confirmation_count: 2 },
+      ]);
+      expect(await indexer.pollReceiptBlocks()).toBe(0);
+      expect(latestBlock).toHaveBeenCalledTimes(2);
+      expect(await checkpoints.pendingReceiptBlocks(chain, 1, 100, 0, 4)).toEqual([]);
+      expect(await commands.hasFastReceiptWork()).toBe(false);
       receiver.setFault('DROP_AFTER_COMMIT');
       expect(await handoff.runOne()).toBe(true);
       expect((await repo.list(providerId))[0].status).toBe('RETRY_WAIT');
@@ -765,6 +835,7 @@ describe('durable provider handoff storage', () => {
       const blockNumber = interrupted ? 201 : 200;
       const submitter = new ChainCommandService(commands,{
         getSubmissionContext:async()=>({pendingNonce:0,relayerAddress}),
+        estimate:async()=>({network:chain.network,relayerAddress,to:'0x0',data:'0x',gas:1n,maxFeePerGas:1n,maxPriorityFeePerGas:1n}),
         prepare:async()=>({network:chain.network,nonce:0,relayerAddress,rawTransaction:'0x01',transactionHash}),
         broadcast:async()=>{},receipt:async()=>null,
       },envelopes,recovery,handoff);

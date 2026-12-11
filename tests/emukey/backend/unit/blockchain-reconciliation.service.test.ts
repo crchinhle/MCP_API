@@ -21,6 +21,7 @@ function fixture() {
     }),
   };
   const commands = {
+    hasFastReceiptWork: vi.fn().mockResolvedValue(true),
     recoverDeadLetter: vi.fn().mockResolvedValue({ commandId: 'command', status: 'PENDING' }),
     reconcileReceipt: vi.fn().mockResolvedValue(null),
     reconcileUnknown: vi
@@ -29,8 +30,11 @@ function fixture() {
       .mockResolvedValue(null),
   };
   const indexer = {
+    latestBlock: vi.fn().mockResolvedValue(100),
+    registry: vi.fn(),
     canonicalTime: vi.fn().mockResolvedValue(new Date('2026-09-17T00:00:00.000Z')),
     poll: vi.fn().mockResolvedValueOnce(2).mockResolvedValue(null),
+    pollReceiptBlocks: vi.fn().mockResolvedValue(0),
   };
   const projections = {
     deriveExpiredFromCanonicalChain: vi.fn().mockResolvedValue([]),
@@ -60,6 +64,76 @@ function fixture() {
 }
 
 describe('BlockchainReconciliationService', () => {
+  it('returns after the work probe without any RPC when the fast queue is idle', async () => {
+    const { service, commands, indexer } = fixture();
+    commands.hasFastReceiptWork.mockResolvedValue(false);
+    await service.runFast('worker');
+    expect(commands.hasFastReceiptWork).toHaveBeenCalledOnce();
+    expect(indexer.latestBlock).not.toHaveBeenCalled();
+    expect(commands.reconcileUnknown).not.toHaveBeenCalled();
+    expect(commands.reconcileReceipt).not.toHaveBeenCalled();
+    expect(indexer.pollReceiptBlocks).not.toHaveBeenCalled();
+  });
+
+  it('checks only fresh receipts and bounds how many it claims in one fast tick', async () => {
+    const { service, commands, indexer, projections } = fixture();
+    commands.reconcileReceipt.mockResolvedValue('command');
+    const command = { commandId: 'unknown' };
+    const receipt = { transactionHash: '0x01' };
+    const indexCommand = vi.fn().mockResolvedValue(undefined);
+    indexer.registry.mockResolvedValue({ indexCommand });
+    commands.reconcileUnknown.mockReset().mockImplementation(async (_worker, indexReceipt) => {
+      await indexReceipt(command, receipt);
+      return command.commandId;
+    });
+    await service.runFast('worker');
+    expect(commands.reconcileReceipt).toHaveBeenCalledTimes(5);
+    expect(commands.reconcileReceipt).toHaveBeenCalledWith('worker', true);
+    expect(commands.reconcileUnknown).toHaveBeenCalledTimes(2);
+    expect(commands.reconcileUnknown).toHaveBeenCalledWith('worker', expect.any(Function), true);
+    expect(indexer.registry).toHaveBeenCalledWith(command);
+    expect(indexCommand).toHaveBeenCalledWith(command.commandId, receipt.transactionHash, receipt);
+    expect(indexer.poll).not.toHaveBeenCalled();
+    expect(indexer.pollReceiptBlocks).toHaveBeenCalledExactlyOnceWith(100);
+    expect(projections.reconcileCanonicalProjections).not.toHaveBeenCalled();
+  });
+
+  it('finishes receipt work and indexing before reporting an unknown reconciliation failure', async () => {
+    const { service, commands, indexer } = fixture();
+    const error = new Error('receipt RPC failed');
+    commands.reconcileUnknown.mockReset().mockRejectedValue(error);
+    await expect(service.runFast('worker')).rejects.toBe(error);
+    expect(commands.reconcileReceipt).toHaveBeenCalledExactlyOnceWith('worker', true);
+    expect(indexer.pollReceiptBlocks).toHaveBeenCalledExactlyOnceWith(100);
+  });
+
+  it('checks and indexes on head advances or after three seconds at the same head', async () => {
+    const { service, commands, indexer, projections } = fixture();
+    commands.reconcileUnknown.mockReset().mockResolvedValue(null);
+    const now = vi.spyOn(performance, 'now').mockReturnValue(0);
+    try {
+      await service.runFast('worker');
+      now.mockReturnValue(1_000);
+      await service.runFast('worker');
+      expect(commands.reconcileReceipt).toHaveBeenCalledOnce();
+      expect(commands.reconcileUnknown).toHaveBeenCalledOnce();
+      indexer.latestBlock.mockResolvedValue(101);
+      await service.runFast('worker');
+      now.mockReturnValue(3_999);
+      await service.runFast('worker');
+      now.mockReturnValue(4_000);
+      await service.runFast('worker');
+      expect(indexer.latestBlock).toHaveBeenCalledTimes(5);
+      expect(commands.reconcileReceipt).toHaveBeenCalledTimes(3);
+      expect(commands.reconcileUnknown).toHaveBeenCalledTimes(3);
+      expect(indexer.pollReceiptBlocks.mock.calls).toEqual([[100], [101], [101]]);
+      expect(indexer.poll).not.toHaveBeenCalled();
+      expect(indexer.canonicalTime).not.toHaveBeenCalled();
+      expect(projections.reconcileCanonicalProjections).not.toHaveBeenCalled();
+    } finally {
+      now.mockRestore();
+    }
+  });
   it.each(['SUPPORT_STAFF', 'CUSTOMER', 'PROVIDER_ADMIN'] as const)('rejects %s before manual dead-letter recovery', async (role) => {
     const setup = fixture();
     await expect(setup.service.recoverDeadLetter({ role, sessionVersion: 1, sub: 'actor' }, 'command', {

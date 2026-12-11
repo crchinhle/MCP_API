@@ -18,6 +18,16 @@ export interface PreparedChainTransaction {
   transactionHash: string;
 }
 
+export interface ChainTransactionEstimate {
+  network: string;
+  relayerAddress: string;
+  to: `0x${string}`;
+  data: `0x${string}`;
+  gas: bigint;
+  maxFeePerGas: bigint;
+  maxPriorityFeePerGas: bigint;
+}
+
 export type ChainReceiptStatus = 'PENDING' | 'REVERTED' | 'SUCCESS';
 
 export interface ChainReceipt {
@@ -33,8 +43,9 @@ export interface ChainRelayerPort {
     pendingNonce: number;
     relayerAddress: string;
   }>;
+  estimate(input: ChainCommandInput): Promise<ChainTransactionEstimate>;
   prepare(
-    input: ChainCommandInput,
+    estimate: ChainTransactionEstimate,
     nonce: number,
   ): Promise<PreparedChainTransaction>;
   receipt(transactionHash: string): Promise<ChainReceipt | null>;

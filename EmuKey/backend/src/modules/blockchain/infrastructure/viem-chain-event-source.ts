@@ -35,6 +35,7 @@ export interface ChainEventRpcPort {
     fromBlock: number,
     toBlock: number,
   ): Promise<RpcContractEvent[]>;
+  receiptBlockEvents(blockNumber: number, blockHash: Hex): Promise<RpcContractEvent[] | null>;
   latestBlock(): Promise<number>;
 }
 
@@ -93,33 +94,56 @@ export class ViemChainEventSource implements ChainEventRpcPort {
     const key = `${this.options.network.toLowerCase()}:${this.options.chainId}:${blockNumber}`;
     const pending = ViemChainEventSource.blockReads.get(key);
     if (pending) return pending;
-    const read = this.client.getBlock({ blockNumber: BigInt(blockNumber) }).then((block) => {
-      if (!block.hash) throw new Error('CHAIN_BLOCK_HASH_UNAVAILABLE');
-      return { hash: block.hash, timestamp: new Date(Number(block.timestamp) * 1_000) };
-    }).catch((error: unknown) => {
-      throw new ChainRpcError('CHAIN_RPC_BLOCK_METADATA_FAILED', error);
-    }).finally(() => {
+    const read = this.readBlockMetadata(blockNumber).finally(() => {
       ViemChainEventSource.blockReads.delete(key);
     });
     ViemChainEventSource.blockReads.set(key, read);
     return read;
   }
 
-  async contractEvents(
+  private async readBlockMetadata(blockNumber: number): Promise<{ hash: Hex; timestamp: Date }> {
+    try {
+      const block = await this.client.getBlock({ blockNumber: BigInt(blockNumber) });
+      if (!block.hash) throw new Error('CHAIN_BLOCK_HASH_UNAVAILABLE');
+      return { hash: block.hash, timestamp: new Date(Number(block.timestamp) * 1_000) };
+    } catch (error) {
+      throw new ChainRpcError('CHAIN_RPC_BLOCK_METADATA_FAILED', error);
+    }
+  }
+
+  contractEvents(
     fromBlock: number,
     toBlock: number,
   ): Promise<RpcContractEvent[]> {
+    return this.readContractEvents({ fromBlock: BigInt(fromBlock), toBlock: BigInt(toBlock) });
+  }
+
+  async receiptBlockEvents(blockNumber: number, blockHash: Hex): Promise<RpcContractEvent[] | null> {
+    // Use a fresh numbered read under this tick's deadline, independent of
+    // checkpoint reads. Even an orphan's hash may still be served by getLogs.
+    const [canonical, logs] = await Promise.allSettled([
+      this.readBlockMetadata(blockNumber),
+      this.readContractEvents({ blockHash }),
+    ]);
+    if (canonical.status === 'rejected') throw canonical.reason;
+    if (canonical.value.hash.toLowerCase() !== blockHash.toLowerCase()) return null;
+    if (logs.status === 'rejected') throw logs.reason;
+    return logs.value;
+  }
+
+  private async readContractEvents(filter: { fromBlock: bigint; toBlock: bigint } | { blockHash: Hex }): Promise<RpcContractEvent[]> {
     try {
+      const address = getAddress(this.options.contractAddress);
       const logs = await this.client.getContractEvents({
         abi: licenseRegistryAbi,
-        address: getAddress(this.options.contractAddress),
-        fromBlock: BigInt(fromBlock),
+        address,
+        ...filter,
         strict: true,
-        toBlock: BigInt(toBlock),
       });
       return logs
         .filter(
           (log) =>
+            (!('blockHash' in filter) || (!log.removed && log.address.toLowerCase() === address.toLowerCase())) &&
             'eventName' in log &&
             INDEXED_EVENT_NAMES.has(String(log.eventName)),
         )

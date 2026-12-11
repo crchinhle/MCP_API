@@ -1,8 +1,10 @@
+import { isHash, type Hex } from 'viem';
 import { chainRpcDeadline, findChainRpcError } from '../../../platform/blockchain/viem-rpc-transport.js';
 import type {
   ChainCommandEventContext,
   ChainIndexerCheckpointRepository,
   CheckpointOwner,
+  ReceiptEventTarget,
 } from '../infrastructure/chain-indexer-checkpoint.repository.js';
 import type {
   ChainEventRpcPort,
@@ -10,12 +12,14 @@ import type {
 } from '../infrastructure/viem-chain-event-source.js';
 import type { ChainIndexerService } from './chain-indexer.service.js';
 import type { ChainEventType } from '../infrastructure/chain-event.repository.js';
+import type { ChainReceipt } from './ports/chain-relayer.port.js';
 
 export const CHAIN_RPC_INDEXER = Symbol('CHAIN_RPC_INDEXER');
 const LOG_SCAN_SAFETY_BLOCKS = 2;
 const REGISTRY_REFRESH_INTERVAL_MS = 60_000;
 const AUTOMATIC_CHECKPOINT_CHUNK = 32;
 const RECEIPT_SCAN_BUDGET_MS = 4_000;
+const FAST_RECEIPT_BLOCK_LIMIT = 4;
 
 export interface ChainRpcIndexerPort {
   canonicalTime(): Promise<Date>;
@@ -23,11 +27,15 @@ export interface ChainRpcIndexerPort {
 }
 
 export interface RegistryChainIndexer extends ChainRpcIndexerPort {
-  indexCommand(commandId: string, transactionHash: string, receiptBlock?: number): Promise<void>;
+  indexCommand(commandId: string, transactionHash: string, receipt?: ChainReceipt): Promise<void>;
+  latestBlock(): Promise<number>;
+  pollReceiptBlocks(latestBlock?: number): Promise<number>;
 }
 
 export interface ReconciliationIndexer extends ChainRpcIndexerPort {
   initialize?(): Promise<void>;
+  latestBlock(): Promise<number>;
+  pollReceiptBlocks(latestBlock?: number): Promise<number>;
   registry(owner: CheckpointOwner): Promise<RegistryChainIndexer | undefined>;
 }
 
@@ -37,7 +45,7 @@ export interface RegistryIndexerRegistration {
 }
 
 export class CompositeChainRpcIndexer implements ReconciliationIndexer {
-  private readonly indexers = new Map<string, RegistryChainIndexer>();
+  private readonly indexers = new Map<string, RegistryIndexerRegistration>();
   private nextDiscoveryAt = 0;
   private discoveryInFlight: Promise<void> | undefined;
 
@@ -47,11 +55,14 @@ export class CompositeChainRpcIndexer implements ReconciliationIndexer {
       knownRegistries(): Promise<CheckpointOwner[]>;
       createIndexer(owner: CheckpointOwner): RegistryChainIndexer;
     },
+    private readonly receiptWork?: Pick<ChainIndexerCheckpointRepository, 'pendingReceiptRegistries'>,
   ) {
-    for (const entry of configured) this.indexers.set(this.key(entry.owner), entry.indexer);
+    for (const entry of configured) this.indexers.set(this.key(entry.owner), entry);
   }
 
   canonicalTime(): Promise<Date> { return this.configured[0].indexer.canonicalTime(); }
+
+  latestBlock(): Promise<number> { return this.configured[0].indexer.latestBlock(); }
 
   async initialize(): Promise<void> {
     await this.discoverRegistries();
@@ -60,7 +71,7 @@ export class CompositeChainRpcIndexer implements ReconciliationIndexer {
   async registry(owner: CheckpointOwner): Promise<RegistryChainIndexer | undefined> {
     const key = this.key(owner);
     if (!this.indexers.has(key)) await this.discoverRegistries();
-    return this.indexers.get(key);
+    return this.indexers.get(key)?.indexer;
   }
 
   private discoverRegistries(): Promise<void> | undefined {
@@ -69,7 +80,7 @@ export class CompositeChainRpcIndexer implements ReconciliationIndexer {
     return this.discoveryInFlight ??= Promise.resolve().then(async () => {
       for (const owner of await discovery.knownRegistries()) {
         const key = this.key(owner);
-        if (!this.indexers.has(key)) this.indexers.set(key, discovery.createIndexer(owner));
+        if (!this.indexers.has(key)) this.indexers.set(key, { owner, indexer: discovery.createIndexer(owner) });
       }
     }).finally(() => {
       this.nextDiscoveryAt = performance.now() + REGISTRY_REFRESH_INTERVAL_MS;
@@ -80,12 +91,35 @@ export class CompositeChainRpcIndexer implements ReconciliationIndexer {
   async poll(workerId: string): Promise<number | null> {
     if (this.discoveryInFlight || performance.now() >= this.nextDiscoveryAt) await this.discoverRegistries();
     // Give every registry a chance to progress even when another RPC scan fails.
-    const results = await Promise.allSettled([...this.indexers.values()].map((indexer) => indexer.poll(workerId)));
+    const results = await Promise.allSettled([...this.indexers.values()].map(({ indexer }) => indexer.poll(workerId)));
     const failure = results.find((result) => result.status === 'rejected');
     if (failure?.status === 'rejected') throw failure.reason;
     let count: number | null = null;
     for (const result of results) {
       if (result.status === 'fulfilled' && result.value !== null) count = (count ?? 0) + result.value;
+    }
+    return count;
+  }
+
+  async pollReceiptBlocks(latestBlock?: number): Promise<number> {
+    if (!this.receiptWork) return 0;
+    const deadline = chainRpcDeadline.getStore();
+    deadline?.throwIfAborted();
+    // Configured and discovered registries share the worker's chain.
+    const chain = this.configured[0].owner;
+    const addresses = [...this.indexers.values()].map(({ owner }) => owner.contractAddress.toLowerCase());
+    const pending = await this.receiptWork.pendingReceiptRegistries(chain, addresses);
+    deadline?.throwIfAborted();
+    if (pending.length === 0) return 0;
+    const head = latestBlock ?? await this.latestBlock();
+    const results = await Promise.allSettled(pending.map(async (contractAddress) => {
+      const entry = this.indexers.get(this.key({ ...chain, contractAddress }));
+      return await entry?.indexer.pollReceiptBlocks(head) ?? 0;
+    }));
+    let count = 0;
+    for (const result of results) {
+      if (result.status === 'rejected') throw result.reason;
+      count += result.value;
     }
     return count;
   }
@@ -169,7 +203,8 @@ function identity(transactionHash: string, logIndex: number): string {
 
 export class RpcChainIndexerService implements RegistryChainIndexer {
   private lastCompletedBlock: number | undefined;
-  private lastReceiptBlock: number | undefined;
+  private readonly receiptCursor: { afterBlock?: number } = {};
+  private readonly fastReceiptCursor: { afterBlock?: number } = {};
   private rpcBlockRangeLimit: number | undefined;
   private batchSize: number;
   private checkpointChunkSize = AUTOMATIC_CHECKPOINT_CHUNK;
@@ -184,7 +219,7 @@ export class RpcChainIndexerService implements RegistryChainIndexer {
       | 'completeRange'
       | 'eventIdentities'
       | 'release'
-    > & Partial<Pick<ChainIndexerCheckpointRepository, 'pendingReceiptBlocks'>>,
+    > & Partial<Pick<ChainIndexerCheckpointRepository, 'pendingReceiptBlocks' | 'recheckReceiptBlock'>>,
     private readonly indexer: Pick<
       ChainIndexerService,
       'ingest' | 'markReorged'
@@ -195,23 +230,37 @@ export class RpcChainIndexerService implements RegistryChainIndexer {
     this.batchSize = Math.min(options.batchSize, options.maxBatchSize ?? options.batchSize);
   }
 
-  async indexCommand(commandId: string, transactionHash: string, receiptBlock?: number): Promise<void> {
+  latestBlock(): Promise<number> { return this.rpc.latestBlock(); }
+
+  async indexCommand(commandId: string, transactionHash: string, receipt?: ChainReceipt): Promise<void> {
     const [latestBlock, observedBlocks] = await Promise.all([
       this.rpc.latestBlock(),
       this.checkpoints.commandEventBlocks(this.options, commandId),
     ]);
-    const scanHead = this.finalizedBlock(latestBlock) - LOG_SCAN_SAFETY_BLOCKS;
+    const finalizedHead = this.finalizedBlock(latestBlock);
+    const scanHead = finalizedHead - LOG_SCAN_SAFETY_BLOCKS;
+    const receiptBlock = receipt?.status === 'SUCCESS' ? receipt.blockNumber : undefined;
+    const target = { commandId, transactionHash };
     // Revisit old observations before ingesting a receipt from a different block.
-    const blocks = new Set(observedBlocks);
-    if (receiptBlock !== undefined) {
-      blocks.delete(receiptBlock);
-      blocks.add(receiptBlock);
-    }
-    for (const block of blocks) {
-      if (block >= this.options.deploymentBlock && block <= scanHead) {
-        await this.indexRange(block, block, latestBlock, { commandId, transactionHash });
+    for (const block of observedBlocks) {
+      if (block !== receiptBlock && block >= this.options.deploymentBlock && block <= scanHead) {
+        await this.indexRange(block, block, latestBlock, target);
       }
     }
+    const blockHash = receipt?.blockHash;
+    if (receiptBlock === undefined || receiptBlock < this.options.deploymentBlock || receiptBlock > finalizedHead ||
+      !blockHash || !isHash(blockHash) || receipt?.transactionHash.toLowerCase() !== transactionHash.toLowerCase()) return;
+    // A replacement receipt can re-include the same transaction at the same
+    // height. Retire its old observation only after verifying the replacement.
+    const existing = await this.checkpoints.eventIdentities(this.options, receiptBlock, receiptBlock, commandId);
+    const logs = await this.receiptLogs(receiptBlock, blockHash, [target]);
+    if (!logs?.length) return;
+    for (const stored of existing) {
+      if (stored.blockHash.toLowerCase() !== blockHash.toLowerCase()) {
+        await this.indexer.markReorged(stored.id, stored.blockHash);
+      }
+    }
+    for (const log of logs) await this.ingest(log, latestBlock);
   }
 
   async canonicalTime(): Promise<Date> {
@@ -226,53 +275,82 @@ export class RpcChainIndexerService implements RegistryChainIndexer {
     const deadline = chainRpcDeadline.getStore();
     deadline?.throwIfAborted();
     const latestBlock = await this.rpc.latestBlock();
-    const scanHead = this.finalizedBlock(latestBlock) - LOG_SCAN_SAFETY_BLOCKS;
-    if (scanHead < this.options.deploymentBlock) return null;
+    const finalizedHead = this.finalizedBlock(latestBlock);
+    const scanHead = finalizedHead - LOG_SCAN_SAFETY_BLOCKS;
+    if (finalizedHead < this.options.deploymentBlock) return null;
     // Give checkpoint work the first use of the automatic budget. Receipt
     // blocks keep their fast path during backfill, with a shorter RPC budget.
     if (deadline) {
-      const checkpointEvents = await this.scanCheckpoint(workerId, latestBlock, scanHead, deadline);
+      const checkpointEvents = scanHead < this.options.deploymentBlock ? null
+        : await this.scanCheckpoint(workerId, latestBlock, scanHead, deadline);
       deadline.throwIfAborted();
       const receiptDeadline = AbortSignal.any([deadline, AbortSignal.timeout(RECEIPT_SCAN_BUDGET_MS)]);
       let receiptEvents = 0;
       try {
-        receiptEvents = await chainRpcDeadline.run(receiptDeadline, () => this.scanReceiptBlocks(latestBlock, scanHead));
+        receiptEvents = await chainRpcDeadline.run(receiptDeadline,
+          () => this.scanReceiptBlocks(latestBlock, finalizedHead, this.receiptCursor, 100));
       } catch (error) {
         if (!receiptDeadline.aborted || deadline.aborted) throw error;
       }
       return checkpointEvents === null && receiptEvents === 0 ? null : (checkpointEvents ?? 0) + receiptEvents;
     }
-    const receiptEvents = await this.scanReceiptBlocks(latestBlock, scanHead);
-    const checkpointEvents = await this.scanCheckpoint(workerId, latestBlock, scanHead);
+    const receiptEvents = await this.scanReceiptBlocks(latestBlock, finalizedHead, this.receiptCursor, 100);
+    const checkpointEvents = scanHead < this.options.deploymentBlock ? null
+      : await this.scanCheckpoint(workerId, latestBlock, scanHead);
     return checkpointEvents === null && receiptEvents === 0 ? null : (checkpointEvents ?? 0) + receiptEvents;
   }
 
-  private async scanReceiptBlocks(latestBlock: number, scanHead: number): Promise<number> {
+  async pollReceiptBlocks(head?: number): Promise<number> {
+    const latestBlock = head ?? await this.rpc.latestBlock();
+    const finalizedHead = this.finalizedBlock(latestBlock);
+    return finalizedHead < this.options.deploymentBlock ? 0
+      : this.scanReceiptBlocks(latestBlock, finalizedHead, this.fastReceiptCursor, FAST_RECEIPT_BLOCK_LIMIT);
+  }
+
+  private async scanReceiptBlocks(
+    latestBlock: number, finalizedHead: number, cursor: { afterBlock?: number }, limit: number,
+  ): Promise<number> {
     const deadline = chainRpcDeadline.getStore();
-    // Receipt lookup proves a submitted transaction's block without skipping
-    // any historical range. Read its canonical logs through the same ingestion
-    // path so a long offline backfill cannot delay already-paid purchases.
+    const pending = this.checkpoints.pendingReceiptBlocks?.bind(this.checkpoints);
+    if (!pending) return 0;
     let receiptEvents = 0;
-    const floor = this.options.deploymentBlock - 1;
-    const afterBlock = this.lastReceiptBlock ?? floor;
-    let receiptBlocks = await this.checkpoints.pendingReceiptBlocks?.(
-      this.options, this.options.deploymentBlock, scanHead, afterBlock,
-    ) ?? [];
+    const deploymentBlock = this.options.deploymentBlock;
+    const floor = deploymentBlock - 1;
+    const afterBlock = cursor.afterBlock ?? floor;
+    let receiptBlocks = await pending(this.options, deploymentBlock, finalizedHead, afterBlock, limit);
     if (receiptBlocks.length === 0 && afterBlock !== floor) {
-      this.lastReceiptBlock = undefined;
-      receiptBlocks = await this.checkpoints.pendingReceiptBlocks?.(
-        this.options, this.options.deploymentBlock, scanHead, floor,
-      ) ?? [];
+      delete cursor.afterBlock;
+      receiptBlocks = await pending(this.options, deploymentBlock, finalizedHead, floor, limit);
     }
-    for (const block of receiptBlocks) {
+    for (const { blockNumber, blockHash, targets } of receiptBlocks) {
       deadline?.throwIfAborted();
-      if (block >= this.options.deploymentBlock && block <= scanHead) {
-        // Advance even if this block fails so one persistent failure cannot starve later blocks.
-        this.lastReceiptBlock = block;
-        receiptEvents += await this.indexRange(block, block, latestBlock);
+      if (blockNumber < deploymentBlock || blockNumber > finalizedHead) continue;
+      // The fast queue owns a separate cursor from full reconciliation.
+      // Advance on failure too so a lagging block cannot starve later work.
+      cursor.afterBlock = blockNumber;
+      const logs = await this.receiptLogs(blockNumber, blockHash, targets);
+      deadline?.throwIfAborted();
+      if (logs === null) {
+        await this.checkpoints.recheckReceiptBlock?.(this.options, blockNumber, blockHash);
+        continue;
       }
+      for (const log of logs) {
+        deadline?.throwIfAborted();
+        await this.ingest(log, latestBlock);
+      }
+      receiptEvents += logs.length;
     }
     return receiptEvents;
+  }
+
+  private async receiptLogs(blockNumber: number, blockHash: Hex, targets: ReceiptEventTarget[]) {
+    const logs = await this.rpc.receiptBlockEvents(blockNumber, blockHash);
+    if (logs === null) return null;
+    const commands = new Map(targets.map(({ commandId, transactionHash }) => [commandId, transactionHash.toLowerCase()]));
+    // Empty or unrelated logs leave the successful receipt pending for retry.
+    return logs.filter((log) =>
+      Number(log.blockNumber) === blockNumber && log.blockHash.toLowerCase() === blockHash.toLowerCase() &&
+      commands.get(bytes16ToUuid(log.args.commandId, 'commandId')) === log.transactionHash.toLowerCase());
   }
 
   private async scanCheckpoint(
@@ -361,11 +439,21 @@ export class RpcChainIndexerService implements RegistryChainIndexer {
       identity(log.transactionHash, log.logIndex), log.blockHash.toLowerCase(),
     ]));
     const accountedFor = new Set<string>();
+    const canonicalBlocks = new Map<number, string>();
     for (const stored of existing) {
       deadline?.throwIfAborted();
       const key = identity(stored.transactionHash, stored.logIndex);
       if (canonical.get(key) !== stored.blockHash.toLowerCase()) {
-        await this.indexer.markReorged(stored.id);
+        // A range read can be incomplete. In particular, a concurrent receipt
+        // scan may already have proven an event the range endpoint omitted.
+        let blockHash = canonicalBlocks.get(stored.blockNumber);
+        if (blockHash === undefined) {
+          blockHash = (await this.rpc.blockHash(stored.blockNumber)).toLowerCase();
+          canonicalBlocks.set(stored.blockNumber, blockHash);
+        }
+        if (blockHash !== stored.blockHash.toLowerCase()) {
+          await this.indexer.markReorged(stored.id, stored.blockHash);
+        }
       } else if (skipConfirmed && stored.finalityStatus === 'CONFIRMED') {
         accountedFor.add(key);
       }
