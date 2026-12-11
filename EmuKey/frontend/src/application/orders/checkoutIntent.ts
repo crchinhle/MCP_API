@@ -1,4 +1,9 @@
 /**
+ * Tầng application (module orders): lưu trữ bền vững `checkoutIntent` và `Idempotency-Key`
+ * theo từng tài khoản trong `sessionStorage` để khôi phục luồng thanh toán an toàn sau reload
+ * mà không tạo trùng đơn hàng hay lộ dữ liệu nhạy cảm.
+ */
+/**
  * Durable checkout intent for the buyer purchase flow.
  *
  * PAY-04 requires that mounting checkout never creates an order and that the
@@ -21,10 +26,12 @@ interface PersistedIdempotencyKey {
   readonly key: string;
 }
 
+/** Tuần tự hóa tham số thao tác tạo đơn thành chuỗi để so khớp tái sử dụng đúng `Idempotency-Key`. */
 function operationPayload(operation: unknown): string {
   return JSON.stringify(operation);
 }
 
+/** Đọc cặp `{ operation, key }` đã lưu trong `sessionStorage` theo `accountId`; trả `null` nếu lỗi hoặc không hợp lệ. */
 function readIdempotencyPayload(accountId: string | null | undefined): PersistedIdempotencyKey | null {
   if (!accountId) return null;
   const store = storage();
@@ -40,6 +47,7 @@ function readIdempotencyPayload(accountId: string | null | undefined): Persisted
   }
 }
 
+/** Truy cập `window.sessionStorage` an toàn, trả `null` nếu chạy ngoài trình duyệt hoặc bị chặn ở chế độ ẩn danh. */
 function storage(): Storage | null {
   try {
     return typeof window === 'undefined' ? null : window.sessionStorage;
@@ -49,10 +57,12 @@ function storage(): Storage | null {
   }
 }
 
+/** Tạo khóa lưu trữ riêng cho từng `accountId` nhằm tránh lẫn checkout intent khi đổi tài khoản trong cùng tab. */
 function keyFor(accountId: string): string {
   return `${STORAGE_PREFIX}${accountId}`;
 }
 
+/** Đọc `CheckoutIntent` đã lưu của tài khoản hiện tại để khôi phục đơn hàng đang chờ thanh toán sau khi tải lại trang. */
 export function readCheckoutIntent(accountId: string | null | undefined): CheckoutIntent | null {
   if (!accountId) return null;
   const store = storage();
@@ -72,6 +82,7 @@ export function readCheckoutIntent(accountId: string | null | undefined): Checko
   }
 }
 
+/** Ghi `CheckoutIntent` (chỉ gồm định danh không nhạy cảm) vào `sessionStorage` theo `accountId`. */
 export function writeCheckoutIntent(accountId: string | null | undefined, intent: CheckoutIntent): void {
   if (!accountId) return;
   const store = storage();
@@ -83,6 +94,10 @@ export function writeCheckoutIntent(accountId: string | null | undefined, intent
   }
 }
 
+/**
+ * Xóa `CheckoutIntent` khỏi `sessionStorage`; nếu có `expectedOrderId`, chỉ xóa khi trùng khớp
+ * để tránh xóa nhầm ý định của một đơn hàng mới hơn.
+ */
 export function clearCheckoutIntent(accountId: string | null | undefined, expectedOrderId?: string): void {
   if (!accountId) return;
   const store = storage();
@@ -95,11 +110,16 @@ export function clearCheckoutIntent(accountId: string | null | undefined, expect
   }
 }
 
+/** Trả về `Idempotency-Key` đã lưu nếu `operation` trùng khớp hoàn toàn với thao tác đang thử lại. */
 export function readOrderIdempotencyKey(accountId: string | null | undefined, operation: unknown): string | null {
   const persisted = readIdempotencyPayload(accountId);
   return persisted?.operation === operationPayload(operation) ? persisted.key : null;
 }
 
+/**
+ * Lấy lại `Idempotency-Key` hiện có cho cùng `operation` hoặc sinh UUID mới và lưu vào `sessionStorage`
+ * để đảm bảo gửi lại `POST /orders` sau lỗi mạng/reload là idempotent.
+ */
 export function createOrderIdempotencyKey(accountId: string | null | undefined, operation: unknown): string {
   const existing = readOrderIdempotencyKey(accountId, operation);
   if (existing) return existing;
@@ -119,6 +139,7 @@ export function createOrderIdempotencyKey(accountId: string | null | undefined, 
   return key;
 }
 
+/** Xóa `Idempotency-Key` sau khi thao tác tạo đơn đã được server xác nhận hoàn tất. */
 export function clearOrderIdempotencyKey(accountId: string | null | undefined): void {
   if (!accountId) return;
   const store = storage();

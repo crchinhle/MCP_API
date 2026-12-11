@@ -1,3 +1,7 @@
+/**
+ * Tầng application (module orders): các React Query hook cho luồng đặt hàng, gia hạn,
+ * thanh toán SePay (polling trạng thái đơn/thanh toán), rà soát giao dịch và bộ mutation đơn hàng.
+ */
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRef } from 'react';
 import { getPage, requestJson, useAuth, useOptionalAuth } from '../auth/authContext';
@@ -31,6 +35,7 @@ export type OrderSummary = OrderDto & OrderPromotionFields;
 export type OrderDetail = OrderDto & OrderPromotionFields;
 export type PaymentAttempt = CheckoutSessionDto;
 
+/** Kiểm tra một giao dịch thanh toán có đang nằm trong hàng đợi cần nhân viên rà soát thủ công hay không. */
 export function paymentNeedsReview(payment: Pick<PaymentHistoryDto, 'classification' | 'reviewStatus'>) {
   // Matches the backend review queue. DUPLICATE/null is already handled;
   // MATCHED can still require review when the backend explicitly marks it OPEN.
@@ -41,6 +46,7 @@ export type RenewalPreview = Omit<RenewalPreviewDto, 'pendingOrder'> & {
   pendingOrder?: OrderDetail | null;
 };
 
+/** Xem trước thông tin gia hạn (giá, thời hạn, đơn đang chờ) của một bản quyền; polling mỗi 15 giây. */
 export function useRenewalPreview(licenseId: string) {
   return useQuery({
     queryKey: ['orders', 'renewal-preview', licenseId],
@@ -50,10 +56,12 @@ export function useRenewalPreview(licenseId: string) {
   });
 }
 
+/** Lấy toàn bộ danh sách giao dịch cần rà soát thanh toán cho màn hình quản trị. */
 export function usePaymentReviews(enabled = true) {
   return useQuery({ enabled, queryKey: ['payments', 'review'], queryFn: () => requestJson<PaymentReviewDto[]>('/payments/review') });
 }
 
+/** Lấy danh sách giao dịch cần rà soát thanh toán theo phân trang cursor (20 mục mỗi trang). */
 export function useInfinitePaymentReviews(enabled = true) {
   return useInfiniteQuery({
     enabled,
@@ -65,6 +73,10 @@ export function useInfinitePaymentReviews(enabled = true) {
   });
 }
 
+/**
+ * Gửi quyết định rà soát một giao dịch thanh toán (đối khớp/từ chối) và làm mới cache
+ * nhóm `['payments']` cùng chỉ số đếm tổng quan admin.
+ */
 export function useReviewPayment() {
   const client = useQueryClient();
   return useMutation({
@@ -76,6 +88,10 @@ export function useReviewPayment() {
   });
 }
 
+/**
+ * Lấy danh sách đơn hàng của khách hàng; tự polling mỗi 15 giây khi vẫn còn đơn
+ * ở trạng thái chờ đồng ý điều khoản hoặc chờ thanh toán.
+ */
 export function useOrders() {
   return useQuery({
     queryKey: ['orders'],
@@ -85,6 +101,10 @@ export function useOrders() {
   });
 }
 
+/**
+ * Lấy danh sách đơn hàng phân trang cursor (infinite query); duy trì polling mỗi 15 giây
+ * miễn là bất kỳ trang nào còn đơn đang chờ điều khoản hoặc chờ thanh toán.
+ */
 export function useInfiniteOrders() {
   return useInfiniteQuery({
     queryKey: ['orders', 'infinite'],
@@ -103,6 +123,10 @@ export function useInfiniteOrders() {
   });
 }
 
+/**
+ * Lấy lịch sử giao dịch thanh toán theo `userScope` (tách cache theo tài khoản);
+ * hỗ trợ bật `poll = true` (mỗi 2 giây) trên trang chờ kết quả thanh toán.
+ */
 export function usePaymentHistory(enabled = true, poll = false) {
   const auth = useOptionalAuth();
   const userScope = auth?.user?.id ?? (auth ? 'anonymous' : 'default');
@@ -114,6 +138,10 @@ export function usePaymentHistory(enabled = true, poll = false) {
   });
 }
 
+/**
+ * Kiểm tra xem đơn hàng có đủ điều kiện thử thanh toán lại hay không;
+ * đặt `staleTime: 0` để luôn lấy quyết định mới nhất từ backend trước khi mở lại checkout.
+ */
 export function usePaymentRetryDecision(id: string, enabled = true) {
   return useQuery({
     enabled: Boolean(id) && enabled,
@@ -130,6 +158,10 @@ const TERMINAL_RENEWAL_STATUSES = new Set([
   'SUPERSEDED',
 ]);
 
+/**
+ * Lấy chi tiết đơn hàng và tự động polling mỗi 2 giây khi đơn đang chờ điều khoản,
+ * chờ webhook thanh toán SePay, hoặc là đơn gia hạn (`RENEWAL`) chưa đạt trạng thái kết thúc.
+ */
 export function useOrder(id: string) {
   return useQuery({
     queryKey: ['orders', id],
@@ -150,6 +182,7 @@ export function useOrder(id: string) {
   });
 }
 
+/** Lấy nội dung điều khoản dịch vụ gắn với đơn hàng (`staleTime: Infinity` vì phiên bản điều khoản cố định theo đơn). */
 export function useOrderTerms(id: string) {
   return useQuery({
     queryKey: ['orders', id, 'terms'],
@@ -160,6 +193,11 @@ export function useOrderTerms(id: string) {
   });
 }
 
+/**
+ * Tập hợp các mutation vòng đời đơn hàng: tạo đơn (có `Idempotency-Key` chống tạo trùng),
+ * chấp nhận điều khoản, khởi tạo phiên thanh toán checkout, mô phỏng thanh toán và hủy đơn.
+ * Các thao tác thay đổi đơn đều cập nhật trực tiếp cache chi tiết và `invalidateQueries` danh sách đơn.
+ */
 export function useOrderMutations() {
   const queryClient = useQueryClient();
   const { user } = useAuth();
@@ -230,6 +268,7 @@ export function useOrderMutations() {
   };
 }
 
+/** Ánh xạ trạng thái đơn hàng sang nhãn tiếng Việt hiển thị trên UI. */
 export function orderStatusLabel(
   order: Pick<OrderSummary, 'orderStatus'>,
 ): string {
@@ -241,6 +280,7 @@ export function orderStatusLabel(
   return 'Đã hết hạn';
 }
 
+/** Ánh xạ trạng thái đơn hàng sang tông màu badge (`success`, `warning`, `error`, `neutral`). */
 export function orderStatusTone(
   order: Pick<OrderSummary, 'orderStatus'>,
 ): 'success' | 'warning' | 'error' | 'neutral' {

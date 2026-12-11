@@ -1,3 +1,10 @@
+/**
+ * Tầng presentation: Component hiển thị ảnh đại diện dạng chữ viết tắt (initials) từ tên người dùng.
+ */
+/**
+ * Rút trích tối đa 2 ký tự viết hoa từ tên hiển thị (chữ đầu của từ đầu tiên và từ cuối cùng).
+ * Trả về `'?'` nếu chuỗi tên rỗng.
+ */
 export function computeInitials(name: string): string {
   const words = name.trim().split(/\s+/).filter(Boolean);
   if (words.length === 0) return '?';

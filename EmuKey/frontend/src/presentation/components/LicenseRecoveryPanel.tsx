@@ -1,3 +1,8 @@
+/**
+ * Tầng presentation: Bảng điều khiển quy trình khôi phục mã kích hoạt bản quyền bị mất.
+ * Xử lý trọn luồng 2 bước: xác thực qua email + mật khẩu hiện tại, sau đó theo dõi trạng thái
+ * lệnh khôi phục (blockchain & bàn giao từ nhà cung cấp) cho tới khi có thể nhận hoặc xem mã mới.
+ */
 import { useQueryClient } from '@tanstack/react-query';
 import { Alert, Button, Input, Popconfirm } from 'antd';
 import { useEffect, useState } from 'react';
@@ -13,6 +18,10 @@ import {
 import type { LicenseProjectionDto } from '../../infrastructure/api/generated';
 import { FormActions, LoadingOverlay, Section } from './WorkspacePrimitives';
 
+/**
+ * Hiển thị giao diện yêu cầu khôi phục mã bản quyền hoặc tiến độ lệnh khôi phục khi đã có `commandId`.
+ * Tự động làm mới cache danh sách `['licenses']` khi lệnh đạt trạng thái `CONFIRMED`.
+ */
 export function LicenseRecoveryPanel({
   license,
   initialToken,
@@ -43,6 +52,7 @@ export function LicenseRecoveryPanel({
   const commandStatus = status.data?.status;
   const confirmed = commandStatus === 'CONFIRMED';
 
+  // Làm mới cache danh sách bản quyền khi lệnh khôi phục đã được xác nhận trên hệ thống.
   useEffect(() => {
     if (confirmed) void queryClient.invalidateQueries({ queryKey: ['licenses'], exact: true });
   }, [confirmed, queryClient]);
@@ -51,6 +61,7 @@ export function LicenseRecoveryPanel({
   const confirmVisible = Boolean(initialToken) || enterCode || email.isSuccess;
   const requestEmail = () => email.mutate({ licenseId, action: 'KEY_RECOVERY' });
 
+  // Gửi yêu cầu khôi phục bằng token xác nhận từ email và mật khẩu hiện tại; báo `commandId` lên component cha để chuyển sang chế độ theo dõi.
   const submit = async () => {
     setError('');
     try {
@@ -66,12 +77,14 @@ export function LicenseRecoveryPanel({
     }
   };
 
+  // Khi đã có `commandId`, chuyển sang màn hình theo dõi trạng thái lệnh khôi phục và hiển thị nút nhận/xem mã mới khi sẵn sàng.
   if (commandId) {
     let tone: 'info' | 'success' | 'warning' | 'error' = 'info';
     let title = 'Đang xử lý yêu cầu';
     let action;
     const providerReady = providerLicenseReady(license);
     const viewKey = confirmed ? onViewKey : undefined;
+    // Chỉ cho phép gọi API lấy mã mới khi lệnh đã CONFIRMED, nhà cung cấp đã sẵn sàng, server báo có mã và dữ liệu license không đang refresh.
     const canReceive =
       confirmed && providerReady && Boolean(license.activationKeyAvailable) && !licenseRefreshing;
 
@@ -83,6 +96,7 @@ export function LicenseRecoveryPanel({
           Thử lại
         </Button>
       );
+    // Nhóm trạng thái thất bại không thể tự phục hồi hoặc nhà cung cấp bàn giao lỗi -> dẫn sang kênh hỗ trợ.
     } else if (
       ['DEAD_LETTER', 'ABANDONED', 'SUPERSEDED'].includes(commandStatus ?? '') ||
       (confirmed && license.providerDeliveryStatus === 'FAILED')

@@ -1,3 +1,7 @@
+/**
+ * Màn hình quản lý mã khuyến mãi của nhà cung cấp (tầng presentation).
+ * Hỗ trợ xem KPI, lọc theo từ khóa/trạng thái, tạo mới, chỉnh sửa, tạm dừng, kích hoạt và lưu trữ mã giảm giá.
+ */
 import {
   CheckCircleOutlined,
   PauseCircleOutlined,
@@ -50,6 +54,7 @@ import {
 import { formatDateVi, formatVnd } from '../formatters';
 import { useMediaQuery } from '../hooks/useMediaQuery';
 
+// Quy tắc định dạng mã khuyến mãi: chỉ gồm chữ in hoa A-Z, số 0-9, dấu gạch ngang hoặc gạch dưới, tối đa 32 ký tự.
 const CODE_REGEX = /^[A-Z0-9_-]{1,32}$/;
 
 interface PromotionFormValues {
@@ -70,6 +75,9 @@ interface PromotionFormValues {
   isPublic: boolean;
 }
 
+/**
+ * Định dạng mức giảm giá theo phần trăm hoặc tiền VND.
+ */
 export function formatPromotionDiscount(
   discountType: PromotionDiscountType,
   discountValue: number,
@@ -77,12 +85,18 @@ export function formatPromotionDiscount(
   return discountType === 'PERCENT' ? `${discountValue}%` : formatVnd(discountValue);
 }
 
+/**
+ * Chuyển mã trạng thái khuyến mãi sang nhãn tiếng Việt.
+ */
 export function promotionStatusLabel(status: PromotionStatus): string {
   if (status === 'ACTIVE') return 'Đang hoạt động';
   if (status === 'PAUSED') return 'Tạm dừng';
   return 'Đã lưu trữ';
 }
 
+/**
+ * Ánh xạ trạng thái khuyến mãi sang tone màu hiển thị của StatusChip.
+ */
 export function promotionStatusTone(
   status: PromotionStatus,
 ): 'success' | 'warning' | 'neutral' {
@@ -91,12 +105,18 @@ export function promotionStatusTone(
   return 'neutral';
 }
 
+/**
+ * Chuyển phạm vi loại đơn áp dụng khuyến mãi sang nhãn tiếng Việt.
+ */
 export function promotionAppliesToLabel(appliesTo: PromotionAppliesTo): string {
   if (appliesTo === 'NEW_PURCHASE') return 'Mua mới';
   if (appliesTo === 'RENEWAL') return 'Gia hạn';
   return 'Tất cả đơn hàng';
 }
 
+/**
+ * Chuyển chuỗi ISO sang định dạng YYYY-MM-DDTHH:mm cho input datetime-local.
+ */
 function toDatetimeLocalValue(iso?: string | null): string {
   if (!iso) return '';
   const date = new Date(iso);
@@ -105,6 +125,9 @@ function toDatetimeLocalValue(iso?: string | null): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
+/**
+ * Chuyển giá trị từ input datetime-local sang chuỗi ISO để gửi lên API.
+ */
 function toIsoDateTime(value?: string): string | null {
   if (!value || !value.trim()) return null;
   const parsed = new Date(value);
@@ -116,6 +139,10 @@ function defaultStartLocal(): string {
   return toDatetimeLocalValue(new Date().toISOString());
 }
 
+/**
+ * Màn hình quản trị chương trình khuyến mãi cho nhà cung cấp.
+ * Kết hợp dữ liệu danh mục sản phẩm/gói để cấu hình phạm vi áp dụng và gọi mutation tạo/cập nhật mã giảm giá.
+ */
 export function ProviderPromotionsScreen() {
   const isMobile = useMediaQuery('(max-width: 767px)');
   const promotionsQuery = useProviderPromotions();
@@ -232,6 +259,7 @@ export function ProviderPromotionsScreen() {
     setSubmitError(null);
   };
 
+  // Chuẩn hóa mã sang chữ in hoa, kiểm tra khoảng thời gian hợp lệ và gửi mutation tạo mới hoặc cập nhật khuyến mãi.
   const handleSubmit = async (values: PromotionFormValues) => {
     setSubmitError(null);
     const normalizedCode = values.code.trim().toUpperCase();
@@ -286,6 +314,7 @@ export function ProviderPromotionsScreen() {
     }
   };
 
+  // Chuyển trạng thái khuyến mãi (ACTIVE/PAUSED/ARCHIVED) và hiển thị thông báo kết quả.
   const handleStatusChange = async (record: ProviderPromotion, status: PromotionStatus) => {
     try {
       await updatePromotion.mutateAsync({ id: record.id, input: { status } });

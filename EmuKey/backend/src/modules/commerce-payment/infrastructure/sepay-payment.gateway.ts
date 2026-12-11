@@ -1,3 +1,4 @@
+// Kết nối SDK SePay với luồng checkout và IPN của module thương mại.
 import { timingSafeEqual } from 'node:crypto';
 
 import { SePayPgClient } from 'sepay-pg-node';
@@ -92,6 +93,7 @@ function resultUrl(
   return url.toString();
 }
 
+/** Tạo phiên SePay và chuẩn hóa IPN đã xác thực để hệ thống ghi nhận. */
 export class SePayPaymentGateway implements PaymentGatewayPort {
   private readonly client: SePayPgClient;
   readonly sandboxReceiptTiming: boolean;
@@ -111,6 +113,7 @@ export class SePayPaymentGateway implements PaymentGatewayPort {
     });
   }
 
+  /** Tạo dữ liệu checkout SePay với thông tin đơn và URL điều hướng kết quả. */
   createCheckout(input: CreateCheckoutInput): Promise<CheckoutSession> {
     const checkoutFields = this.client.checkout.initOneTimePaymentFields({
       operation: 'PURCHASE',
@@ -137,8 +140,10 @@ export class SePayPaymentGateway implements PaymentGatewayPort {
     });
   }
 
+  /** Kiểm tra thông báo SePay trước khi lấy mã giao dịch, số tiền và thời điểm. */
   verifyIpn(input: PaymentIpnInput): Promise<VerifiedPaymentEvent> {
     try {
+      // Đối chiếu secret bằng so sánh an toàn về thời gian trước khi tin dữ liệu IPN.
       if (!equalSecret(input.signature, this.options.secretKey)) {
         throw new Error('INVALID_PAYMENT_SIGNATURE');
       }
@@ -158,6 +163,7 @@ export class SePayPaymentGateway implements PaymentGatewayPort {
       }
 
       const amountVnd = positiveVnd(order.order_amount);
+      // Kiểm tra số tiền đơn khớp giao dịch để tránh ghi nhận một payload có hai giá trị khác nhau.
       if (positiveVnd(transaction.transaction_amount) !== amountVnd) {
         throw new Error('INVALID_PAYMENT_PAYLOAD');
       }

@@ -1,3 +1,4 @@
+// Định nghĩa chính sách thuần cho việc thử lại hoặc tiếp tục thanh toán.
 export type PaymentRetryReason =
   | 'READY'
   | 'ATTEMPT_PENDING'
@@ -24,6 +25,7 @@ export interface PaymentRetryInput {
   readonly hasOpenReview?: boolean;
 }
 
+/** Đánh giá trạng thái đơn, thời hạn và lượt thanh toán hiện có để xác định bước tiếp theo. */
 export function evaluatePaymentRetry(input: PaymentRetryInput): PaymentRetryDecision {
   if (input.orderStatus !== 'WAITING_PAYMENT' || input.paymentDueAt <= input.now) {
     return { allowed: false, canResume: false, reason: 'ORDER_NOT_PAYABLE', customerNextAction: input.orderStatus === 'PAYMENT_ACCEPTED' ? 'VIEW_LICENSE' : input.orderStatus === 'WAITING_SERVICE_TERMS_ACCEPTANCE' ? 'WAIT' : 'CREATE_NEW_ORDER' };

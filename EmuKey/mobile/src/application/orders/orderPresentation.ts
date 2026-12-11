@@ -1,6 +1,8 @@
+// Chuyển đổi trạng thái đơn hàng, phân loại giao dịch thanh toán, trạng thái rà soát và quyền lợi gói thành dữ liệu hiển thị ở tầng application.
 import type { MobileOrderDetail, MobileOrderSummary } from '../../infrastructure/api/client';
 import type { SemanticTone } from '../../presentation/theme/tokens';
 
+/** Chuyển mã trạng thái đơn hàng sang nhãn tiếng Việt tương ứng. */
 export function orderStatusLabel(status: string): string {
   switch (status) {
     case 'WAITING_SERVICE_TERMS_ACCEPTANCE':
@@ -18,6 +20,7 @@ export function orderStatusLabel(status: string): string {
   }
 }
 
+/** Ánh xạ trạng thái đơn hàng sang tone màu ngữ nghĩa cho badge/thẻ hiển thị. */
 export function orderStatusTone(status: string): SemanticTone {
   switch (status) {
     case 'PAYMENT_ACCEPTED':
@@ -34,6 +37,7 @@ export function orderStatusTone(status: string): SemanticTone {
   }
 }
 
+/** Kiểm tra đơn hàng còn nằm ở giai đoạn chưa thanh toán nên khách hàng có thể hủy. */
 export function canCancelOrder(order: Pick<MobileOrderSummary, 'orderStatus'>): boolean {
   return (
     order.orderStatus === 'WAITING_SERVICE_TERMS_ACCEPTANCE' ||
@@ -46,6 +50,7 @@ export interface OrderPrimaryAction {
   readonly label: string;
 }
 
+/** Xác định nút hành động chính trên thẻ/chi tiết đơn hàng (đồng ý điều khoản, thanh toán hoặc xem chi tiết). */
 export function selectOrderPrimaryAction(
   order: Pick<MobileOrderDetail, 'orderStatus'>,
 ): OrderPrimaryAction {
@@ -66,6 +71,7 @@ const entitlementLabels: Record<string, string> = {
   prioritySupport: 'Hỗ trợ ưu tiên',
 };
 
+/** Chuyển mã phân loại đối soát giao dịch thanh toán sang nhãn tiếng Việt. */
 export function paymentClassificationLabel(classification: string): string {
   switch (classification) {
     case 'MATCHED':
@@ -83,6 +89,7 @@ export function paymentClassificationLabel(classification: string): string {
   }
 }
 
+/** Ánh xạ mã phân loại giao dịch thanh toán sang tone màu cảnh báo phù hợp. */
 export function paymentClassificationTone(classification: string): SemanticTone {
   switch (classification) {
     case 'MATCHED':
@@ -98,6 +105,7 @@ export function paymentClassificationTone(classification: string): SemanticTone 
   }
 }
 
+/** Diễn giải trạng thái rà soát thủ công giao dịch thanh toán; trả về `null` nếu không có rà soát. */
 export function paymentReviewLabel(reviewStatus: string | null | undefined): string | null {
   if (!reviewStatus) return null;
   switch (reviewStatus) {
@@ -112,6 +120,10 @@ export function paymentReviewLabel(reviewStatus: string | null | undefined): str
   }
 }
 
+/**
+ * Chuẩn hóa đối tượng quyền lợi (entitlements) của gói thành danh sách có nhãn tiếng Việt;
+ * chỉ giữ các khóa đã khai báo trong `entitlementLabels`.
+ */
 export function formatEntitlementsList(
   entitlements: Readonly<Record<string, unknown>> | undefined | null,
 ): { key: string; label: string; included: boolean; detail: string }[] {

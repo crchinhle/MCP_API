@@ -1,3 +1,4 @@
+// Cung cấp nhãn hiển thị trạng thái hội thoại và các hook tải danh sách, tạo mới yêu cầu hỗ trợ ở tầng application.
 import * as Crypto from 'expo-crypto';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
@@ -12,6 +13,7 @@ export type SupportContextType = 'GENERAL' | 'PRODUCT' | 'PLAN' | 'ORDER' | 'LIC
 
 export type ConversationStatusTone = 'neutral' | 'success' | 'warning' | 'info';
 
+/** Ánh xạ trạng thái hội thoại sang tone màu hiển thị tương ứng trên giao diện. */
 export function conversationStatusTone(status: string): ConversationStatusTone {
   if (status === 'CLOSED') return 'neutral';
   if (status === 'SUPPORT_ACTIVE') return 'success';
@@ -34,6 +36,10 @@ export const conversationContextLabels: Record<string, string> = {
   LICENSE: 'Bản quyền',
 };
 
+/**
+ * Hook tải và làm mới danh sách hội thoại hỗ trợ của khách hàng hiện tại;
+ * tự động hủy cập nhật state nếu có lượt tải mới hơn hoặc component unmount.
+ */
 export function useSupportRequests() {
   const [conversations, setConversations] = useState<MobileConversation[]>([]);
   const [loading, setLoading] = useState(true);
@@ -78,6 +84,10 @@ export function useSupportRequests() {
   };
 }
 
+/**
+ * Hook tạo yêu cầu hỗ trợ mới qua API; gắn clientRequestId để chống tạo trùng khi retry
+ * và đánh dấu làm mới danh sách khi quay lại màn hình trước.
+ */
 export function useCreateSupportRequest() {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -102,6 +112,7 @@ export function useCreateSupportRequest() {
         initialMessage: description,
       };
       const serialized = JSON.stringify(payload);
+      // Tái sử dụng clientRequestId nếu payload không đổi để tránh tạo trùng yêu cầu khi bấm thử lại.
       if (intentRef.current?.body !== serialized) {
         intentRef.current = { body: serialized, id: Crypto.randomUUID() };
       }
@@ -115,6 +126,7 @@ export function useCreateSupportRequest() {
           clientRequestId: intentRef.current.id,
         });
         intentRef.current = undefined;
+        // Đánh dấu dữ liệu đã cũ để màn hình danh sách tự tải lại khi focus.
         markFocusRefreshStale();
         return created;
       } catch {

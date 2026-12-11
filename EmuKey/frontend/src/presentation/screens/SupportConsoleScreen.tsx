@@ -1,3 +1,6 @@
+/**
+ * Màn hình hàng đợi và xử lý hội thoại hỗ trợ khách hàng dành cho nhân viên Support (tầng presentation).
+ */
 import { LoadingOverlay } from '../components/WorkspacePrimitives';
 import { Alert, Button } from 'antd';
 import { DownOutlined, UpOutlined } from '@ant-design/icons';
@@ -19,6 +22,7 @@ import {
   StatusChip,
 } from '../components/WorkspacePrimitives';
 
+// Danh sách mẫu câu trả lời nhanh dùng sẵn cho nhân viên hỗ trợ trong khung trò chuyện.
 const quickReplies = [
   { label: 'Chào khách', text: 'Em chào anh/chị ạ. Em là nhân viên tư vấn và hỗ trợ của EmuKey. Em có thể giúp gì cho mình ạ?' },
   { label: 'Xin chờ kiểm tra', text: 'Anh/chị chờ em một chút để em kiểm tra thông tin nhé. Em sẽ phản hồi ngay tại đây ạ.' },
@@ -29,6 +33,10 @@ const quickReplies = [
   { label: 'Kết thúc hỗ trợ', text: 'Cảm ơn anh/chị đã liên hệ EmuKey. Nếu cần hỗ trợ thêm, anh/chị cứ nhắn lại cho bên em nhé.' },
 ];
 
+/**
+ * Màn hình điều phối hàng đợi hỗ trợ.
+ * Cho phép lọc hội thoại theo trạng thái, nhận xử lý (claim), duy trì phiên bằng heartbeat, trả về hàng đợi hoặc hoàn tất.
+ */
 export function SupportConsoleScreen() {
   const [showDeliveries,setShowDeliveries]=useState(false);
   const [searchParams, setSearchParams] = useSearchParams();
@@ -63,6 +71,7 @@ export function SupportConsoleScreen() {
   const selected = selectedId ? queueData.find((item) => item.id === selectedId) : queueData[0];
   const assignedToMe = selected?.assignedSupportUserId === auth?.user?.id;
   const leaseKey = `${selected?.id}:${selected?.claimVersion}`;
+  // Chỉ cho phép gửi phản hồi hoặc thao tác khi hội thoại đang được gán cho mình và lease heartbeat còn hiệu lực.
   const mayHandle = selected?.status === 'SUPPORT_ACTIVE' && assignedToMe && lease?.key === leaseKey && lease.state === 'ACTIVE';
   const refetchQueue = queue.refetch;
   const messages = useSupportConversationMessages(selected?.id, Boolean(selected && !assignedToMe && selected.status === 'WAITING_SUPPORT'), selected?.status);
@@ -70,6 +79,7 @@ export function SupportConsoleScreen() {
     () => mergeMessagePages(messages.data?.pages),
     [messages.data?.pages],
   );
+  // Duy trì lease phiên xử lý bằng heartbeat mỗi 30 giây và đối chiếu lại quyền sở hữu khi tab hiện lại hoặc có mạng trở lại.
   useEffect(() => {
     if (!selected || !assignedToMe || selected.status!=='SUPPORT_ACTIVE' || !selected.claimVersion) return;
     let active = true;

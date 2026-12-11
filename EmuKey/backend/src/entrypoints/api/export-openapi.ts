@@ -1,3 +1,4 @@
+// Dựng ứng dụng để xuất đặc tả OpenAPI phục vụ kiểm tra và tích hợp.
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 

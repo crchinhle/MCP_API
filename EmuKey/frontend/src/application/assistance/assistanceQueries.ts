@@ -1,3 +1,7 @@
+/**
+ * Tầng application (module assistance): định nghĩa các React Query hook,
+ * helper hợp nhất trang tin nhắn và cơ chế polling hội thoại cho khách hàng và AI.
+ */
 import {
   useInfiniteQuery,
   useMutation,
@@ -64,6 +68,7 @@ export const conversationContextLabels: Record<
   LICENSE: 'Bản quyền',
 };
 
+/** Hợp nhất danh sách item từ nhiều trang infinite query và loại bỏ bản ghi trùng theo `id`. */
 export function mergeUniqueById<T extends { id: string }>(
   pages: readonly PageResult<T>[] | undefined,
 ): T[] {
@@ -81,6 +86,10 @@ export function mergeUniqueById<T extends { id: string }>(
   return items;
 }
 
+/**
+ * Hợp nhất các trang tin nhắn theo thứ tự thời gian (từ trang cũ đến trang mới nhất)
+ * và sắp xếp lại theo `serverSequence` để tránh đảo thứ tự khi có tin nhắn đồng thời.
+ */
 export function mergeMessagePages(
   pages: readonly PageResult<MessageDto>[] | undefined,
 ): MessageDto[] {
@@ -104,6 +113,10 @@ export function mergeMessagePages(
   return merged;
 }
 
+/**
+ * Gộp trang tin nhắn mới nhất (từ polling) vào cache của `useInfiniteQuery`
+ * mà vẫn giữ nguyên `nextCursor` và các trang lịch sử cũ người dùng đã cuộn tải.
+ */
 export function mergeLatestMessagePage(
   current: InfiniteData<PageResult<MessageDto>, string | null> | undefined,
   latestPage: PageResult<MessageDto>,
@@ -141,6 +154,10 @@ export function mergeLatestMessagePage(
   };
 }
 
+/**
+ * Hook polling định kỳ trang tin nhắn mới nhất rồi cập nhật trực tiếp vào cache React Query
+ * thay vì refetch toàn bộ các trang lịch sử; tự tạm dừng khi tab ẩn hoặc hội thoại đã `CLOSED`.
+ */
 export function useLatestMessagePolling(options: {
   enabled: boolean;
   path: string;
@@ -163,6 +180,8 @@ export function useLatestMessagePolling(options: {
     let active = true;
     let inFlight = false;
 
+    // Dùng ref và keyHash để timer polling luôn đọc được status/queryKey mới nhất
+    // mà không phải tạo lại interval mỗi lần component re-render.
     const pollLatest = async () => {
       if (!active || inFlight) return;
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
@@ -203,7 +222,12 @@ export function useLatestMessagePolling(options: {
   }, [enabled, path, paginated, keyHash, queryClient]);
 }
 
+/**
+ * Lấy danh sách hội thoại của tài khoản hiện tại theo phân trang cursor (infinite query),
+ * tự polling mỗi 2 giây để cập nhật trạng thái hội thoại theo thời gian thực.
+ */
 export function useConversations() {
+  // Gắn `account` vào query key để tách biệt cache giữa các tài khoản khi đổi phiên đăng nhập.
   const account = useOptionalAuth()?.user?.id;
   return useInfiniteQuery({
     queryKey: ['assistance', 'conversations', 'infinite', account],
@@ -218,6 +242,10 @@ export function useConversations() {
   });
 }
 
+/**
+ * Tạo hội thoại hỗ trợ mới (chế độ AI hoặc SUPPORT); chèn ngay bản ghi vừa tạo vào đầu cache
+ * danh sách hội thoại (optimistic update) rồi `invalidateQueries` để đồng bộ với server.
+ */
 export function useCreateConversation() {
   const account = useOptionalAuth()?.user?.id;
   const queryClient = useQueryClient();
@@ -264,6 +292,10 @@ export function useCreateConversation() {
   });
 }
 
+/**
+ * Lấy chi tiết một hội thoại theo `conversationId`; tự polling mỗi 2 giây
+ * và dừng polling khi hội thoại chuyển sang trạng thái `CLOSED`.
+ */
 export function useConversation(conversationId: string | undefined) {
   const account = useOptionalAuth()?.user?.id;
   return useQuery({
@@ -281,6 +313,10 @@ export function useConversation(conversationId: string | undefined) {
   });
 }
 
+/**
+ * Lấy danh sách tin nhắn phân trang của hội thoại; tắt auto-refetch mặc định của infinite query
+ * và ủy quyền cho `useLatestMessagePolling` để chỉ tải trang mới nhất, tránh refetch lại lịch sử cũ.
+ */
 export function useConversationMessages(
   conversationId: string | undefined,
   conversationStatus?: ConversationDto['status'],
@@ -322,6 +358,10 @@ export function useConversationMessages(
   return query;
 }
 
+/**
+ * Gửi tin nhắn mới của khách hàng vào hội thoại (`clientMessageId` giúp backend chống gửi trùng),
+ * sau đó `invalidateQueries` cho chi tiết hội thoại, tin nhắn và danh sách hội thoại.
+ */
 export function useAppendConversationMessage() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -352,6 +392,10 @@ export function useAppendConversationMessage() {
   });
 }
 
+/**
+ * Gửi câu hỏi tới trợ lý AI trong ngữ cảnh một hội thoại; tắt `retry` để tránh gọi AI lặp lại
+ * gây trùng tin nhắn, và làm mới cache hội thoại + tin nhắn sau khi có câu trả lời.
+ */
 export function useAskAi() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -380,6 +424,10 @@ export function useAskAi() {
   });
 }
 
+/**
+ * Gửi câu hỏi tới trợ lý AI công khai (không cần đăng nhập); tắt `retry` để tránh
+ * lặp yêu cầu suy luận AI và giữ nguyên `sessionId` phía client.
+ */
 export function useAskPublicAi() {
   return useMutation({
     retry: false,

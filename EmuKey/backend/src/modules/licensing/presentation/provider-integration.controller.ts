@@ -1,3 +1,4 @@
+// Cung cấp API cấu hình tích hợp, tra cứu giao khóa và quản lý thiết bị phía nhà cung cấp.
 import {
   Body,
   Controller,
@@ -50,6 +51,7 @@ function pageOffset(value?: string) {
     : 0;
 }
 
+/** Tiếp nhận thao tác tích hợp và giao khóa trong phạm vi nhà cung cấp. */
 @ApiTags('provider-integration')
 @ApiBearerAuth()
 @Controller('provider')
@@ -60,18 +62,21 @@ export class ProviderIntegrationController {
     private readonly service: ProviderIntegrationService,
     private readonly handoff: ProviderHandoffService,
   ) {}
+  /** Trả trạng thái kích hoạt của license thuộc phạm vi quản lý. */
   @Post('license-activations')
   @Header('Cache-Control', 'no-store')
   @ApiCreatedResponse({ type: ProviderKeyActivationDto, isArray: true })
   activationStatus(@CurrentUser() actor: AuthPrincipal, @Body() body: ProviderActivationQueryDto) {
     return this.handoff.activationStatus(actor.sub, body.licenseIds);
   }
+  /** Trả chi tiết kích hoạt để nhà cung cấp quản lý thiết bị liên quan. */
   @Get('license-activations/:id')
   @Header('Cache-Control', 'no-store')
   @ApiOkResponse({ type: ProviderKeyActivationDto, isArray: true })
   activationDetail(@CurrentUser() actor: AuthPrincipal, @Param('id', ParseUUIDPipe) id: string) {
     return this.handoff.activationStatus(actor.sub, [id], true);
   }
+  /** Chuyển yêu cầu gỡ thiết bị sang hệ thống quản lý của nhà cung cấp. */
   @Post('license-activations/:id/devices/:deviceId/remove')
   @Header('Cache-Control', 'no-store')
   removeDevice(
@@ -82,6 +87,7 @@ export class ProviderIntegrationController {
   ) {
     return this.handoff.removeProviderDevice(actor.sub, id, body.keyVersion, deviceId);
   }
+  /** Trả cấu hình tích hợp cho tài khoản hiện tại. */
   @Get('integration')
   @ApiOkResponse({
     type: ProviderIntegrationViewDto,
@@ -90,17 +96,20 @@ export class ProviderIntegrationController {
   get(@CurrentUser() actor: AuthPrincipal) {
     return this.service.get(actor.sub);
   }
+  /** Ghi thay đổi cấu hình và thông tin xác thực tích hợp. */
   @Put('integration') @ApiOkResponse({ type: ProviderIntegrationViewDto }) save(
     @CurrentUser() actor: AuthPrincipal,
     @Body() body: SaveProviderIntegrationDto,
   ) {
     return this.service.save(actor.sub, body);
   }
+  /** Kiểm tra endpoint của phiên bản cấu hình hiện hành. */
   @Post('integration/test')
   @ApiCreatedResponse({ type: ProviderIntegrationViewDto })
   test(@CurrentUser() actor: AuthPrincipal) {
     return this.service.test(actor.sub);
   }
+  /** Yêu cầu bật hoặc tắt tích hợp. */
   @Post('integration/state')
   @ApiCreatedResponse({ type: ProviderIntegrationViewDto })
   state(
@@ -113,6 +122,7 @@ export class ProviderIntegrationController {
       body.action === 'ENABLE',
     );
   }
+  /** Phân trang các lần giao trong phạm vi mà route cho phép. */
   @Get('license-deliveries')
   @ApiCursorPagination({ type: ProviderDeliveryViewDto, isArray: true })
   @ApiQuery({ name: 'page', required: false, type: Number, description: 'Zero-based offset page when limit and cursor are omitted.' })
@@ -129,6 +139,7 @@ export class ProviderIntegrationController {
     setNextCursorHeader(response, nextCursor);
     return items;
   }
+  /** Gửi yêu cầu thử giao lại kèm lý do để lưu dấu vận hành. */
   @Post('license-deliveries/:id/retry') retry(
     @CurrentUser() actor: AuthPrincipal,
     @Param('id', ParseUUIDPipe) id: string,
@@ -138,6 +149,7 @@ export class ProviderIntegrationController {
   }
 }
 
+/** Cho khách quản lý thiết bị của license được bàn giao nhà cung cấp. */
 @ApiTags('licenses')
 @ApiBearerAuth()
 @Controller('licenses/:id/provider-devices')
@@ -146,6 +158,7 @@ export class ProviderIntegrationController {
 export class CustomerProviderDevicesController {
   constructor(private readonly handoff: ProviderHandoffService) {}
 
+  /** Đọc danh sách thiết bị theo quyền sở hữu license. */
   @Get()
   @Header('Cache-Control', 'no-store')
   @ApiOkResponse({ type: ProviderKeyActivationDto, isArray: true })
@@ -153,6 +166,7 @@ export class CustomerProviderDevicesController {
     return this.handoff.customerActivationDetail(actor.sub, id);
   }
 
+  /** Chuyển yêu cầu gỡ thiết bị của khách hàng tới hệ thống đích. */
   @Post(':deviceId/remove')
   @Header('Cache-Control', 'no-store')
   remove(
@@ -165,12 +179,14 @@ export class CustomerProviderDevicesController {
   }
 }
 
+/** Cho quản trị viên theo dõi và xử lý các lần bàn giao. */
 @ApiTags('provider-integration')
 @ApiBearerAuth()
 @Controller('operations/license-deliveries')
 @UseGuards(AuthGuard, RolesGuard)
 export class ProviderDeliveryOperationsController {
   constructor(private readonly handoff: ProviderHandoffService) {}
+  /** Phân trang các lần giao trong phạm vi mà route cho phép. */
   @Get()
   @Roles('SYSTEM_ADMIN', 'SUPPORT_STAFF')
   @ApiCursorPagination({ type: ProviderDeliveryViewDto, isArray: true })
@@ -188,6 +204,7 @@ export class ProviderDeliveryOperationsController {
     setNextCursorHeader(response, nextCursor);
     return items;
   }
+  /** Gửi yêu cầu thử giao lại kèm lý do để lưu dấu vận hành. */
   @Post(':id/retry') @Roles('SYSTEM_ADMIN') retry(
     @CurrentUser() actor: AuthPrincipal,
     @Param('id', ParseUUIDPipe) id: string,

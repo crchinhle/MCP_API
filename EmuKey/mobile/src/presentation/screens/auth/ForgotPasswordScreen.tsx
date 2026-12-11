@@ -1,3 +1,7 @@
+/**
+ * Màn hình quên mật khẩu trong tầng presentation: nhận email tài khoản và gửi
+ * yêu cầu nhận liên kết đặt lại mật khẩu.
+ */
 import { useState } from 'react';
 import { Platform, StyleSheet, View } from 'react-native';
 
@@ -15,6 +19,10 @@ export interface ForgotPasswordScreenProps {
   readonly onBack: () => void;
 }
 
+/**
+ * Hiển thị biểu mẫu yêu cầu đặt lại mật khẩu, gọi API `forgotPassword`
+ * và hiển thị phản hồi trung lập để tránh tiết lộ email có tồn tại hay không.
+ */
 export function ForgotPasswordScreen({ onBack }: ForgotPasswordScreenProps) {
   const [email, setEmail] = useState('');
   const [pending, setPending] = useState(false);
@@ -61,6 +69,7 @@ export function ForgotPasswordScreen({ onBack }: ForgotPasswordScreenProps) {
           label="Email"
           onChangeText={(next) => {
             setEmail(next);
+            // Xóa thông báo cũ khi người dùng sửa email để tránh nhầm với kết quả của lần gửi trước.
             if (sent) setSent(false);
             if (error) setError(null);
           }}

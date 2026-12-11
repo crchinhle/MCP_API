@@ -1,3 +1,7 @@
+/**
+ * Tầng application (module promotions): định nghĩa kiểu dữ liệu, bảng `promotionQueryKeys`
+ * và các React Query hook cho quản lý khuyến mãi (nhà cung cấp, admin) và báo giá mã giảm giá công khai.
+ */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { requestJson } from '../auth/authContext';
@@ -94,12 +98,14 @@ export type UpdateProviderPromotionInput = Partial<CreateProviderPromotionInput>
   readonly status?: PromotionStatus;
 };
 
+/** Tập trung toàn bộ query key của module khuyến mãi để đồng bộ hóa `invalidateQueries` giữa các màn hình. */
 export const promotionQueryKeys = {
   provider: ['promotions', 'provider'] as const,
   admin: ['promotions', 'admin'] as const,
   product: (productId: string) => ['promotions', 'product', productId] as const,
 };
 
+/** Lấy danh sách chương trình khuyến mãi thuộc quyền quản lý của nhà cung cấp hiện tại. */
 export function useProviderPromotions(enabled = true) {
   return useQuery({
     enabled,
@@ -108,6 +114,7 @@ export function useProviderPromotions(enabled = true) {
   });
 }
 
+/** Tạo mã khuyến mãi mới cho nhà cung cấp và làm mới cache `promotionQueryKeys.provider`. */
 export function useCreateProviderPromotion() {
   const client = useQueryClient();
   return useMutation({
@@ -122,6 +129,7 @@ export function useCreateProviderPromotion() {
   });
 }
 
+/** Cập nhật thông tin/trạng thái mã khuyến mãi của nhà cung cấp và làm mới cache `promotionQueryKeys.provider`. */
 export function useUpdateProviderPromotion() {
   const client = useQueryClient();
   return useMutation({
@@ -136,6 +144,7 @@ export function useUpdateProviderPromotion() {
   });
 }
 
+/** Lấy toàn bộ danh sách khuyến mãi trên hệ thống cho màn hình quản trị admin. */
 export function useAdminPromotions(enabled = true) {
   return useQuery({
     enabled,
@@ -144,6 +153,7 @@ export function useAdminPromotions(enabled = true) {
   });
 }
 
+/** Bật/tạm dừng một chương trình khuyến mãi từ góc nhìn admin và làm mới cache `promotionQueryKeys.admin`. */
 export function useUpdateAdminPromotionStatus() {
   const client = useQueryClient();
   return useMutation({
@@ -158,6 +168,7 @@ export function useUpdateAdminPromotionStatus() {
   });
 }
 
+/** Lấy các mã khuyến mãi công khai áp dụng cho một `productId` cụ thể. */
 export function useProductPromotions(productId?: string) {
   return useQuery({
     enabled: Boolean(productId),
@@ -169,6 +180,7 @@ export function useProductPromotions(productId?: string) {
   });
 }
 
+/** Tính trước mức giảm giá và số tiền phải trả cho một mã khuyến mãi trước khi tạo đơn hàng. */
 export function useQuotePromotion() {
   return useMutation({
     mutationFn: (input: PromotionQuoteInput) =>

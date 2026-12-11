@@ -1,3 +1,7 @@
+/**
+ * Màn hình trợ lý AI trong tầng presentation: hỗ trợ hỏi đáp cho cả khách và người dùng
+ * đã đăng nhập, gắn ngữ cảnh sản phẩm, tiếp tục phiên AI gần nhất và chuyển sang nhân viên hỗ trợ.
+ */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { FlatList, Pressable, StyleSheet, View } from 'react-native';
 
@@ -36,6 +40,10 @@ export interface AiAssistantScreenProps {
   readonly onRequireLogin?: () => void;
 }
 
+/**
+ * Điều phối giao diện chat trợ lý AI giữa luồng guest cục bộ và hội thoại đồng bộ server,
+ * kèm gợi ý câu hỏi, cảnh báo tin nhắn mới phía dưới và chuyển tiếp sang thread hỗ trợ.
+ */
 export function AiAssistantScreen({
   productId,
   productName,
@@ -74,6 +82,7 @@ export function AiAssistantScreen({
   }, [isAuthenticated]);
 
   useEffect(() => {
+    // Tìm phiên AI đang hoạt động gần nhất (ưu tiên đúng ngữ cảnh sản phẩm) để gợi ý người dùng tiếp tục.
     if (!isAuthenticated || conversationId || typeof listConversations !== 'function') {
       return;
     }
@@ -156,6 +165,7 @@ export function AiAssistantScreen({
     }
 
     if (thread.conversation && thread.conversation.status !== 'AI_ACTIVE') {
+      // Hội thoại đã được chuyển cho nhân viên nên mở màn hình thread hỗ trợ thay vì gọi AI.
       if (onOpenThread) onOpenThread(thread.conversation.id);
       return;
     }
@@ -168,6 +178,7 @@ export function AiAssistantScreen({
   );
 
   useEffect(() => {
+    // Chờ hook thread nạp xong hội thoại vừa tạo rồi mới gửi câu hỏi đầu tiên.
     if (
       isAuthenticated &&
       conversationId &&

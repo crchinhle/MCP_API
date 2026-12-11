@@ -1,3 +1,7 @@
+/**
+ * Màn hình chi tiết một đơn hàng trong tầng presentation.
+ * Hiển thị snapshot cấu hình/giá/quyền lợi, cho phép sao chép mã đơn, tiếp tục thanh toán, hủy đơn hoặc yêu cầu hỗ trợ.
+ */
 import * as Clipboard from 'expo-clipboard';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useState } from 'react';
@@ -41,6 +45,10 @@ export interface OrderDetailScreenProps {
   readonly onOpenLicense?: (licenseId: string) => void;
 }
 
+/**
+ * Tải và hiển thị đầy đủ thông tin đơn hàng theo `route.params.id` kèm pull-to-refresh.
+ * Điều phối các thao tác tiếp tục điều khoản/thanh toán, xem bản quyền liên quan, tạo hỗ trợ và xác nhận hủy đơn hàng.
+ */
 export function OrderDetailScreen({
   route,
   navigation,
@@ -75,6 +83,7 @@ export function OrderDetailScreen({
     }
   };
 
+  // Ưu tiên mở màn hình tạo ticket hỗ trợ nếu được truyền callback; fallback sang tạo hội thoại trợ lý gắn với đơn hàng.
   const handleRequestSupport = async () => {
     if (!order || supportPending) return;
     if (onRequestSupport) {
@@ -127,6 +136,7 @@ export function OrderDetailScreen({
       : 0;
   const listPriceVnd = order.listPriceVnd ?? order.priceVndSnapshot + discountVnd;
 
+  // Chọn thanh hành động chính ở đáy theo trạng thái đơn; ẩn khi đơn đã hủy hoặc hết hạn.
   const primaryFooter =
     order.orderStatus === 'WAITING_SERVICE_TERMS_ACCEPTANCE' ? (
       <BottomActionBar

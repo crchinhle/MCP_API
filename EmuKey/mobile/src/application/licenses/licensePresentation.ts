@@ -1,6 +1,8 @@
+// Chuyển đổi trạng thái bản quyền, finality blockchain, bàn giao nhà cung cấp và lỗi API thành nhãn hiển thị ở tầng application.
 import { MobileApiError, type MobileLicense } from '../../infrastructure/api/client';
 import type { SemanticTone } from '../../presentation/theme/tokens';
 
+/** Chuyển mã trạng thái bản quyền sang nhãn tiếng Việt hiển thị cho người dùng. */
 export function licenseStatusLabel(status: string): string {
   switch (status) {
     case 'PENDING_ONCHAIN':
@@ -18,6 +20,7 @@ export function licenseStatusLabel(status: string): string {
   }
 }
 
+/** Ánh xạ trạng thái bản quyền sang tone màu ngữ nghĩa trên giao diện. */
 export function licenseStatusTone(status: string): SemanticTone {
   switch (status) {
     case 'ACTIVE':
@@ -34,6 +37,7 @@ export function licenseStatusTone(status: string): SemanticTone {
   }
 }
 
+/** Diễn giải trạng thái xác nhận cuối (finality) trên blockchain của bản quyền. */
 export function finalityLabel(finality: string | null | undefined): string {
   switch (finality) {
     case 'CHAIN_CONFIRMED':
@@ -52,6 +56,7 @@ export function finalityLabel(finality: string | null | undefined): string {
   }
 }
 
+/** Diễn giải mức độ tin cậy của mã kích hoạt dựa trên trạng thái đồng bộ chuỗi. */
 export function activationKeyTrustLabel(status: string | null | undefined): string {
   switch (status) {
     case 'TRUSTED':
@@ -68,6 +73,7 @@ export function activationKeyTrustLabel(status: string | null | undefined): stri
   }
 }
 
+/** Chuyển trạng thái sự kiện xác minh công khai sang nhãn tiếng Việt ngắn gọn. */
 export function verificationEventStatusLabel(status: string | null | undefined): string {
   switch (status) {
     case 'CONFIRMED':
@@ -88,6 +94,9 @@ export function verificationEventStatusLabel(status: string | null | undefined):
   }
 }
 
+/**
+ * Tạo chuỗi tóm tắt tình trạng mã kích hoạt (4 ký tự cuối nếu đã có, hoặc lý do chưa thể nhận mã).
+ */
 export function licenseKeyStatusText(license: MobileLicense): string {
   if (license.activationKeyLast4) {
     return `•••• ${license.activationKeyLast4}`;
@@ -119,6 +128,7 @@ export function licenseKeyStatusText(license: MobileLicense): string {
   return 'Chưa nhận mã (đã sẵn sàng)';
 }
 
+/** Trả về nhãn nút hành động chính liên quan đến mã bản quyền tùy theo khả năng nhận mã. */
 export function licensePrimaryKeyActionLabel(license: MobileLicense): string {
   if (!canRetrieveActivationKey(license)) {
     return 'Kiểm tra trạng thái mã';
@@ -129,6 +139,10 @@ export function licensePrimaryKeyActionLabel(license: MobileLicense): string {
   return 'Nhận mã bản quyền';
 }
 
+/**
+ * Kiểm tra bản quyền dạng bàn giao nhà cung cấp (PROVIDER_HANDOFF) đã hoàn tất bàn giao,
+ * được xác nhận blockchain và còn hiệu lực để sử dụng hay chưa.
+ */
 export function providerLicenseReady(license: MobileLicense): boolean {
   return (
     license.fulfillmentMode !== 'PROVIDER_HANDOFF' ||
@@ -140,6 +154,9 @@ export function providerLicenseReady(license: MobileLicense): boolean {
   );
 }
 
+/**
+ * Xác định người dùng có đủ điều kiện gọi API lấy mã kích hoạt của bản quyền hiện tại hay không.
+ */
 export function canRetrieveActivationKey(license: MobileLicense): boolean {
   if (license.status !== 'ACTIVE') return false;
   if (license.fulfillmentMode !== 'PROVIDER_HANDOFF') {
@@ -165,6 +182,10 @@ export interface ProviderHandoffState {
   readonly tone: SemanticTone;
 }
 
+/**
+ * Tính toán bước bàn giao chi tiết (stage, nhãn, mô tả, tone) cho bản quyền `PROVIDER_HANDOFF`;
+ * trả về `null` với các chế độ cấp phát khác.
+ */
 export function providerHandoffStatus(license: MobileLicense): ProviderHandoffState | null {
   if (license.fulfillmentMode !== 'PROVIDER_HANDOFF') return null;
 
@@ -256,10 +277,14 @@ export function providerHandoffStatus(license: MobileLicense): ProviderHandoffSt
   };
 }
 
+/** Trả về nhãn tóm tắt trạng thái bàn giao nhà cung cấp, hoặc chuỗi rỗng nếu không áp dụng. */
 export function providerHandoffLabel(license: MobileLicense): string {
   return providerHandoffStatus(license)?.label ?? '';
 }
 
+/**
+ * Chuyển lỗi API khi nhận mã kích hoạt thành thông báo hướng dẫn người dùng (kể cả hướng khôi phục qua email).
+ */
 export function activationKeyErrorLabel(error: unknown): string {
   if (error instanceof MobileApiError || (error && typeof error === 'object' && 'status' in error)) {
     const status = Number((error as { status?: number }).status);
@@ -289,6 +314,9 @@ export function activationKeyErrorLabel(error: unknown): string {
   return 'Không thể nhận mã bản quyền lúc này. Nếu mã đã được nhận hoặc hết thời gian nhận, hãy khôi phục qua email.';
 }
 
+/**
+ * Chuẩn hóa lỗi khi xác minh bản quyền công khai thành thông điệp và cờ `retryable` để quyết định có cho thử lại không.
+ */
 export function publicVerificationError(error: unknown): {
   readonly message: string;
   readonly retryable: boolean;

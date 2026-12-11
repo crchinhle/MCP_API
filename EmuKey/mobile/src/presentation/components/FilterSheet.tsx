@@ -1,3 +1,5 @@
+// Component chọn bộ lọc dạng bottom sheet trong tầng presentation,
+// hỗ trợ chọn đơn theo kiểu radio và đặt lại giá trị mặc định.
 import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -21,6 +23,10 @@ export interface FilterSheetProps {
   readonly onClose: () => void;
 }
 
+/**
+ * Hiển thị `Modal` trượt từ đáy màn hình chứa danh sách tùy chọn lọc cuộn được;
+ * khi chọn một mục hoặc bấm "Đặt lại" sẽ gọi callback tương ứng rồi tự đóng sheet.
+ */
 export function FilterSheet({
   visible,
   title,

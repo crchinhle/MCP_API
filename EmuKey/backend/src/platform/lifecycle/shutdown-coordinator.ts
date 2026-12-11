@@ -1,3 +1,4 @@
+// Điều phối những bước cần thực hiện khi tiến trình dừng.
 import { withDeadline } from './with-deadline.js';
 
 interface ShutdownOperations {
@@ -8,6 +9,7 @@ interface ShutdownOperations {
 
 type ShutdownStage = 'drain' | 'close' | 'telemetry';
 
+/** Gom yêu cầu dừng và thực hiện đóng tài nguyên theo thứ tự. */
 export function createShutdownCoordinator(operations: ShutdownOperations) {
   let shutdown: Promise<ShutdownStage[]> | undefined;
   // The API can use the worker's drain budget to finish open HTTP connections.

@@ -1,3 +1,7 @@
+/**
+ * Tầng application (module notifications): chuẩn hóa bản ghi thông báo từ API,
+ * cung cấp infinite query có polling theo vai trò và mutation đánh dấu đã đọc.
+ */
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 
 import { requestJson, useOptionalAuth } from '../auth/authContext';
@@ -44,6 +48,7 @@ export const notificationTypeLabels: Record<string, string> = {
 
 // The HTTP contract may send either the stable canonical fields or the
 // older title/body aliases. Map both into one display record.
+/** Chuẩn hóa bản ghi thông báo từ API (hỗ trợ cả trường mới và alias cũ `title`/`body`) sang mô hình hiển thị thống nhất. */
 export function mapNotificationRecord(source: NotificationApiRecord): NotificationRecord {
   const type = typeof source.eventType === 'string' ? source.eventType : undefined;
   const title = source.title
@@ -62,6 +67,10 @@ export function mapNotificationRecord(source: NotificationApiRecord): Notificati
   };
 }
 
+/**
+ * Lấy danh sách thông báo phân trang cursor theo từng `user.id` (tách cache khi đổi tài khoản).
+ * Tự polling nhanh hơn (5 giây) cho `SUPPORT_STAFF` và 15 giây cho các vai trò khác khi tab đang hiển thị.
+ */
 export function useNotifications() {
   const user = useOptionalAuth()?.user;
   return useInfiniteQuery({
@@ -79,6 +88,7 @@ export function useNotifications() {
   });
 }
 
+/** Đánh dấu một thông báo là đã đọc và `invalidateQueries` nhóm `['notifications']` để đồng bộ `unreadCount`. */
 export function useMarkNotificationRead() {
   const queryClient = useQueryClient();
   return useMutation({

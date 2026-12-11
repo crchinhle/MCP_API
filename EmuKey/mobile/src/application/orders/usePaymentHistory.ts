@@ -1,3 +1,4 @@
+// Hook tải và làm mới lịch sử giao dịch thanh toán của khách hàng hiện tại ở tầng application.
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { listPaymentHistory } from '../../infrastructure/api/client';
@@ -5,6 +6,9 @@ import type { PaymentHistoryDto } from '../../infrastructure/api/generated';
 import { useCustomerSession } from '../auth/useCustomerSession';
 import { describeRequestError } from '../requestError';
 
+/**
+ * Hook tải danh sách lịch sử thanh toán theo phiên đăng nhập hiện tại; tự xóa dữ liệu khi đăng xuất hoặc đổi tài khoản.
+ */
 export function usePaymentHistory() {
   const { user } = useCustomerSession();
   const userId = user?.id ?? null;
@@ -52,6 +56,7 @@ export function usePaymentHistory() {
           'Không thể tải lịch sử thanh toán.',
         );
         if (isRefresh && hasLoadedRef.current) {
+          // Giữ lại danh sách cũ khi pull-to-refresh lỗi để không làm mất nội dung người dùng đang xem.
           setRefreshError(message);
         } else {
           setError(message);

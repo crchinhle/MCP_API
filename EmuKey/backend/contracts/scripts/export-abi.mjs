@@ -1,3 +1,4 @@
+// Xuất ABI từ artifact biên dịch cho các thành phần tích hợp contract.
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';

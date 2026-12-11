@@ -1,3 +1,4 @@
+// Quản lý trạng thái luồng hội thoại hỗ trợ/AI, polling tin nhắn mới và các thao tác gửi, hỏi AI, chuyển nhân viên, đóng luồng ở tầng application.
 import * as Crypto from 'expo-crypto';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
@@ -15,9 +16,14 @@ import {
 } from '../../infrastructure/api/client';
 import { useSafeIsFocused } from '../navigation/useSafeFocusRefresh';
 
+// Chu kỳ polling tin nhắn mới khi màn hình đang focus và ứng dụng còn hoạt động.
 const POLL_INTERVAL_MS = 5_000;
 export const MESSAGES_PAGE_LIMIT = 30;
 
+/**
+ * Hợp nhất danh sách tin nhắn, loại trùng theo id hoặc cặp senderType/clientMessageId
+ * và sắp xếp tăng dần theo thứ tự serverSequence.
+ */
 function mergeSortedMessages(
   incoming: readonly MobileConversationMessage[],
 ): MobileConversationMessage[] {
@@ -29,6 +35,10 @@ function mergeSortedMessages(
   return [...byKey.values()].sort((a, b) => a.serverSequence - b.serverSequence);
 }
 
+/**
+ * Hook quản lý chi tiết một luồng hội thoại: tải lịch sử phân trang, tự động polling,
+ * lưu bản nháp theo từng hội thoại và cung cấp các thao tác gửi tin, hỏi AI, chuyển hỗ trợ, đóng luồng.
+ */
 export function useConversationThread(conversationId: string | undefined) {
   const [conversation, setConversation] = useState<MobileConversation | null>(null);
   const [messages, setMessages] = useState<MobileConversationMessage[]>([]);
@@ -44,6 +54,7 @@ export function useConversationThread(conversationId: string | undefined) {
   const [syncWarning, setSyncWarning] = useState<string | null>(null);
 
   const isFocused = useSafeIsFocused();
+  // Bộ đếm generation và thứ tự load để bỏ qua kết quả cũ khi đổi conversationId hoặc response về không đúng thứ tự.
   const requestGenerationRef = useRef(0);
   const nextLoadRef = useRef(0);
   const appliedLoadRef = useRef(0);
@@ -78,6 +89,7 @@ export function useConversationThread(conversationId: string | undefined) {
         ]);
         if (gen !== requestGenerationRef.current) return;
         if (load <= appliedLoadRef.current) {
+          // Response đến trễ hơn lần load đã áp dụng: chỉ trộn thêm tin nhắn để không ghi đè trạng thái mới hơn.
           setMessages((current) => mergeSortedMessages([...page.items, ...current]));
           return;
         }
@@ -100,6 +112,7 @@ export function useConversationThread(conversationId: string | undefined) {
         if (loadedGenerationRef.current !== gen) {
           setError('Không thể tải nội dung hội thoại.');
         } else {
+          // Đã có dữ liệu ban đầu nên chỉ cảnh báo mất đồng bộ nhẹ thay vì chặn toàn màn hình.
           setSyncWarning('Mất kết nối tạm thời — đang tự động kết nối lại.');
         }
       } finally {
@@ -133,6 +146,7 @@ export function useConversationThread(conversationId: string | undefined) {
   }, [conversationId, loadThread]);
 
   useEffect(() => {
+    // Dừng polling khi không focus hoặc hội thoại đã đóng để tiết kiệm tài nguyên và tránh gọi API thừa.
     if (!conversationId || !isFocused || conversation?.status === 'CLOSED') {
       return undefined;
     }
@@ -180,6 +194,7 @@ export function useConversationThread(conversationId: string | undefined) {
     }
     const gen = requestGenerationRef.current;
     const prevOutgoing = outgoingIdsRef.current[target.id];
+    // Giữ nguyên clientMessageId khi gửi lại đúng nội dung vừa lỗi để backend khử trùng (idempotency).
     const clientMessageId =
       prevOutgoing?.body === content ? prevOutgoing.id : Crypto.randomUUID();
     outgoingIdsRef.current[target.id] = { body: content, id: clientMessageId };
@@ -219,6 +234,7 @@ export function useConversationThread(conversationId: string | undefined) {
       }
       const gen = requestGenerationRef.current;
       const prevOutgoing = outgoingIdsRef.current[target.id];
+      // Tái sử dụng clientMessageId nếu hỏi lại cùng câu hỏi bị lỗi để tránh tạo yêu cầu AI trùng lặp.
       const clientMessageId =
         prevOutgoing?.body === question ? prevOutgoing.id : Crypto.randomUUID();
       outgoingIdsRef.current[target.id] = { body: question, id: clientMessageId };

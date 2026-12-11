@@ -1,3 +1,7 @@
+/**
+ * Màn hình so sánh gói trong tầng presentation: cho phép chọn từ 2 đến 4 gói bản quyền
+ * để đối chiếu giá, giới hạn thiết bị, thời hạn, quyền lợi và chọn gói để mua.
+ */
 import { useMemo, useState } from 'react';
 import { Pressable, StyleSheet, TextInput, View } from 'react-native';
 
@@ -30,6 +34,7 @@ export interface ComparePlansScreenProps {
   readonly onSelectPlanForPurchase: (productId: string, planId: string) => void;
 }
 
+/** Chuyển đổi giá trị tiêu chí so sánh (tiền VND, số tháng, số thiết bị, boolean hoặc map quyền lợi) sang chuỗi hiển thị. */
 function formatDimensionValue(key: string, value: unknown): string {
   if (key === 'priceVnd' && typeof value === 'number') return formatVnd(value);
   if (key === 'durationMonths' && typeof value === 'number') return `${value} tháng`;
@@ -48,12 +53,17 @@ function formatDimensionValue(key: string, value: unknown): string {
   return '—';
 }
 
+/**
+ * Điều phối bộ chọn gói (tìm kiếm, chọn/bỏ chọn tối đa 4 gói) và bảng kết quả so sánh từ API,
+ * gọi `onSelectPlanForPurchase` khi người dùng quyết định chọn một gói.
+ */
 export function ComparePlansScreen({
   initialIds = [],
   onBack,
   onSelectPlanForPurchase,
 }: ComparePlansScreenProps) {
   const [selectedIds, setSelectedIds] = useState<string[]>(() =>
+    // Loại bỏ ID trùng/rỗng và giới hạn tối đa 4 gói theo quy định so sánh.
     [...new Set(initialIds.filter(Boolean))].slice(0, 4),
   );
   const [selectorOpen, setSelectorOpen] = useState(selectedIds.length < 2);
@@ -112,6 +122,7 @@ export function ComparePlansScreen({
 
   const sortedDimensions = useMemo(() => {
     if (!comparison) return [];
+    // Đưa các tiêu chí cốt lõi lên đầu theo DIMENSION_ORDER; tiêu chí mở rộng xếp cuối.
     return [...comparison.dimensions].sort((a, b) => {
       const idxA = DIMENSION_ORDER.indexOf(a.key);
       const idxB = DIMENSION_ORDER.indexOf(b.key);

@@ -1,4 +1,6 @@
+// Xác định mốc hết hạn mới trong luồng gia hạn license.
 /** Renewal preserves unused time and never bills for an already elapsed period. */
+/** Tính hạn mới từ mốc còn hiệu lực hoặc thời điểm được dùng làm cơ sở gia hạn. */
 export function renewalExpiry(currentExpiry: Date, verifiedPaidAt: Date, months: number): Date {
   const result = new Date(Math.max(currentExpiry.getTime(), verifiedPaidAt.getTime()));
   if (!Number.isFinite(result.getTime()) || !Number.isSafeInteger(months) || months <= 0) {

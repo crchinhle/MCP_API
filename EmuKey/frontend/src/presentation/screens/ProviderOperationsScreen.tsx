@@ -1,3 +1,6 @@
+/**
+ * Màn hình thanh toán và đối soát cho nhà cung cấp và quản trị hệ thống (tầng presentation).
+ */
 import { Button } from 'antd';
 import { ProviderDeliveryPanel } from '../components/ProviderDeliveryPanel';
 import { useState } from 'react';
@@ -10,10 +13,14 @@ import { PaymentHistorySection } from '../components/PaymentHistorySection';
 
 export { paymentClassificationLabels, paymentClassificationTone } from '../components/WorkspacePrimitives';
 
+/**
+ * Hiển thị lịch sử thanh toán; với SYSTEM_ADMIN sẽ hiển thị thêm bảng rà soát giao dịch cần xử lý và bàn giao bản quyền.
+ */
 export function ProviderOperationsScreen() {
   const isSystem = useAuth().user?.role === 'SYSTEM_ADMIN';
   const [showDeliveries, setShowDeliveries] = useState(false);
   const [searchParams] = useSearchParams();
+  // Chuyển hướng các liên kết cũ có ?tab=integration hoặc ?view=integration sang route /provider/integration mới.
   if (searchParams.get('tab') === 'integration' || searchParams.get('view') === 'integration') {
     return <Navigate replace to="/provider/integration" />;
   }

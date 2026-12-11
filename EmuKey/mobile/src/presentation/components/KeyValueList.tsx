@@ -1,3 +1,5 @@
+// Component trình bày danh sách cặp nhãn – giá trị trong tầng presentation,
+// hỗ trợ nền tối (`inverse`) và kiểu chữ monospace cho mã kỹ thuật.
 import { StyleSheet, View } from 'react-native';
 
 import { colors, sizes, spacing } from '../theme/tokens';
@@ -14,6 +16,10 @@ export interface KeyValueListProps {
   readonly inverse?: boolean;
 }
 
+/**
+ * Render các dòng nhãn – giá trị ngăn cách bằng đường kẻ từ dòng thứ hai trở đi;
+ * bật `selectable` trên phần giá trị để người dùng bôi đen sao chép mã đơn hoặc key.
+ */
 export function KeyValueList({ rows, inverse = false }: KeyValueListProps) {
   if (!rows.length) return null;
 

@@ -1,3 +1,4 @@
+// Đọc và tạo cursor để phân trang qua các endpoint HTTP.
 import { applyDecorators, BadRequestException } from '@nestjs/common';
 import { ApiOkResponse, ApiQuery, type ApiResponseNoStatusOptions } from '@nestjs/swagger';
 import { isUUID } from 'class-validator';
@@ -19,6 +20,7 @@ function invalidPagination(): BadRequestException {
   return new BadRequestException({ code: 'INVALID_PAGINATION' });
 }
 
+/** Trích xuất khóa thời gian giữ nguyên độ chính xác trong cursor. */
 export function cursorTimestampKey({ k }: DecodedCursor): string {
   if (typeof k !== 'string' || k.length !== 27 ||
       !/^(?!0000)\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/.test(k)) {
@@ -34,6 +36,7 @@ export function cursorTimestampKey({ k }: DecodedCursor): string {
   return k;
 }
 
+/** Trích xuất khóa số nguyên để tiếp tục truy vấn trang. */
 export function cursorIntegerKey({ k }: DecodedCursor): number {
   if (typeof k !== 'number' || !Number.isSafeInteger(k) || k < 0) throw invalidPagination();
   return k;
@@ -47,6 +50,7 @@ function isDecodedCursor(value: unknown): value is DecodedCursor {
   return isUUID(id, 'loose') && (typeof k === 'string' || (typeof k === 'number' && Number.isFinite(k)));
 }
 
+/** Kiểm tra tham số phân trang nhận từ request. */
 export function parsePagination(query: { limit?: unknown; cursor?: unknown }): Pagination {
   const { limit, cursor } = query;
   if (limit === undefined && cursor === undefined) {
@@ -60,12 +64,14 @@ export function parsePagination(query: { limit?: unknown; cursor?: unknown }): P
   return { mode: 'page', limit: pageLimit, cursor: cursor === undefined ? null : decodeCursor(cursor) };
 }
 
+/** Biểu diễn vị trí tiếp tục dưới dạng có thể truyền qua URL. */
 export function encodeCursor(cursor: DecodedCursor): string {
   if (!isDecodedCursor(cursor)) throw invalidPagination();
   const { k, id } = cursor;
   return Buffer.from(JSON.stringify({ k, id })).toString('base64url');
 }
 
+/** Giải mã cursor và từ chối dữ liệu sai định dạng. */
 export function decodeCursor(cursor: unknown): DecodedCursor {
   if (typeof cursor !== 'string' || !/^[A-Za-z0-9_-]+$/.test(cursor)) throw invalidPagination();
   const bytes = Buffer.from(cursor, 'base64url');
@@ -82,6 +88,7 @@ export function decodeCursor(cursor: unknown): DecodedCursor {
   return { k, id };
 }
 
+/** Tạo kết quả trang và cursor tiếp theo từ tập bản ghi đã lấy. */
 export function paginate<T>(
   rows: T[],
   limit: number,
@@ -93,10 +100,12 @@ export function paginate<T>(
   return { items, nextCursor: encodeCursor(keyOf(items[items.length - 1]!)) };
 }
 
+/** Công bố vị trí trang tiếp theo qua header khi có kết quả. */
 export function setNextCursorHeader(reply: Pick<Response, 'setHeader'>, nextCursor: string | null | undefined): void {
   if (nextCursor !== null && nextCursor !== undefined) reply.setHeader(nextCursorHeader, nextCursor);
 }
 
+/** Khai báo metadata OpenAPI cho endpoint dùng cursor. */
 export function ApiCursorPagination(response: ApiResponseNoStatusOptions = {}) {
   return applyDecorators(
     ApiQuery({ name: 'limit', required: false, schema: { type: 'integer', minimum: 1, maximum: 100 } }),

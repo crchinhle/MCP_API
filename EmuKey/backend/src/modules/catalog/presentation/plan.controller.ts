@@ -1,3 +1,4 @@
+// Cung cấp API quản lý gói và so sánh các gói công khai.
 import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Post, Put, Query, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiConflictResponse, ApiCreatedResponse, ApiForbiddenResponse, ApiNotFoundResponse, ApiOkResponse, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
 
@@ -14,6 +15,7 @@ import {
 } from './catalog.dto.js';
 import { ComparePlansQuery } from '../application/compare-plans.query.js';
 
+/** Cung cấp API quản lý gói và so sánh các gói công khai. */
 @ApiTags('catalog')
 @Controller('plans')
 export class PlanController {
@@ -22,6 +24,7 @@ export class PlanController {
     private readonly comparePlans: ComparePlansQuery,
   ) {}
 
+  /** Trả dữ liệu so sánh cho các gói công khai được chọn. */
   @Get('compare')
   @ApiOperation({ summary: 'Compare two to four published plans' })
   @ApiOkResponse({ type: ComparePlansResponseDto })
@@ -30,6 +33,7 @@ export class PlanController {
     return this.comparePlans.execute(ids);
   }
 
+  /** Liệt kê gói theo phạm vi quản trị và bộ lọc sản phẩm. */
   @Get()
   @UseGuards(AuthGuard, RolesGuard)
   @Roles('PROVIDER_ADMIN')
@@ -41,6 +45,7 @@ export class PlanController {
     return this.service.listPlans(actor, productId);
   }
 
+  /** Đọc chi tiết gói theo quyền quản trị. */
   @Get(':id')
   @UseGuards(AuthGuard, RolesGuard)
   @Roles('PROVIDER_ADMIN')
@@ -52,6 +57,7 @@ export class PlanController {
     return this.service.findPlan(actor, id);
   }
 
+  /** Tạo gói cho sản phẩm được phép quản lý. */
   @Post()
   @UseGuards(AuthGuard, RolesGuard)
   @Roles('PROVIDER_ADMIN')
@@ -63,6 +69,7 @@ export class PlanController {
     return this.service.createPlan(actor, dto);
   }
 
+  /** Cập nhật cấu hình gói được phép quản lý. */
   @Put(':id')
   @UseGuards(AuthGuard, RolesGuard)
   @Roles('PROVIDER_ADMIN')
@@ -74,6 +81,7 @@ export class PlanController {
     return this.service.updatePlan(actor, id, dto);
   }
 
+  /** Yêu cầu xóa gói theo quyền quản trị. */
   @Delete(':id')
   @UseGuards(AuthGuard, RolesGuard)
   @Roles('PROVIDER_ADMIN')
@@ -85,6 +93,7 @@ export class PlanController {
     return this.service.deletePlan(actor, id);
   }
 
+  /** Công bố gói để đưa vào danh mục. */
   @Post(':id/publish')
   @UseGuards(AuthGuard, RolesGuard)
   @Roles('PROVIDER_ADMIN')
@@ -96,6 +105,7 @@ export class PlanController {
     return this.service.publishPlan(actor, id);
   }
 
+  /** Chuyển gói sang trạng thái lưu trữ. */
   @Post(':id/archive')
   @UseGuards(AuthGuard, RolesGuard)
   @Roles('PROVIDER_ADMIN')

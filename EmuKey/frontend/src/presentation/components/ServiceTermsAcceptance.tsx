@@ -1,3 +1,7 @@
+/**
+ * Khối hiển thị nội dung điều khoản dịch vụ theo đúng phiên bản gắn với đơn hàng và checkbox chấp thuận
+ * trong tầng presentation.
+ */
 import { FileTextOutlined } from '@ant-design/icons';
 import { Alert, Button, Checkbox, Spin } from 'antd';
 import { useId, type ReactNode, type RefObject } from 'react';
@@ -22,6 +26,10 @@ export interface ServiceTermsAcceptanceProps {
   readonly footer?: ReactNode;
 }
 
+/**
+ * Hiển thị trạng thái tải/lỗi/nội dung điều khoản dịch vụ, mã hash đối chiếu và ô xác nhận đồng ý.
+ * Khi `alreadyAccepted` là true, thay thế checkbox bằng thông báo đã chấp thuận.
+ */
 export function ServiceTermsAcceptance({
   terms,
   accepted,

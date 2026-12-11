@@ -1,3 +1,4 @@
+// Mã hóa bí mật license và thông tin xác thực dùng trong luồng handoff.
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 
 export interface EncryptedLicenseSecret {
@@ -8,6 +9,7 @@ export interface EncryptedLicenseSecret {
 }
 
 /** Shared authenticated envelope for persisted keys and server credentials. */
+/** Đóng gói mã hóa có xác thực cho dữ liệu bí mật lưu bền vững. */
 export class LicenseSecretCodec {
   private readonly key: Buffer;
   constructor(
@@ -18,6 +20,7 @@ export class LicenseSecretCodec {
       throw new Error('Invalid license storage encryption key');
     this.key = Buffer.from(hexKey, 'hex');
   }
+  /** Mã hóa bí mật cùng ngữ cảnh xác thực để có thể lưu trữ. */
   encrypt(secret: string, context: string): EncryptedLicenseSecret {
     const iv = randomBytes(12);
     const cipher = createCipheriv('aes-256-gcm', this.key, iv);
@@ -33,6 +36,7 @@ export class LicenseSecretCodec {
       keyId: this.keyId,
     };
   }
+  /** Xác thực ngữ cảnh trước khi trả bí mật đã giải mã. */
   decrypt(secret: EncryptedLicenseSecret, context: string): string {
     if (secret.keyId !== this.keyId)
       throw new Error('Unknown license encryption key ID');

@@ -1,3 +1,4 @@
+// Domain component hiển thị danh sách nguồn trích dẫn tri thức và modal xem chi tiết đoạn trích trong tầng presentation.
 import { useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -15,6 +16,10 @@ export interface KnowledgeCitationsProps {
   readonly onOpenDocument?: (documentId: string) => void;
 }
 
+/**
+ * Liệt kê các `CitationDetailDto` của câu trả lời trợ lý, cho phép tải nội dung chi tiết từng chunk
+ * qua `getKnowledgeChunk` để xem trong bottom sheet hoặc điều hướng mở toàn bộ tài liệu.
+ */
 export function KnowledgeCitations({
   citations,
   onOpenDocument,
@@ -38,6 +43,7 @@ export function KnowledgeCitations({
     );
   }
 
+  // Khóa bằng pendingId để tránh gọi đồng thời nhiều chunk gây ghi đè kết quả không đúng thứ tự.
   const openChunk = async (source: CitationDetailDto) => {
     if (pendingId) return;
     setPendingId(source.chunkId);

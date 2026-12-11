@@ -1,3 +1,4 @@
+// Domain component hiển thị tiến độ xử lý/cấp phát đơn hàng dạng timeline dọc trong tầng presentation.
 import { StyleSheet, View } from 'react-native';
 
 import { colors, sizes, spacing, toneColors, type SemanticTone } from '../theme/tokens';
@@ -14,6 +15,10 @@ export interface FulfillmentProgressProps {
   readonly steps: readonly FulfillmentStep[];
 }
 
+/**
+ * Render danh sách các bước `FulfillmentStep` nối nhau bằng đường ray dọc,
+ * mỗi bước gồm chấm màu và `StatusBadge` theo `tone`; trả về `null` khi không có bước nào.
+ */
 export function FulfillmentProgress({ steps }: FulfillmentProgressProps) {
   if (!steps.length) return null;
 

@@ -1,3 +1,6 @@
+/**
+ * Tầng presentation: hộp nhập, kiểm tra và hiển thị chi tiết giảm giá của mã khuyến mãi trước khi tạo đơn hàng.
+ */
 import { CloseOutlined, TagOutlined } from '@ant-design/icons';
 import { Button, Input } from 'antd';
 import { useEffect, useId, useState } from 'react';
@@ -20,6 +23,10 @@ export interface PromotionCodeBoxProps {
   readonly onQuoteChange: (quote: PromotionQuoteResult | null) => void;
 }
 
+/**
+ * Cho phép người mua nhập mã khuyến mãi, gọi API báo giá (`useQuotePromotion`) theo gói/số thiết bị/thời hạn
+ * và thông báo kết quả về component cha qua `onQuoteChange`.
+ */
 export function PromotionCodeBox({
   planId,
   targetLicenseId,
@@ -41,6 +48,7 @@ export function PromotionCodeBox({
     }
   }, [appliedQuote]);
 
+  // Chuẩn hóa mã sang chữ hoa, gọi báo giá từ backend và xóa appliedQuote nếu mã không hợp lệ hoặc báo giá lỗi.
   const handleApply = async () => {
     const normalized = codeInput.trim().toUpperCase();
     if (!normalized) {

@@ -1,3 +1,4 @@
+// Đăng ký các tác vụ nền cho chỉ mục AI và lease hỗ trợ.
 import { Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Pool } from 'pg';
@@ -6,6 +7,7 @@ import { CatalogAiRepository } from './infrastructure/catalog-ai.repository.js';
 import { GeminiEmbeddingGateway } from './infrastructure/gemini-embedding.gateway.js';
 import { AiCatalogIndexer } from './worker/ai-catalog-indexer.js';
 
+/** Đăng ký các tác vụ nền cho chỉ mục AI và lease hỗ trợ. */
 @Module({
   providers: [
     {

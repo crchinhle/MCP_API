@@ -1,4 +1,9 @@
-﻿import {
+﻿/**
+ * Tầng presentation: Widget trợ lý AI nổi ở góc màn hình.
+ * Hỗ trợ hai chế độ: khách vãng lai (lưu phiên tạm trong `sessionStorage`) và khách hàng đã đăng nhập
+ * (lưu hội thoại trên server, tải lịch sử phân trang và cho phép chuyển tiếp sang nhân viên hỗ trợ).
+ */
+import {
   CloseOutlined,
   CustomerServiceOutlined,
   PlusOutlined,
@@ -27,6 +32,7 @@ import { KnowledgeCitations } from './KnowledgeCitations';
 import './AiAssistant.css';
 
 const panelId = 'emukey-ai-assistant-panel';
+// Định dạng UUID dùng để xác thực `sessionId` của khách vãng lai trước khi khôi phục hoặc lưu.
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 type ChatMessage = Pick<
   MessageDto,
@@ -51,6 +57,7 @@ function store(key: string, value?: string) {
     /* Chat remains usable when browser storage is disabled. */
   }
 }
+// Khôi phục phiên chat của khách vãng lai từ `sessionStorage`, chỉ giữ tối đa 40 tin nhắn gần nhất.
 function restoreGuest(key: string): GuestSession {
   try {
     const saved = JSON.parse(readStorage(key) ?? 'null') as GuestSession | null;
@@ -70,6 +77,10 @@ function restoreGuest(key: string): GuestSession {
   return { messages: [] };
 }
 
+/**
+ * Kiểm tra một tin nhắn cục bộ (optimistic) đã xuất hiện trong lịch sử trả về từ server hay chưa,
+ * tránh hiển thị trùng lặp khi gộp `serverMessages` với `localMessages`.
+ */
 function isPersisted(message: ChatMessage, history: MessageDto[]) {
   if (
     history.some(
@@ -95,6 +106,9 @@ function isPersisted(message: ChatMessage, history: MessageDto[]) {
   return false;
 }
 
+/**
+ * Hiển thị danh sách nút liên kết nguồn sản phẩm đã loại bỏ trùng theo `productCode`.
+ */
 function CatalogSources({ sources }: { sources: CatalogSource[] }) {
   const unique = sources.filter(
     (source, index) =>
@@ -115,6 +129,9 @@ function CatalogSources({ sources }: { sources: CatalogSource[] }) {
   ) : null;
 }
 
+/**
+ * Render một bong bóng tin nhắn (hệ thống, khách hàng, trợ lý AI hoặc hỗ trợ) kèm nguồn tham khảo nếu là AI.
+ */
 function MessageBubble({ message }: { message: ChatMessage }) {
   const ai = message.senderType === 'AI';
   if (message.senderType === 'SYSTEM') return <article className="emu-ai-system"><small>Thông báo hệ thống</small><p>{message.content}</p>{message.createdAt ? <time dateTime={message.createdAt}>{new Date(message.createdAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}</time> : null}</article>;
@@ -150,6 +167,10 @@ function MessageBubble({ message }: { message: ChatMessage }) {
   );
 }
 
+/**
+ * Component bọc ngoài widget trợ lý AI; đổi `key` theo `user.id` và `user.role`
+ * để tự động reset toàn bộ state hội thoại khi người dùng đăng nhập, đăng xuất hoặc đổi tài khoản.
+ */
 export function AiAssistantLauncher() {
   const auth = useOptionalAuth();
   return (
@@ -159,6 +180,10 @@ export function AiAssistantLauncher() {
   );
 }
 
+/**
+ * Phiên làm việc chính của hộp thoại trợ lý AI: quản lý gửi câu hỏi, retry khi lỗi,
+ * tải thêm tin nhắn cũ mà không giật cuộn và bàn giao hội thoại sang nhân viên hỗ trợ.
+ */
 function AssistantSession() {
   const auth = useOptionalAuth();
   const customer = auth?.user?.role === 'CUSTOMER';
@@ -220,6 +245,7 @@ function AssistantSession() {
   const lastAi = [...messages]
     .reverse()
     .find((message) => message.senderType === 'AI');
+  // Khi đã có tin nhắn AI với outcome cần hỗ trợ thêm, hiển thị nút chuyển sang nhân viên hỗ trợ.
   const canSupport =
     lastAi?.outcome &&
     ['SUPPORT_REQUIRED', 'NO_SOURCES', 'PROVIDER_UNAVAILABLE'].includes(
@@ -237,6 +263,7 @@ function AssistantSession() {
   }, [open, busy]);
   const firstMessageId = messages[0]?.id;
   const lastMessageId = messages.at(-1)?.id;
+  // Giữ nguyên vị trí cuộn hiện tại khi prepend các trang tin nhắn cũ hơn vào đầu danh sách.
   useLayoutEffect(() => {
     const anchor = prependAnchor.current;
     if (!anchor || !messageArea.current) return;
@@ -248,6 +275,7 @@ function AssistantSession() {
       prependAnchor.current = null;
     }
   }, [firstMessageId, messages.length, history.isFetchingNextPage]);
+  // Tự động cuộn xuống cuối khi có tin nhắn mới, đang xử lý hoặc vừa mở hộp thoại (trừ lúc đang tải tin cũ).
   useEffect(() => {
     const area = messageArea.current;
     if (!area) return;
@@ -258,6 +286,7 @@ function AssistantSession() {
       previousLastId.current = lastMessageId;
     }
   }, [lastMessageId, busy, open]);
+  // Đồng bộ chiều cao panel với `visualViewport` để bàn phím ảo trên di động không che mất khung nhập liệu.
   useEffect(() => {
     if (!open || !window.visualViewport) return;
     const viewport = window.visualViewport;
@@ -282,6 +311,7 @@ function AssistantSession() {
     setOpen(false);
     launcher.current?.focus();
   };
+  // Bắt đầu hội thoại mới: xóa phiên đã lưu trong sessionStorage và reset toàn bộ trạng thái cục bộ.
   const newChat = () => {
     if (lock.current) return;
     store(customer ? conversationKey : guestKey);
@@ -295,6 +325,7 @@ function AssistantSession() {
     setQuestion('');
     input.current?.focus();
   };
+  // Gửi câu hỏi tới AI (tạo hội thoại mới nếu là khách hàng chưa có conversationId); tái sử dụng `clientMessageId` khi retry để đảm bảo idempotent.
   const submit = async (retry?: FailedIntent) => {
     const text = (retry?.question ?? question).trim();
     if (
@@ -463,6 +494,7 @@ function AssistantSession() {
       }
     }
   };
+  // Gọi API yêu cầu nhân viên hỗ trợ tiếp quản hội thoại hiện tại của khách hàng.
   const requestSupport = async () => {
     if (!conversationId || !canSupport || handed || lock.current) return;
     lock.current = true;
@@ -680,6 +712,7 @@ function AssistantSession() {
                   onCompositionEnd={() => {
                     composing.current = false;
                   }}
+                  // Bỏ qua phím Enter khi đang gõ tổ hợp bộ gõ tiếng Việt/IME (`composing` hoặc `keyCode === 229`).
                   onKeyDown={(event) => {
                     if (
                       event.key === 'Enter' &&

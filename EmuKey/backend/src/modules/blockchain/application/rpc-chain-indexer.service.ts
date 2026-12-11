@@ -1,3 +1,4 @@
+// Quét log theo registry, theo dõi checkpoint và kiểm tra block khi có receipt hoặc reorg.
 import { isHash, type Hex } from 'viem';
 import { chainRpcDeadline, findChainRpcError } from '../../../platform/blockchain/viem-rpc-transport.js';
 import type {
@@ -27,15 +28,18 @@ export interface ChainRpcIndexerPort {
 }
 
 export interface RegistryChainIndexer extends ChainRpcIndexerPort {
+  /** Tìm và đối chiếu event blockchain liên quan đến lệnh đích. */
   indexCommand(commandId: string, transactionHash: string, receipt?: ChainReceipt): Promise<void>;
   latestBlock(): Promise<number>;
   pollReceiptBlocks(latestBlock?: number): Promise<number>;
 }
 
 export interface ReconciliationIndexer extends ChainRpcIndexerPort {
+  /** Thiết lập dữ liệu checkpoint cho các registry đã đăng ký. */
   initialize?(): Promise<void>;
   latestBlock(): Promise<number>;
   pollReceiptBlocks(latestBlock?: number): Promise<number>;
+  /** Tìm indexer ứng với thông tin định danh registry. */
   registry(owner: CheckpointOwner): Promise<RegistryChainIndexer | undefined>;
 }
 
@@ -44,6 +48,7 @@ export interface RegistryIndexerRegistration {
   indexer: RegistryChainIndexer;
 }
 
+/** Điều phối nhiều indexer theo registry và chia phạm vi công việc. */
 export class CompositeChainRpcIndexer implements ReconciliationIndexer {
   private readonly indexers = new Map<string, RegistryIndexerRegistration>();
   private nextDiscoveryAt = 0;
@@ -60,14 +65,18 @@ export class CompositeChainRpcIndexer implements ReconciliationIndexer {
     for (const entry of configured) this.indexers.set(this.key(entry.owner), entry);
   }
 
+  /** Đọc thời gian canonical từ indexer được chọn. */
   canonicalTime(): Promise<Date> { return this.configured[0].indexer.canonicalTime(); }
 
+  /** Đọc chiều cao block mới nhất qua indexer. */
   latestBlock(): Promise<number> { return this.configured[0].indexer.latestBlock(); }
 
+  /** Thiết lập dữ liệu checkpoint cho các registry đã đăng ký. */
   async initialize(): Promise<void> {
     await this.discoverRegistries();
   }
 
+  /** Tìm indexer ứng với thông tin định danh registry. */
   async registry(owner: CheckpointOwner): Promise<RegistryChainIndexer | undefined> {
     const key = this.key(owner);
     if (!this.indexers.has(key)) await this.discoverRegistries();
@@ -88,6 +97,7 @@ export class CompositeChainRpcIndexer implements ReconciliationIndexer {
     });
   }
 
+  /** Phân phối vòng quét log qua các registry đã đăng ký. */
   async poll(workerId: string): Promise<number | null> {
     if (this.discoveryInFlight || performance.now() >= this.nextDiscoveryAt) await this.discoverRegistries();
     // Give every registry a chance to progress even when another RPC scan fails.
@@ -101,6 +111,7 @@ export class CompositeChainRpcIndexer implements ReconciliationIndexer {
     return count;
   }
 
+  /** Quét các block chứa receipt đang chờ theo registry. */
   async pollReceiptBlocks(latestBlock?: number): Promise<number> {
     if (!this.receiptWork) return 0;
     const deadline = chainRpcDeadline.getStore();
@@ -201,6 +212,7 @@ function identity(transactionHash: string, logIndex: number): string {
   return `${transactionHash.toLowerCase()}:${logIndex}`;
 }
 
+/** Đối chiếu log và block hash cho một registry trước khi cập nhật kho sự kiện. */
 export class RpcChainIndexerService implements RegistryChainIndexer {
   private lastCompletedBlock: number | undefined;
   private readonly receiptCursor: { afterBlock?: number } = {};
@@ -230,8 +242,10 @@ export class RpcChainIndexerService implements RegistryChainIndexer {
     this.batchSize = Math.min(options.batchSize, options.maxBatchSize ?? options.batchSize);
   }
 
+  /** Đọc chiều cao chain qua nguồn RPC của registry. */
   latestBlock(): Promise<number> { return this.rpc.latestBlock(); }
 
+  /** Tìm và đối chiếu event blockchain liên quan đến lệnh đích. */
   async indexCommand(commandId: string, transactionHash: string, receipt?: ChainReceipt): Promise<void> {
     const [latestBlock, observedBlocks] = await Promise.all([
       this.rpc.latestBlock(),
@@ -263,6 +277,7 @@ export class RpcChainIndexerService implements RegistryChainIndexer {
     for (const log of logs) await this.ingest(log, latestBlock);
   }
 
+  /** Đọc mốc thời gian từ block đạt điều kiện xác nhận. */
   async canonicalTime(): Promise<Date> {
     const finalizedBlock = this.finalizedBlock(await this.rpc.latestBlock());
     if (finalizedBlock < this.options.deploymentBlock) {
@@ -271,6 +286,7 @@ export class RpcChainIndexerService implements RegistryChainIndexer {
     return this.rpc.blockTimestamp(finalizedBlock);
   }
 
+  /** Giữ phạm vi checkpoint và quét log để cập nhật tiến độ. */
   async poll(workerId: string): Promise<number | null> {
     const deadline = chainRpcDeadline.getStore();
     deadline?.throwIfAborted();
@@ -300,6 +316,7 @@ export class RpcChainIndexerService implements RegistryChainIndexer {
     return checkpointEvents === null && receiptEvents === 0 ? null : (checkpointEvents ?? 0) + receiptEvents;
   }
 
+  /** Ưu tiên kiểm tra các block có receipt chưa khớp event. */
   async pollReceiptBlocks(head?: number): Promise<number> {
     const latestBlock = head ?? await this.rpc.latestBlock();
     const finalizedHead = this.finalizedBlock(latestBlock);
@@ -408,6 +425,7 @@ export class RpcChainIndexerService implements RegistryChainIndexer {
     } catch (error) {
       if (deadline && (deadline.aborted || findChainRpcError(error)?.failure.reason === 'timeout')) {
         const attempted = toBlock - fromBlock + 1;
+        // Giảm kích thước quét sau timeout để lần retry có thể lưu tiến độ qua vùng log dày.
         this.checkpointChunkSize = Math.max(1, Math.floor(attempted / 2));
         this.batchSize = Math.max(overlap + 1, Math.floor(claimSize / 2));
       }

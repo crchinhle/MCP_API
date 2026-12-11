@@ -1,3 +1,7 @@
+/**
+ * Màn hình quản lý bản quyền của khách hàng (tầng presentation).
+ * Gom các khu vực thao tác: mã bản quyền & khôi phục key, thiết bị, gia hạn và hỗ trợ.
+ */
 import { Button } from 'antd';
 import { useEffect, useState } from 'react';
 import { Navigate, useLocation, useNavigate, useOutletContext, useSearchParams } from 'react-router-dom';
@@ -21,6 +25,10 @@ const groups = [
   ['ho-tro', 'Hỗ trợ'],
 ] as const;
 
+/**
+ * Nội dung quản lý chi tiết cho một bản quyền đã tải xong, kèm thanh điều hướng theo mục (`#ma`, `#thiet-bi`, `#gia-han`, `#ho-tro`).
+ * Tác dụng phụ: cuộn/focus theo hash URL, theo dõi mục hiển thị bằng `IntersectionObserver` và chuyển hướng luồng khôi phục key từ email.
+ */
 function ManageLicense({
   license,
   licenses,
@@ -36,6 +44,7 @@ function ManageLicense({
     ? searchParams.get('recoveryCommand') || undefined
     : undefined;
 
+  // Cuộn tới đúng mục khi URL có hash hợp lệ và chuyển focus để hỗ trợ truy cập bàn phím.
   useEffect(() => {
     const id = location.hash.slice(1);
     if (!groups.some(([group]) => group === id)) return;
@@ -45,6 +54,7 @@ function ManageLicense({
     setActiveGroup(id);
   }, [location.hash, location.key]);
 
+  // Dùng `IntersectionObserver` để tự động tô sáng mục tương ứng trên thanh điều hướng khi người dùng cuộn trang.
   useEffect(() => {
     if (typeof IntersectionObserver === 'undefined') return;
     const observer = new IntersectionObserver((entries) => {
@@ -58,6 +68,7 @@ function ManageLicense({
     return () => observer.disconnect();
   }, []);
 
+  // Nếu phiên xác minh email đã tạo sẵn `recoveryCommandId` cho bản quyền này thì chuyển ngay sang URL theo dõi tiến trình khôi phục.
   const { actionToken, resolution, clearPendingAction } = useOutletContext<BuyerLicenseEmailContext>();
   const action = resolution.data;
   const emailRecovery = action?.action === 'KEY_RECOVERY' && action.licenseId === license.id ? action : undefined;
@@ -65,6 +76,7 @@ function ManageLicense({
     return <Navigate replace to={licenseRecoveryPath(license.id, emailRecovery.recoveryCommandId)} />;
   }
 
+  /** Xóa token email tạm và chuyển URL sang trạng thái theo dõi lệnh khôi phục key sau khi backend tiếp nhận. */
   function openRecoveryCommand(licenseId: string, commandId: string) {
     clearPendingAction();
     void navigate(licenseRecoveryPath(licenseId, commandId), { replace: true });
@@ -126,6 +138,9 @@ function ManageLicense({
   );
 }
 
+/**
+ * Wrapper màn hình quản lý bản quyền: tải dữ liệu qua `BuyerLicenseDetail` và gắn `key={license.id}` để reset state khi đổi bản quyền.
+ */
 export function BuyerLicenseManageScreen() {
   return (
     <BuyerLicenseDetail>

@@ -1,3 +1,7 @@
+/**
+ * Màn hình cấu hình gói mua (chọn gói, số thiết bị tối đa và thời hạn) trong tầng presentation.
+ * Hỗ trợ cả luồng lưu nháp vào giỏ hàng và luồng chuyển thẳng sang xác nhận đơn hàng.
+ */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, TextInput, View } from 'react-native';
 
@@ -41,6 +45,10 @@ export interface PurchaseConfigurationScreenProps {
   }) => void;
 }
 
+/**
+ * Cho phép người dùng chọn gói bản quyền và tùy chỉnh số thiết bị, thời hạn sử dụng.
+ * Tải thông tin sản phẩm từ catalog, kiểm tra hợp lệ cấu hình rồi lưu draft giỏ hàng hoặc chuyển sang màn hình xem lại đơn.
+ */
 export function PurchaseConfigurationScreen({
   productId,
   initialPlanId,
@@ -73,6 +81,7 @@ export function PurchaseConfigurationScreen({
     [product, selectedPlanId],
   );
 
+  // Chỉ điền giá trị mặc định của gói một lần duy nhất sau khi tải xong để không ghi đè dữ liệu người dùng đang sửa.
   useEffect(() => {
     if (!selectedPlan || defaultsAppliedRef.current) return;
     defaultsAppliedRef.current = true;
@@ -106,6 +115,7 @@ export function PurchaseConfigurationScreen({
       ? `Số thiết bị phải là số nguyên từ 1 đến ${MAX_DEVICES.toLocaleString('vi-VN')}.`
       : null;
 
+  // Khi đổi sang gói khác, đồng bộ lại số thiết bị và thời hạn mặc định tương ứng với gói mới chọn.
   const selectPlan = (planId: string) => {
     setSelectedPlanId(planId);
     const plan = product?.plans.find((item) => item.id === planId);
@@ -177,6 +187,7 @@ export function PurchaseConfigurationScreen({
     }
   };
 
+  // Đánh dấu cờ customized khi thông số khác gói chuẩn để màn hình review chờ server tính lại tổng tiền chính thức.
   const handleContinue = () => {
     if (!selectedPlan || !devicesValid) return;
     const customized =

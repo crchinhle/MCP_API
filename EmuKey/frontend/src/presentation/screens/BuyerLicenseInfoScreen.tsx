@@ -1,3 +1,7 @@
+/**
+ * Màn hình xem thông tin chi tiết của một bản quyền (tầng presentation).
+ * Hiển thị thời hạn, mã tra cứu, số thiết bị, đơn hàng gốc và thông báo chế độ bàn giao.
+ */
 import { Button } from 'antd';
 import { Link, useNavigate } from 'react-router-dom';
 
@@ -6,6 +10,9 @@ import { ProviderHandoffNotice } from '../components/ProviderHandoffNotice';
 import { CodeValue, KeyValueList, PageHeader, Section } from '../components/WorkspacePrimitives';
 import { licenseDateLabel, licenseDaysRemaining, licenseDeviceUsage, licenseManagePath } from '../components/licenseDisplay';
 
+/**
+ * Render trang thông tin chỉ đọc của bản quyền thông qua wrapper `BuyerLicenseDetail` và nút chuyển sang trang quản lý.
+ */
 export function BuyerLicenseInfoScreen() {
   const navigate = useNavigate();
   return (

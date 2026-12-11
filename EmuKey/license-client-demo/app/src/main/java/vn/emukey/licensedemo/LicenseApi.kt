@@ -1,3 +1,4 @@
+/** Chuyển yêu cầu và phản hồi bản quyền giữa ứng dụng Android và dịch vụ nhà cung cấp. */
 package vn.emukey.licensedemo
 
 import org.json.JSONObject
@@ -42,9 +43,11 @@ data class ActivationResult(
     val mismatchedPlanName: String? = null,
 )
 
+/** Đóng gói giao thức HTTP và chuyển phản hồi thành mô hình của app. */
 class LicenseApi(endpoint: String) {
     val endpoint: String = normalize(endpoint)
 
+    /** Tải danh mục sản phẩm và các gói được cung cấp cho demo. */
     fun products(): List<DemoProduct> {
         val products = request("/products").getJSONArray("products")
         return List(products.length()) { index ->
@@ -57,18 +60,21 @@ class LicenseApi(endpoint: String) {
         }
     }
 
+    /** Gửi license key và bằng chứng nhận diện bản cài đặt để kích hoạt. */
     fun activate(productId: String, licenseKey: String, installationSecret: String, planId: String, deviceName: String) =
         accessResult(request("/activations", JSONObject()
             .put("productId", productId).put("licenseKey", licenseKey.trim())
             .put("planId", planId).put("deviceName", deviceName)
             .put("installationSecret", installationSecret)))
 
+    /** Kiểm tra quyền truy cập hiện tại theo thiết bị đã liên kết. */
     fun check(productId: String, deviceId: String, installationSecret: String, deviceName: String) =
         accessResult(request("/device-access", JSONObject()
             .put("productId", productId).put("deviceId", deviceId)
             .put("deviceName", deviceName)
             .put("installationSecret", installationSecret)))
 
+    /** Chuyển dữ liệu phản hồi thành trạng thái và thông tin bản quyền hiển thị. */
     private fun accessResult(body: JSONObject): ActivationResult {
         val status = ActivationStatus.valueOf(body.getString("status"))
         val planName = body.optString("planName").takeIf { !body.isNull("planName") && it.isNotBlank() }
@@ -86,6 +92,7 @@ class LicenseApi(endpoint: String) {
         ))
     }
 
+    /** Gửi JSON đến endpoint nhà cung cấp và báo lỗi HTTP cho caller. */
     private fun request(path: String, input: JSONObject? = null): JSONObject {
         val connection = URI("$endpoint$path").toURL().openConnection() as HttpURLConnection
         try {
@@ -126,4 +133,5 @@ class LicenseApi(endpoint: String) {
     }
 }
 
+/** Mang mã trạng thái HTTP khi dịch vụ kiểm tra bản quyền báo lỗi. */
 class LicenseRequestException(val status: Int) : Exception("Máy chủ nhà cung cấp chưa thể kiểm tra bản quyền.")

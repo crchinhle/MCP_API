@@ -1,3 +1,4 @@
+// Tổng hợp dữ liệu bán hàng theo phạm vi nhà cung cấp hoặc toàn hệ thống.
 import { Injectable } from '@nestjs/common';
 import { Pool } from 'pg';
 
@@ -144,10 +145,12 @@ const adminStatistics = `
      ) r JOIN users u ON u.id = r.id) AS "topProviders",
     (${topProducts}) AS "topProducts"`;
 
+/** Tổng hợp dữ liệu bán hàng theo phạm vi nhà cung cấp hoặc toàn hệ thống. */
 @Injectable()
 export class StatisticsRepository {
   constructor(private readonly pool: Pool) {}
 
+  /** Lấy báo cáo bán hàng giới hạn theo nhà cung cấp và khoảng ngày. */
   async provider(providerUserId: string, { from, to }: StatisticsRange) {
     const { rows: [report] } = await this.pool.query<AggregatedReport<ProviderStatisticsDto>>(
       providerStatistics, [from, to, providerUserId],
@@ -155,6 +158,7 @@ export class StatisticsRepository {
     return report!;
   }
 
+  /** Lấy báo cáo toàn hệ thống trong khoảng ngày được yêu cầu. */
   async admin({ from, to }: StatisticsRange) {
     const { rows: [report] } = await this.pool.query<AggregatedReport<AdminStatisticsDto>>(
       adminStatistics, [from, to],

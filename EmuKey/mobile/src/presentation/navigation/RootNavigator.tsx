@@ -1,3 +1,7 @@
+/**
+ * Tầng presentation/navigation: bộ điều hướng gốc phân tách luồng công khai (`PublicNavigator`) và luồng đã đăng nhập (`RootNavigator`).
+ * Đồng thời quản lý đăng ký push token, điều hướng từ thông báo, deep linking và tiếp nối ý định mua hàng sau đăng nhập.
+ */
 import { NavigationContainer, createNavigationContainerRef } from '@react-navigation/native';
 import {
   createNativeStackNavigator,
@@ -50,6 +54,7 @@ import type { PublicStackParamList, RootStackParamList } from './navigationTypes
 
 const RootStack = createNativeStackNavigator<RootStackParamList>();
 const PublicStack = createNativeStackNavigator<PublicStackParamList>();
+/** Ref điều hướng toàn cục dùng để điều hướng từ callback bất đồng bộ (push notification, AppState foreground). */
 export const rootNavigationRef = createNavigationContainerRef<RootStackParamList>();
 
 function PublicLoginRoute({ navigation }: NativeStackScreenProps<PublicStackParamList, 'Login'>) {
@@ -185,6 +190,7 @@ function GuestAiAssistantRoute({ navigation }: NativeStackScreenProps<PublicStac
   );
 }
 
+/** Navigator dành cho khách chưa đăng nhập: đăng nhập/đăng ký, xem danh mục công khai, trợ giúp và trợ lý AI khách. */
 function PublicNavigator() {
   return (
     <NavigationContainer theme={mobileNavigationTheme}>
@@ -484,10 +490,15 @@ function RootOrderDetailRoute({ navigation, route }: NativeStackScreenProps<Root
   );
 }
 
+/**
+ * Điều hướng chính của ứng dụng: hiển thị màn hình bootstrap khi đang tải font/phiên, chuyển sang `PublicNavigator` nếu chưa đăng nhập,
+ * và gắn `NavigationContainer` cùng các side effect (push token, notification response, pending licensing action) khi đã xác thực.
+ */
 export function RootNavigator({ fontsReady }: { readonly fontsReady: boolean }) {
   const { session, loading, isAuthenticated } = useCustomerSession();
   const { pendingSelection, setPendingSelection } = useCart();
   const pendingNotificationRef = useRef<string | null>(null);
+  // Dùng ref để các callback bất đồng bộ luôn kiểm tra đúng userId hiện tại, tránh điều hướng nhầm sau khi đổi tài khoản.
   const activeUserIdRef = useRef<string | null>(null);
   activeUserIdRef.current = isAuthenticated ? session?.user.id ?? null : null;
   const pendingSelectionRef = useRef(pendingSelection);
@@ -495,6 +506,7 @@ export function RootNavigator({ fontsReady }: { readonly fontsReady: boolean }) 
   const setPendingSelectionRef = useRef(setPendingSelection);
   setPendingSelectionRef.current = setPendingSelection;
 
+  // Đăng ký và theo dõi thay đổi FCM push token gắn với vòng đời phiên khách hàng hiện tại.
   useEffect(() => {
     if (isAuthenticated && session) {
       return observeDevicePushTokens();
@@ -502,12 +514,17 @@ export function RootNavigator({ fontsReady }: { readonly fontsReady: boolean }) 
     return undefined;
   }, [isAuthenticated, session?.user.id]);
 
+  /**
+   * Xử lý lần lượt các tác vụ điều hướng đang chờ ngay khi NavigationContainer sẵn sàng hoặc app trở lại foreground:
+   * ưu tiên lựa chọn mua hàng từ lúc chưa đăng nhập, tiếp theo là thao tác bản quyền đang chờ xác minh, cuối cùng là thông báo vừa chạm.
+   */
   const openPending = useCallback(async () => {
     const capturedUserId = activeUserIdRef.current;
     if (!capturedUserId || !rootNavigationRef.isReady()) return;
 
     if (pendingSelectionRef.current) {
       const sel = pendingSelectionRef.current;
+      // Xóa ref trước khi điều hướng để tránh kích hoạt lặp lại nếu AppState bắn sự kiện liên tiếp.
       pendingSelectionRef.current = null;
       setPendingSelectionRef.current(null);
       rootNavigationRef.navigate('PurchaseConfiguration', {
@@ -571,6 +588,7 @@ export function RootNavigator({ fontsReady }: { readonly fontsReady: boolean }) 
     });
   }, [isAuthenticated, openPending, session?.user.id]);
 
+  // Kiểm tra lại tác vụ chờ mỗi khi người dùng quay lại ứng dụng (ví dụ sau khi xác minh email ở trình duyệt ngoài).
   useEffect(() => {
     if (!isAuthenticated) return undefined;
     const listener = AppState.addEventListener('change', (state) => {

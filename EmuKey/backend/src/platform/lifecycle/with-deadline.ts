@@ -1,3 +1,5 @@
+// Đặt giới hạn thời gian cho thao tác bất đồng bộ.
+/** Đặt hạn chờ để một thao tác chậm không giữ luồng gọi vô hạn. */
 export async function withDeadline<T>(
   operation: (signal: AbortSignal) => Promise<T>,
   timeoutMs: number,

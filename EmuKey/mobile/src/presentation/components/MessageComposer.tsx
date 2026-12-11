@@ -1,3 +1,4 @@
+// Domain component khung soạn và gửi tin nhắn ở đáy màn hình hội thoại trong tầng presentation.
 import { useState } from 'react';
 import { StyleSheet, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -27,6 +28,10 @@ export interface MessageComposerProps {
   readonly includeBottomInset?: boolean;
 }
 
+/**
+ * Khung nhập tin nhắn nhiều dòng có giới hạn ký tự và nút hành động chính/phụ;
+ * chuyển sang thông báo chỉ đọc kèm nút tạo yêu cầu tiếp theo khi `readOnly` bật.
+ */
 export function MessageComposer({
   draft,
   onChangeDraft,
@@ -49,6 +54,7 @@ export function MessageComposer({
   const insets = useSafeAreaInsets();
   const [focused, setFocused] = useState(false);
   const paddingBottom = spacing.sm + (includeBottomInset ? insets.bottom : 0);
+  // Chỉ hiện bộ đếm ký tự khi đã nhập từ 85% maxLength trở lên để tránh rối mắt khi soạn ngắn.
   const nearLimit = draft.length >= Math.floor(maxLength * 0.85);
 
   if (readOnly) {

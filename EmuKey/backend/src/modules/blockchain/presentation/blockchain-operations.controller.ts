@@ -1,3 +1,4 @@
+// Cung cấp API vận hành để kiểm tra tình trạng và đối soát dữ liệu blockchain.
 import { Controller, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Post, Body, Query, UseGuards } from '@nestjs/common';
 import { ApiBadRequestResponse, ApiBearerAuth, ApiConflictResponse, ApiNotFoundResponse, ApiOkResponse, ApiParam, ApiServiceUnavailableResponse, ApiTags } from '@nestjs/swagger';
 import { ApiErrorEnvelopeDto } from '../../../platform/http/api-error.dto.js';
@@ -16,6 +17,7 @@ import {
 } from './blockchain-reconciliation.dto.js';
 import { Phase6CommandDto } from '../../licensing/licensing.dto.js';
 
+/** Ánh xạ thao tác quản trị blockchain sang dịch vụ đối soát. */
 @ApiTags('operations')
 @Controller('operations/blockchain')
 @UseGuards(AuthGuard, RolesGuard)
@@ -26,12 +28,14 @@ export class BlockchainOperationsController {
     private readonly reconciliation: BlockchainReconciliationService,
   ) {}
 
+  /** Trả số liệu sức khỏe của dữ liệu chain. */
   @Get('status')
   @ApiOkResponse({ type: BlockchainHealthDto })
   status(@CurrentUser() actor: AuthPrincipal) {
     return this.reconciliation.getStatus(actor);
   }
 
+  /** Chạy đối soát theo yêu cầu của người vận hành. */
   @Post('reconcile')
   @HttpCode(HttpStatus.OK)
   @ApiOkResponse({ type: BlockchainReconciliationDto })
@@ -40,6 +44,7 @@ export class BlockchainOperationsController {
     return this.reconciliation.run(actor);
   }
 
+  /** Liệt kê lệnh còn cần theo dõi hoặc can thiệp. */
   @Get('commands')
   @ApiOkResponse({ type: OperationsChainCommandPageDto })
   @ApiBadRequestResponse({ type: ApiErrorEnvelopeDto })
@@ -47,6 +52,7 @@ export class BlockchainOperationsController {
     return this.reconciliation.listCommands(actor, query.page, query.pageSize, query.licenseId);
   }
 
+  /** Đối soát riêng receipt và log của một lệnh. */
   @Post('commands/:commandId/reconcile')
   @HttpCode(HttpStatus.OK)
   @ApiParam({ name: 'commandId', format: 'uuid' })
@@ -59,6 +65,7 @@ export class BlockchainOperationsController {
     return this.reconciliation.reconcileCommand(actor, commandId);
   }
 
+  /** Đối soát dữ liệu canonical liên quan đến một license. */
   @Post('licenses/:licenseId/reconcile')
   @HttpCode(HttpStatus.OK)
   @ApiParam({ name: 'licenseId', format: 'uuid' })
@@ -71,6 +78,7 @@ export class BlockchainOperationsController {
     return this.reconciliation.reconcileLicense(actor, licenseId);
   }
 
+  /** Yêu cầu kiểm tra và phục hồi một lệnh dead letter. */
   @Post('dead-letters/:commandId/recover')
   @HttpCode(HttpStatus.OK)
   @ApiOkResponse({ type: Phase6CommandDto })

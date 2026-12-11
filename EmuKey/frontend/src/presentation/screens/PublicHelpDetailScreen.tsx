@@ -1,3 +1,7 @@
+/**
+ * Màn hình chi tiết bài viết hướng dẫn công khai (tầng presentation).
+ * Hiển thị nội dung theo từng chunk, tự sinh mục lục, sản phẩm liên quan và bài viết cùng chủ đề.
+ */
 import {
   ArrowLeftOutlined,
   BookOutlined,
@@ -19,6 +23,9 @@ import {
   StatusChip,
 } from '../components/WorkspacePrimitives';
 
+/**
+ * Trang đọc chi tiết tài liệu hướng dẫn công khai theo ID trên route param.
+ */
 export function PublicHelpDetailScreen() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
@@ -80,6 +87,7 @@ export function PublicHelpDetailScreen() {
         index: i,
       })) ?? [];
 
+  // Cuộn tới mục tương ứng trong bài viết, tôn trọng tùy chọn prefers-reduced-motion của người dùng.
   const scrollToHeading = (elementId: string) => {
     const el = document.getElementById(elementId);
     if (el) {

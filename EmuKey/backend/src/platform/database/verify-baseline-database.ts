@@ -1,3 +1,4 @@
+// Đối chiếu schema PostgreSQL với các đối tượng mà backend yêu cầu.
 import type { Client, QueryResultRow } from 'pg';
 import {
   canonicalCatalogSql,
@@ -376,6 +377,7 @@ function compareDefinitions(
   return { missing, mismatched };
 }
 
+/** Kiểm tra các bảng nền trong catalog thực tế. */
 export async function inspectBaselineTables(database: Client) {
   const tableResult = await database.query<NameRow>(
     `SELECT tablename AS name
@@ -394,6 +396,7 @@ export async function inspectBaselineTables(database: Client) {
   return { tables: actualTables.length, missingTables, extraTables };
 }
 
+/** Kiểm tra index thay thế cần có trước khi dọn index cũ. */
 export async function inspectRetirementReplacements(database: Client) {
   const expected = Object.entries(RETIREMENT_REPLACEMENTS);
   const { rows } = await database.query<DefinitionRow & { tableName: string }>(`
@@ -412,6 +415,7 @@ export async function inspectRetirementReplacements(database: Client) {
   );
 }
 
+/** Tổng hợp sai khác giữa PostgreSQL hiện tại và schema nền kỳ vọng. */
 export async function verifyBaselineDatabase(
   database: Client,
   { checkManagedIndexes = true, allowRetiredIndexes = false } = {},
@@ -554,6 +558,7 @@ export async function verifyBaselineDatabase(
   };
 }
 
+/** Xác minh điều kiện an toàn trước khi gỡ index cũ. */
 export async function verifyBeforeIndexRetirement(database: Client): Promise<BaselineDatabaseReport> {
   const report = await verifyBaselineDatabase(database, { allowRetiredIndexes: true });
   if (!report.matchesBaseline) {

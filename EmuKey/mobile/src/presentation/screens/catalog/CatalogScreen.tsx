@@ -1,3 +1,7 @@
+/**
+ * Màn hình danh mục sản phẩm trong tầng presentation: hiển thị danh sách sản phẩm theo lưới
+ * đáp ứng kích thước màn hình, hỗ trợ tìm kiếm, sắp xếp theo giá và mở so sánh gói.
+ */
 import { useCallback, useMemo, useState } from 'react';
 import {
   FlatList,
@@ -32,6 +36,10 @@ export interface CatalogScreenProps {
   readonly onOpenCompare: (ids: string[]) => void;
 }
 
+/**
+ * Render danh mục sản phẩm với thanh tìm kiếm, bộ lọc sắp xếp và pull-to-refresh,
+ * đồng thời điều hướng sang chi tiết sản phẩm hoặc màn hình so sánh gói.
+ */
 export function CatalogScreen({
   initialQuery = '',
   onBack,
@@ -48,6 +56,7 @@ export function CatalogScreen({
   const [compareIds, setCompareIds] = useState<string[]>([]);
 
   const visibleProducts = useMemo(() => {
+    // Lọc theo locale vi-VN trên tên sản phẩm, mô tả ngắn và tên gói để khớp tiếng Việt chính xác.
     const needle = query.trim().toLocaleLowerCase('vi-VN');
     const filtered = needle
       ? products.filter(
@@ -59,6 +68,7 @@ export function CatalogScreen({
       : products;
 
     if (sort === 'price-asc') {
+      // Sắp xếp theo giá gói thấp nhất của từng sản phẩm; sản phẩm chưa có gói đẩy xuống cuối danh sách.
       return [...filtered].sort((left, right) => {
         const leftMin = left.plans.length
           ? Math.min(...left.plans.map((p) => p.priceVnd))

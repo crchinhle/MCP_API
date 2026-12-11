@@ -1,3 +1,7 @@
+/**
+ * Màn hình đặt lại mật khẩu trong tầng presentation: xác thực độ mạnh mật khẩu mới
+ * theo token từ liên kết email và hoàn tất đổi mật khẩu.
+ */
 import { useState } from 'react';
 import { Platform, StyleSheet, View } from 'react-native';
 
@@ -19,6 +23,10 @@ export interface ResetPasswordScreenProps {
   readonly onRequestNewLink: () => void;
 }
 
+/**
+ * Xử lý đặt lại mật khẩu bằng `token` nhận từ deep link; tự chuyển sang trạng thái
+ * yêu cầu liên kết mới nếu thiếu hoặc hết hạn token, và dẫn về đăng nhập khi hoàn tất.
+ */
 export function ResetPasswordScreen({
   token = '',
   onBackToLogin,
@@ -30,6 +38,7 @@ export function ResetPasswordScreen({
   const [done, setDone] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // Ẩn biểu mẫu nhập mật khẩu nếu mở màn hình mà không có token hợp lệ từ liên kết email.
   const missingToken = !token.trim();
   const passwordError =
     password.length > 0 &&

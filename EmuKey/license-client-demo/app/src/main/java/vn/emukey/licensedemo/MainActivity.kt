@@ -1,3 +1,4 @@
+/** Điều phối giao diện Compose và các thao tác bản quyền trên thiết bị ảo. */
 package vn.emukey.licensedemo
 
 import android.os.Bundle
@@ -32,6 +33,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.concurrent.Executors
 
+/** Quản lý màn hình, danh mục sản phẩm và thao tác bản quyền theo vòng đời Android. */
 class MainActivity : ComponentActivity() {
     private val work = Executors.newFixedThreadPool(2)
     private val settings by lazy { getSharedPreferences("demo_device", MODE_PRIVATE) }
@@ -58,6 +60,7 @@ class MainActivity : ComponentActivity() {
     private var storeReadable = true
     private var storageError by mutableStateOf(false)
 
+    /** Khởi tạo trạng thái ứng dụng và gắn giao diện Compose. */
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -100,6 +103,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Hiển thị thiết bị ảo và thông tin trạng thái để người dùng chọn. */
     @OptIn(ExperimentalMaterial3Api::class)
     @Composable
     private fun DeviceList() {
@@ -184,6 +188,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Thu thập thông tin sản phẩm và gói khi thêm thiết bị ảo. */
     @Composable
     private fun CreateDevice() {
         var name by remember { mutableStateOf("") }
@@ -252,6 +257,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Hiển thị tình trạng bản quyền và thao tác áp dụng cho thiết bị đang chọn. */
     @Composable
     private fun DeviceDetail(device: VirtualDevice) {
         val busy = device.code in busyDevices
@@ -324,6 +330,7 @@ class MainActivity : ComponentActivity() {
         devices.firstOrNull { it.code == code }?.let(::checkAccess)
     }
 
+    /** Tải danh mục cho thao tác tạo thiết bị. */
     private fun loadCatalog() {
         if (catalogLoading) return
         catalogLoading = true
@@ -338,10 +345,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Cập nhật kết quả kiểm tra của các thiết bị cần làm mới. */
     private fun refreshDevices() {
         devices.forEach(::checkAccess)
     }
 
+    /** Gửi yêu cầu kích hoạt và cập nhật kết quả cho thiết bị đã chọn. */
     private fun activate(device: VirtualDevice) {
         val input = licenseKey
         licenseKey = ""
@@ -350,13 +359,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Yêu cầu nhà cung cấp kiểm tra quyền của thiết bị đã liên kết. */
     private fun checkAccess(device: VirtualDevice) {
         val id = device.deviceId ?: return
         submit(device, activation = false) { secret -> api.check(device.productId, id, secret, device.name) }
     }
 
+    /** Điều phối lời gọi bản quyền và cập nhật kết quả vào trạng thái thiết bị. */
     private fun submit(device: VirtualDevice, activation: Boolean, request: (String) -> ActivationResult) {
         if (!foreground || device.code in busyDevices) return
+        // Tách secret theo mã thiết bị để mỗi thiết bị ảo được nhà cung cấp nhận diện riêng.
         val secret = deriveInstallationSecret(installationSecret, device.code)
         busyDevices[device.code] = Unit
         work.execute {
@@ -381,6 +393,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Lưu danh sách thiết bị và phản ánh kết quả lưu cho caller. */
     private fun saveDevices(next: List<VirtualDevice>): Boolean =
         runCatching { store.save(next) }
             .onSuccess { devices = next; storageError = false }

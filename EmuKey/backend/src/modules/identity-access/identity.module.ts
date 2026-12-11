@@ -1,3 +1,4 @@
+// Lắp ghép dịch vụ danh tính, lưu trữ, email và các guard NestJS.
 import { forwardRef, Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Pool } from 'pg';
@@ -15,6 +16,7 @@ import {
 import { OperationsModule } from '../operations/operations.module.js';
 import { IdentityEmailDelivery } from './infrastructure/identity-email-delivery.js';
 
+/** Cung cấp các dependency xác thực và phân quyền cho những module gọi đến. */
 @Module({
   imports: [forwardRef(() => OperationsModule)],
   controllers: [IdentityController],

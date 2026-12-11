@@ -1,3 +1,4 @@
+// Cung cấp tiện ích kết nối và đọc schema cho các lệnh quản trị PostgreSQL.
 import pino from 'pino';
 import { Client, type QueryResultRow } from 'pg';
 import { readFile } from 'node:fs/promises';
@@ -57,6 +58,7 @@ function catalogIndexDefinition(name: string, tableName: string, method: string,
   return `CREATE INDEX ${name} ON public.${tableName} USING ${method} (${catalogKeys})${where}`;
 }
 
+/** Đọc định nghĩa index do dự án quản lý để đối chiếu với PostgreSQL. */
 export async function readManagedIndexes(): Promise<ManagedIndex[]> {
   const schema = await readFile(resolve(process.cwd(), 'database', 'schema.sql'), 'utf8');
   const sections = schema.split(/^-- emukey:online-indexes:(?:begin|end)\r?$/m);
@@ -93,10 +95,12 @@ interface PublicIndex extends QueryResultRow {
   isUnique: boolean;
 }
 
+/** Kiểm tra index hiện tại có khớp định nghĩa cần triển khai hay không. */
 export function matchesManagedIndex(index: PublicIndex, managed: ManagedIndex): boolean {
   return canonicalCatalogSql(index.definition) === managed.definition;
 }
 
+/** Lấy catalog index của schema public để kiểm tra trạng thái thực tế. */
 export async function readPublicIndexes(database: Client): Promise<Map<string, PublicIndex>> {
   const { rows } = await database.query<PublicIndex>(`
     SELECT idx.relname AS name, tbl.relname AS "tableName",
@@ -112,6 +116,7 @@ export async function readPublicIndexes(database: Client): Promise<Map<string, P
 }
 
 /** Normalize equivalent literal array casts when checking database constraints. */
+/** Chuẩn hóa biểu diễn SQL của catalog để so sánh định nghĩa. */
 export function canonicalCatalogSql(definition: string): string {
   const literal = "'(?:''|[^'])*'::character varying";
   const items = `${literal}(?:,\\s*${literal})*`;
@@ -125,6 +130,7 @@ export function canonicalCatalogSql(definition: string): string {
       .replace(/('(?:''|[^'])*')::character varying::text/g, '$1::text')}]`);
 }
 
+/** Tách thân SQL để caller quản lý transaction theo vòng đời riêng. */
 export function transactionBody(sql: string, source: string): string {
   const begin = sql.indexOf('BEGIN;');
   const commit = sql.lastIndexOf('COMMIT;');
@@ -134,6 +140,7 @@ export function transactionBody(sql: string, source: string): string {
   return sql.slice(begin + 6, commit);
 }
 
+/** Đọc phần SQL phù hợp với chế độ schema, demo hoặc seed. */
 export async function readDatabaseSql(options: { demo?: boolean; seedOnly?: boolean } = {}): Promise<string> {
   if (options.seedOnly && !options.demo) throw new Error('Seed-only execution requires demo data');
   const sql = await readFile(resolve(process.cwd(), 'database', 'schema.sql'), 'utf8');
@@ -149,6 +156,7 @@ export async function readDatabaseSql(options: { demo?: boolean; seedOnly?: bool
   return `BEGIN;\nSET LOCAL emukey.seed_demo = '${options.demo ? 'true' : 'false'}';\n${body}\nCOMMIT;\n`;
 }
 
+/** Yêu cầu biến môi trường cần thiết cho lệnh quản trị. */
 export function requiredEnvironment(name: string): string {
   const value = process.env[name]?.trim();
   if (!value) {
@@ -157,6 +165,7 @@ export function requiredEnvironment(name: string): string {
   return value;
 }
 
+/** Mở phiên PostgreSQL cho thao tác CLI và đóng phiên sau khi hoàn tất. */
 export async function withDatabase(
   operation: (database: Client) => Promise<void>,
 ): Promise<void> {

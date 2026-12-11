@@ -1,3 +1,4 @@
+// Cung cấp tra cứu license, xác minh công khai và giao khóa kích hoạt.
 import {
   ForbiddenException,
   BadRequestException,
@@ -22,6 +23,7 @@ type LicenseProjection = NonNullable<
   Awaited<ReturnType<LicenseProjectionRepository['findCustomer']>>
 >;
 
+/** Áp dụng quyền đọc và kiểm tra finality trước khi trả projection hoặc bí mật. */
 export class LicenseQueryService {
   constructor(
     private readonly repository: LicenseProjectionRepository,
@@ -34,6 +36,7 @@ export class LicenseQueryService {
     private readonly chainRpc?: Pick<ChainEventRpcPort, 'blockHash' | 'blockTimestamp' | 'blockMetadata'>,
   ) {}
 
+  /** Phân trang projection license theo vai trò và quyền sở hữu. */
   async list(actor: AuthPrincipal, page: Pagination = parsePagination({})) {
     if (actor.role === 'PROVIDER_ADMIN') return this.repository.listProvider(actor.sub, page);
     if (actor.role !== 'CUSTOMER') throw new ForbiddenException();
@@ -71,6 +74,7 @@ export class LicenseQueryService {
     };
   }
 
+  /** Đọc license trong phạm vi khách hàng hoặc nhà cung cấp. */
   async find(actor: AuthPrincipal, id: string) {
     const license =
       actor.role === 'PROVIDER_ADMIN'
@@ -86,6 +90,7 @@ export class LicenseQueryService {
     return license;
   }
 
+  /** Đọc thiết bị của license thuộc quyền khách hàng. */
   async listDevices(actor: AuthPrincipal, id: string) {
     if (actor.role !== 'CUSTOMER') throw new ForbiddenException();
     if (await this.handoff?.customerInfo(actor.sub, id)) {
@@ -94,6 +99,7 @@ export class LicenseQueryService {
     return this.repository.listCustomerDevices(actor.sub, id);
   }
 
+  /** Kiểm tra license công khai và đối chiếu lịch sử với block hash khi cần. */
   async verify(publicId: string, requester: string) {
     const trimmed = publicId.trim();
     const isHexKey = /^0x[0-9a-fA-F]{64}$/.test(trimmed);
@@ -194,6 +200,7 @@ export class LicenseQueryService {
     }
   }
 
+  /** Giữ quyền nhận khóa với khoảng retry hữu hạn dưới cùng delivery ID. */
   async retrieveActivation(actor: AuthPrincipal, id: string, deliveryId: string) {
     if (actor.role !== 'CUSTOMER') throw new ForbiddenException();
     const handoffInfo = await this.handoff?.customerInfo(actor.sub,id);
@@ -225,6 +232,7 @@ export class LicenseQueryService {
     return { activationKey: envelope.secret, keyVersion: envelope.keyVersion, deliveryId, retryUntil: receipt.retryUntil.toISOString() };
   }
 
+  /** Ghi xác nhận đã nhận khóa để kết thúc việc giao. */
   async acknowledgeActivation(actor: AuthPrincipal, id: string, deliveryId: string, keyVersion: number) {
     if (actor.role !== 'CUSTOMER') throw new ForbiddenException();
     if (!this.deliveries) throw new ServiceUnavailableException();

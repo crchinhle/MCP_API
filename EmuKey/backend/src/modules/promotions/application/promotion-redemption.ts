@@ -1,7 +1,9 @@
+// Kết hợp dữ liệu ưu đãi và lượt sử dụng trong transaction tính giá.
 import type { PoolClient } from 'pg';
 import { calculatePromotion, type PromotionContext } from '../domain/promotion-pricing.js';
 import { findPromotionForPricing, promotionUsage } from '../infrastructure/promotions.repository.js';
 
+/** Đọc ưu đãi và lượt sử dụng bằng kết nối của transaction tính giá. */
 export async function priceWithPromotion(
   client: PoolClient,
   context: PromotionContext & { providerUserId: string; customerUserId: string; code: string },

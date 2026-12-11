@@ -1,3 +1,7 @@
+/**
+ * Bộ biểu đồ SVG tự vẽ (đường doanh thu, cột chỉ số theo ngày) và bảng số liệu thống kê trong tầng presentation.
+ * Kèm các tiện ích định dạng số kiểu Việt Nam và tính toán thang chia trục responsive.
+ */
 import { Table } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
@@ -13,10 +17,12 @@ import { DataTableFrame, MoneyValue } from './WorkspacePrimitives';
 
 const viNumber = new Intl.NumberFormat('vi-VN');
 
+/** Định dạng số nguyên theo chuẩn ngăn cách hàng nghìn tiếng Việt. */
 export function formatCountVi(value: number): string {
   return viNumber.format(value);
 }
 
+/** Rút gọn số tiền VND thành dạng `k`, `tr`, `tỷ` để hiển thị gọn trên trục Y biểu đồ. */
 export function formatCompactVnd(value: number): string {
   if (value === 0) return '0';
   const abs = Math.abs(value);
@@ -33,6 +39,7 @@ export function formatCompactVnd(value: number): string {
   return `${sign}${viNumber.format(abs)}`;
 }
 
+/** Rút gọn số đếm lớn từ 10.000 trở lên thành hậu tố `k` cho trục biểu đồ. */
 export function formatCompactCount(value: number): string {
   if (value === 0) return '0';
   const abs = Math.abs(value);
@@ -51,6 +58,9 @@ interface YScale {
   readonly ticks: readonly number[];
 }
 
+/**
+ * Tính giá trị trần và các mốc chia tròn đẹp (bước 1/2/5/10 theo bậc 10) cho trục Y biểu đồ.
+ */
 function buildYScale(maxRaw: number, tickCount = 4, integerOnly = false): YScale {
   if (maxRaw <= 0) {
     const top = integerOnly ? 4 : 4;
@@ -78,6 +88,10 @@ function buildYScale(maxRaw: number, tickCount = 4, integerOnly = false): YScale
   return { max, ticks };
 }
 
+/**
+ * Chọn các chỉ số ngày hiển thị trên trục X sao cho khoảng cách tối thiểu giữa các nhãn là 58px,
+ * tránh chồng chữ và luôn ưu tiên giữ lại mốc ngày cuối cùng.
+ */
 function computeXTickIndices(length: number, plotWidth: number): number[] {
   if (length <= 0) return [];
   if (length === 1) return [0];
@@ -103,6 +117,7 @@ function computeXTickIndices(length: number, plotWidth: number): number[] {
   return indices;
 }
 
+/** Theo dõi chiều rộng thực tế của container biểu đồ qua `ResizeObserver` để tính lại tọa độ SVG. */
 function useContainerWidth(defaultWidth = 640): [React.RefObject<HTMLDivElement | null>, number] {
   const ref = useRef<HTMLDivElement | null>(null);
   const [width, setWidth] = useState(defaultWidth);
@@ -126,6 +141,7 @@ function useContainerWidth(defaultWidth = 640): [React.RefObject<HTMLDivElement 
   return [ref, width];
 }
 
+/** Tạo đường dẫn SVG cho cột biểu đồ có hai góc trên bo tròn. */
 function roundedTopBarPath(x: number, y: number, width: number, height: number, radius: number): string {
   if (height <= 0 || width <= 0) return '';
   const r = Math.min(radius, width / 2, height);
@@ -147,6 +163,7 @@ export interface RevenueLineChartProps {
   readonly title?: string;
 }
 
+/** Biểu đồ đường doanh thu theo ngày có vùng tô gradient và tooltip tương tác theo vị trí trỏ chuột. */
 export function RevenueLineChart({
   data,
   title = 'Doanh thu theo ngày',
@@ -369,6 +386,7 @@ export interface DailyBarChartProps {
   readonly unitLabel: string;
 }
 
+/** Biểu đồ cột theo ngày cho các chỉ số đếm (đơn hàng, khách hàng mới...) kèm tooltip chi tiết. */
 export function DailyBarChart({
   data,
   title,
@@ -546,6 +564,7 @@ export function DailyBarChart({
   );
 }
 
+/** Bảng chi tiết số liệu thống kê theo từng ngày; bật `includeNewCustomers` ở màn hình quản trị hệ thống. */
 export function DailyStatisticsTable({
   data,
   includeNewCustomers = false,

@@ -1,3 +1,4 @@
+// Điều phối bằng chứng thiết bị, xác minh thao tác và lệnh thay đổi license.
 import {
   BadRequestException,
   ConflictException,
@@ -42,6 +43,7 @@ const ENTITLEMENT_AUDIENCE = 'emukey-license-client';
 const ENTITLEMENT_ISSUER = 'emukey-licensing';
 const RECOVERY_LINK_STATUS_TTL_SECONDS = 86_400;
 
+/** Kiểm tra điều kiện bảo mật trước khi tạo lệnh hoặc cấp quyền sử dụng license. */
 export class LicensingService {
   private readonly logger = new Logger(LicensingService.name);
 
@@ -57,6 +59,7 @@ export class LicensingService {
     private readonly handoff?: import('./application/provider-handoff.service.js').ProviderHandoffService,
   ) {}
 
+  /** Kiểm tra quyền cập nhật rồi lưu thông tin mô tả thiết bị. */
   async updateDeviceMetadata(actor:AuthPrincipal,licenseId:string,deviceId:string,input:{displayName?:string;platform?:string}) {
     this.requireCustomer(actor);
     await this.handoff?.rejectProductUse(licenseId);
@@ -65,6 +68,7 @@ export class LicensingService {
     return result;
   }
 
+  /** Giới hạn tần suất yêu cầu kích hoạt công khai bằng Redis. */
   async limitPublicActivation(subject: string): Promise<void> {
     const key = `rate:public-activation:${createHash('sha256').update(subject).digest('hex')}`;
     try {
@@ -79,6 +83,7 @@ export class LicensingService {
     }
   }
 
+  /** Giải quyết yêu cầu xác minh theo phương thức được chấp nhận. */
   async resolveActionVerification(actor: AuthPrincipal, token: string): Promise<LicensingActionResolutionDto> {
     this.requireCustomer(actor);
     const saved = await this.redis.get(this.recoveryLinkStatusKey(actor.sub, token));
@@ -101,6 +106,7 @@ export class LicensingService {
     return resolved;
   }
 
+  /** Kiểm tra phạm vi thao tác trước khi yêu cầu xác minh. */
   async requestActionVerification(actor: AuthPrincipal, dto: LicensingActionVerificationDto) {
     this.requireCustomer(actor);
     const license = await this.repository.findSecurity(dto.licenseId, actor.sub);
@@ -115,12 +121,14 @@ export class LicensingService {
     return { accepted: true };
   }
 
+  /** Đọc trạng thái lệnh trong phạm vi của người gọi. */
   async commandStatus(actor: AuthPrincipal, commandId: string) {
     const result = await this.repository.commandStatus(actor.sub, commandId);
     if (!result) this.notFound();
     return result;
   }
 
+  /** Phát hành challenge có thời hạn gắn với dữ liệu kích hoạt. */
   async challenge(actor: AuthPrincipal | null, dto: ActivationChallengeDto) {
     const { purpose } = dto;
     let license: Awaited<ReturnType<LicensingRepository['findSecurity']>>;
@@ -169,6 +177,7 @@ export class LicensingService {
     return { bindingGeneration, challenge, expiresAt: new Date(expiresAtEpoch * 1_000).toISOString(), keyVersion: license.activationKeyVersion, licenseId, purpose };
   }
 
+  /** Kiểm tra bằng chứng thiết bị và tạo lệnh liên kết nếu đủ điều kiện. */
   async activate(actor: AuthPrincipal | null, dto: ActivateDeviceDto) {
     const license = await this.repository.findActivationLicense(activationCommitment(dto.activationKey));
     if (license) await this.handoff?.rejectProductUse(license.id);
@@ -203,6 +212,7 @@ export class LicensingService {
     }
   }
 
+  /** Xác minh yêu cầu để thu hồi thiết bị đang liên kết. */
   async revokeDevice(actor: AuthPrincipal, licenseId: string, deviceId: string, dto: RevokeDeviceDto) {
     this.requireCustomer(actor);
     await this.handoff?.rejectProductUse(licenseId);
@@ -228,6 +238,7 @@ export class LicensingService {
     }
   }
 
+  /** Tiêu thụ token thao tác từ xa trước khi tạo lệnh thu hồi. */
   async remoteRevokeDevice(actor: AuthPrincipal, licenseId: string, deviceId: string, dto: RemoteRevokeDeviceDto) {
     this.requireCustomer(actor);
     await this.handoff?.rejectProductUse(licenseId);
@@ -252,6 +263,7 @@ export class LicensingService {
      }
   }
 
+  /** Xác minh quyền xoay khóa rồi tạo lệnh cho phiên bản mới. */
   async rotate(actor: AuthPrincipal, licenseId: string, dto: RotateActivationKeyDto) {
     this.requireCustomer(actor);
     const license = await this.repository.findSecurity(licenseId, actor.sub);
@@ -279,6 +291,7 @@ export class LicensingService {
     };
   }
 
+  /** Xác minh quyền khôi phục và chuẩn bị lại khóa theo trạng thái hiện tại. */
   async recoverActivationKey(actor: AuthPrincipal, licenseId: string, dto: ActivationKeyRecoveryDto) {
     this.requireCustomer(actor);
     const license = await this.repository.findSecurity(licenseId, actor.sub);
@@ -325,6 +338,7 @@ export class LicensingService {
     return `licensing-recovery-status:${digest}`;
   }
 
+  /** Kiểm tra vai trò và tạo lệnh thay đổi vòng đời license. */
   async lifecycle(actor: AuthPrincipal, licenseId: string, dto: LicenseLifecycleDto) {
     if (actor.role !== 'PROVIDER_ADMIN') throw new ForbiddenException();
     const reason = typeof dto.reason === 'string' ? dto.reason.trim() : '';
@@ -348,6 +362,7 @@ export class LicensingService {
     }
   }
 
+  /** Đọc lịch sử theo quyền truy cập và tham số phân trang. */
   async lifecycleHistory(actor: AuthPrincipal, licenseId: string, page: Pagination) {
     if (actor.role !== 'PROVIDER_ADMIN' && actor.role !== 'CUSTOMER') throw new ForbiddenException();
     const history = await this.repository.lifecycleHistory(licenseId, actor.sub, actor.role, page);
@@ -355,14 +370,17 @@ export class LicensingService {
     return history;
   }
 
+  /** Chuyển yêu cầu cấp quyền sử dụng sang dịch vụ entitlement. */
   async issueEntitlement(actor: AuthPrincipal | null, dto: import('./licensing.dto.js').EntitlementRefreshDto) {
     return this.signEntitlement(dto, 'ISSUE_ENTITLEMENT');
   }
 
+  /** Chuyển bằng chứng làm mới sang dịch vụ entitlement. */
   async refreshEntitlement(actor: AuthPrincipal | null, dto: import('./licensing.dto.js').EntitlementRefreshDto) {
     return this.signEntitlement(dto, 'REFRESH_ENTITLEMENT');
   }
 
+  /** Kiểm tra tính hợp lệ của quyền sử dụng được cung cấp. */
   async verifyEntitlement(
     actor: AuthPrincipal | null,
     dto: import('./licensing.dto.js').EntitlementVerifyDto,
@@ -479,6 +497,7 @@ export class LicensingService {
     if (!stored || stored !== challenge) throw new UnauthorizedException({ code: 'INVALID_DEVICE_CHALLENGE', message: 'The device challenge is invalid or expired.' });
     const recovered = await recoverMessageAddress({ message: challenge, signature: proof as `0x${string}` });
     if (recovered.toLowerCase() !== expectedAddress.toLowerCase()) throw new UnauthorizedException({ code: 'INVALID_DEVICE_PROOF', message: 'The device proof is invalid.' });
+    // Chỉ xóa challenge khi dữ liệu so khớp để bằng chứng cùng challenge không thể được chấp nhận hai lần.
     const consumed = await this.redis.eval(
       "if redis.call('GET',KEYS[1]) == ARGV[1] then redis.call('DEL',KEYS[1]); return 1; end; return 0",
       1,

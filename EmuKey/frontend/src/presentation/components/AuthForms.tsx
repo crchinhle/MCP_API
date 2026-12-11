@@ -1,3 +1,7 @@
+/**
+ * Tầng presentation: Tập hợp các biểu mẫu xác thực người dùng (đăng nhập, đăng ký,
+ * quên mật khẩu, đặt lại mật khẩu) kèm quy tắc kiểm tra mật khẩu và ánh xạ lỗi từ API.
+ */
 import { LockOutlined, MailOutlined } from '@ant-design/icons';
 import { Alert, Button, Form, Input, Select } from 'antd';
 import { useState } from 'react';
@@ -20,11 +24,17 @@ const emailRules = [
   { message: 'Email chưa đúng định dạng.', type: 'email' as const },
 ];
 
+// Quy tắc độ phức tạp mật khẩu bắt buộc: đủ 4 nhóm ký tự (hoa, thường, số, ký tự đặc biệt).
 export const passwordComplexityRule = {
   message: 'Mật khẩu phải có ít nhất 1 chữ hoa, 1 chữ thường, 1 số và 1 ký tự đặc biệt.',
   pattern: /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9\s]).+$/,
 };
 
+/**
+ * Biểu mẫu đăng nhập bằng email và mật khẩu.
+ * Gọi `onLogin`, chuyển tiếp `AuthUser` cho `onSuccess`, và dịch các mã lỗi bảo mật
+ * (`EMAIL_NOT_VERIFIED`, `ACCOUNT_LOCKED`, HTTP `429` rate limit) sang thông báo rõ ràng.
+ */
 export function LoginForm({
   onForgotPassword,
   onLogin,
@@ -56,6 +66,7 @@ export function LoginForm({
               message?: string;
               retryAfterSeconds?: number;
             };
+            // Ánh xạ mã lỗi/HTTP status đặc thù từ backend thành hướng dẫn cụ thể cho người dùng.
             const message =
               err.code === 'EMAIL_NOT_VERIFIED'
                 ? 'Email chưa được xác minh. Hãy kiểm tra hộp thư hoặc yêu cầu gửi lại email xác minh.'
@@ -112,6 +123,10 @@ export function LoginForm({
   );
 }
 
+/**
+ * Biểu mẫu đăng ký tài khoản khách hàng mới (cá nhân, học sinh/sinh viên hoặc doanh nghiệp).
+ * Kiểm tra khớp mật khẩu xác nhận trước khi gọi `onRegister`, sau đó báo `onRegistered(email)`.
+ */
 export function RegisterForm({
   onRegister,
   onRegistered,
@@ -199,6 +214,10 @@ export function RegisterForm({
   );
 }
 
+/**
+ * Biểu mẫu yêu cầu gửi email đặt lại mật khẩu.
+ * Luôn hiển thị thông báo trung lập sau khi gửi để tránh lộ thông tin email có tồn tại trong hệ thống hay không.
+ */
 export function ForgotPasswordForm({
   onForgotPassword,
 }: {
@@ -252,6 +271,10 @@ export function ForgotPasswordForm({
   );
 }
 
+/**
+ * Biểu mẫu đặt lại mật khẩu mới bằng token xác nhận (lấy từ liên kết email hoặc nhập tay).
+ * Yêu cầu mật khẩu mới tối thiểu 12 ký tự và cung cấp nút yêu cầu liên kết mới nếu token hết hạn.
+ */
 export function ResetPasswordForm({
   onRequestNewLink,
   onResetPassword,
@@ -307,6 +330,7 @@ export function ResetPasswordForm({
         />
       ) : null}
 
+      {/* Ẩn trường nhập mã nếu `token` đã được truyền sẵn từ query string của liên kết email. */}
       <Form.Item
         hidden={Boolean(token)}
         label="Mã đặt lại mật khẩu"

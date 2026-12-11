@@ -1,3 +1,7 @@
+/**
+ * Màn hình tổng quan (dashboard) của nhà cung cấp (tầng presentation).
+ * Tổng hợp chỉ số sản phẩm, bản quyền, giao dịch cần kiểm tra, danh sách việc cần làm và bản quyền mới nhất.
+ */
 import { Button } from 'antd';
 import { Link } from 'react-router-dom';
 import { AppstoreOutlined, ArrowRightOutlined, AuditOutlined, ClockCircleOutlined, FileDoneOutlined } from '@ant-design/icons';
@@ -18,6 +22,10 @@ import {
   useCompactViewport,
 } from '../components/ProviderLicenseSummary';
 
+/**
+ * Hiển thị tổng quan hoạt động của nhà cung cấp.
+ * Kết hợp dữ liệu từ catalog, lịch sử thanh toán và danh sách bản quyền để dựng KPI, khối onboarding và bảng bản quyền gần đây.
+ */
 export function ProviderDashboardScreen() {
   const products = useAdminProducts();
   const payments = usePaymentHistory();
@@ -37,11 +45,13 @@ export function ProviderDashboardScreen() {
     licenses.data?.filter((license) => license.status === 'PENDING_ONCHAIN') ??
     [];
   const paymentExceptions = payments.data?.filter(paymentNeedsReview) ?? [];
+  // Chuyển chuỗi ngày tạo sang timestamp; fallback -Infinity nếu không hợp lệ để đẩy xuống cuối khi sắp xếp.
   const createdTime = (createdAt: string) =>
     Number.isFinite(Date.parse(createdAt)) ? Date.parse(createdAt) : -Infinity;
   const recentLicenses = [...(licenses.data ?? [])]
     .sort((a, b) => createdTime(b.createdAt) - createdTime(a.createdAt))
     .slice(0, 5);
+  // Kích hoạt chế độ onboarding hướng dẫn tạo sản phẩm đầu tiên khi danh mục còn trống.
   const onboarding = products.isSuccess && products.data.length === 0;
   const metrics = [
     {

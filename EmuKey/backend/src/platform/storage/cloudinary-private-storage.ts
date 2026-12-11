@@ -1,3 +1,4 @@
+// Triển khai lưu trữ tệp riêng tư qua Cloudinary.
 import { createHash } from 'node:crypto';
 import type { ReadableStream } from 'node:stream/web';
 
@@ -13,9 +14,11 @@ interface CloudinaryOptions {
   maxDownloadBytes?: number;
 }
 
+/** Dùng API có chữ ký để thao tác với tệp riêng tư trên Cloudinary. */
 export class CloudinaryPrivateStorage implements PrivateStoragePort {
   constructor(private readonly options: CloudinaryOptions) {}
 
+  /** Ghi nội dung tệp riêng tư theo khóa được cung cấp. */
   async put(key: string, content: Buffer): Promise<void> {
     const publicId = this.publicId(key);
     const timestamp = Math.floor(Date.now() / 1000).toString();
@@ -33,6 +36,7 @@ export class CloudinaryPrivateStorage implements PrivateStoragePort {
     });
   }
 
+  /** Đọc nội dung theo khóa và trả null khi tệp không tồn tại. */
   async get(key: string): Promise<Buffer | null> {
     const timestamp = Math.floor(Date.now() / 1000).toString();
     const publicId = this.cloudinaryPublicId(key);
@@ -48,6 +52,7 @@ export class CloudinaryPrivateStorage implements PrivateStoragePort {
     });
   }
 
+  /** Xóa nội dung riêng tư tương ứng với khóa. */
   async delete(key: string): Promise<void> {
     const timestamp = Math.floor(Date.now() / 1000).toString();
     const publicId = this.cloudinaryPublicId(key);
@@ -115,6 +120,7 @@ export class CloudinaryPrivateStorage implements PrivateStoragePort {
   }
 }
 
+/** Tạo chữ ký Cloudinary từ các tham số upload hoặc xóa và secret của API. */
 function sign(params: Record<string, string | number>, secret: string): string {
   const canonical = Object.entries(params).filter(([, value]) => value !== '').sort(([left], [right]) => left.localeCompare(right)).map(([key, value]) => `${key}=${value}`).join('&');
   return createHash('sha1').update(`${canonical}${secret}`).digest('hex');

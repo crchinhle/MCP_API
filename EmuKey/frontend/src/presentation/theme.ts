@@ -1,3 +1,7 @@
+/**
+ * Tầng presentation: Hệ thống design token dùng chung (bảng màu, CSS custom properties,
+ * cấu hình Ant Design `ThemeConfig` và nút phân trang dạng chữ tiếng Việt).
+ */
 import { createElement, type CSSProperties } from 'react';
 import type { PaginationProps, ThemeConfig } from 'antd';
 
@@ -11,6 +15,7 @@ import type { PaginationProps, ThemeConfig } from 'antd';
 const paginationTextButton = (label: string) =>
   createElement('button', { className: 'ant-pagination-item-link', tabIndex: -1, type: 'button' }, label);
 
+// Tập nút điều hướng phân trang dạng chữ dùng chung cho Table/Pagination trên toàn app.
 export const paginationTextControls: Pick<PaginationProps, 'prevIcon' | 'nextIcon' | 'jumpPrevIcon' | 'jumpNextIcon'> = {
   prevIcon: paginationTextButton('Trước'),
   nextIcon: paginationTextButton('Sau'),
@@ -18,6 +23,7 @@ export const paginationTextControls: Pick<PaginationProps, 'prevIcon' | 'nextIco
   jumpNextIcon: '…',
 };
 
+// Bảng màu lõi dùng làm nguồn duy nhất cho cả CSS variables và Ant Design tokens.
 export const colorPalette = {
   canvas: '#F9FAFB',
   surface: '#FFFFFF',
@@ -76,6 +82,7 @@ export const colorPalette = {
 type CssVariableName = `--${string}`;
 type ThemeCssVariables = CSSProperties & Record<CssVariableName, string>;
 
+// Biến CSS gắn lên container gốc để stylesheet thuần tái sử dụng cùng bảng màu với AntD.
 export const themeCssVariables: ThemeCssVariables = {
   '--canvas': colorPalette.canvas,
   '--surface': colorPalette.surface,
@@ -141,10 +148,12 @@ export const themeCssVariables: ThemeCssVariables = {
   '--focus-ring': 'rgb(15 118 110 / 18%)',
 };
 
+// Chuỗi CSS `:root` được inject qua thẻ `<style>` nhằm phủ biến màu cho cả portal (Modal, Drawer, Popover).
 export const themeRootCss = `:root{${Object.entries(themeCssVariables)
   .map(([name, value]) => `${name}:${String(value)}`)
   .join(';')}}`;
 
+// Cấu hình theme cho `ConfigProvider` của Ant Design, đồng bộ chiều cao control, bo góc và màu trạng thái.
 export const antTheme: ThemeConfig = {
   components: {
     Button: {

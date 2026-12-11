@@ -1,3 +1,4 @@
+// Cung cấp adapter thanh toán giả cho môi trường sử dụng gateway fake.
 import {
   PAYMENT_IPN_PROTOCOL_VERSION,
   type PaymentGatewayPort,
@@ -5,9 +6,11 @@ import {
   type CreateCheckoutInput,
 } from '../application/ports/payment-gateway.port.js';
 
+/** Tạo checkout giả và kiểm tra thông báo bằng cấu hình thử nghiệm. */
 export class FakePaymentGateway implements PaymentGatewayPort {
   constructor(private readonly webhookSecret = 'local-fake-payment-secret') {}
 
+  /** Tạo tham chiếu và phản hồi checkout cho luồng giả lập. */
   createCheckout(input: CreateCheckoutInput): Promise<CheckoutSession> {
     return Promise.resolve({
       checkoutFields: {},
@@ -17,6 +20,7 @@ export class FakePaymentGateway implements PaymentGatewayPort {
     });
   }
 
+  /** Kiểm tra thông báo giả trước khi chuyển thành sự kiện nghiệp vụ. */
   verifyIpn(input: import('../application/ports/payment-gateway.port.js').PaymentIpnInput): Promise<import('../application/ports/payment-gateway.port.js').VerifiedPaymentEvent> {
     if (input.signature !== this.webhookSecret) {
       return Promise.reject(new Error('INVALID_PAYMENT_SIGNATURE'));

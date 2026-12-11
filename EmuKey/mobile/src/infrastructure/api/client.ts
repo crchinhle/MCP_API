@@ -1,3 +1,7 @@
+/**
+ * Tầng infrastructure/api: HTTP client trung tâm giao tiếp với backend EmuKey.
+ * Quản lý phiên đăng nhập trên SecureStore, tự động làm mới access token, idempotency tạo đơn, lưu activation key và push token.
+ */
 import * as Crypto from 'expo-crypto';
 import * as SecureStore from 'expo-secure-store';
 import { sha256 } from '@noble/hashes/sha256';
@@ -185,14 +189,17 @@ export interface MobileNotificationPage {
   nextCursor: string | null;
 }
 
+/** Lấy chi tiết một thông báo theo `id` (dùng khi người dùng chạm push notification). */
 export async function getNotification(id:string):Promise<MobileNotification> {
   return json(await request(`/notifications/${encodeURIComponent(id)}`));
 }
 
+/** Lấy nội dung một đoạn tri thức (knowledge chunk) cụ thể để hiển thị trích dẫn AI. */
 export async function getKnowledgeChunk(documentId: string, chunkId: string): Promise<KnowledgeChunkDto> {
   return json(await request(`/knowledge/documents/${encodeURIComponent(documentId)}/chunks/${encodeURIComponent(chunkId)}`));
 }
 
+// Bộ đếm thế hệ phiên/tài khoản giúp hủy kết quả của các request cũ nếu người dùng đã đăng xuất hoặc đổi tài khoản giữa chừng.
 let activeSession: MobileSession | null = null;
 const sessionListeners = new Set<(session: MobileSession | null) => void>();
 let refreshWork: { session: MobileSession; promise: Promise<void> } | null = null;
@@ -202,12 +209,14 @@ let sessionGeneration = 0;
 let accountGeneration = 0;
 let storageWork: Promise<void> = Promise.resolve();
 
+/** Chuỗi hóa các thao tác đọc-ghi SecureStore để tránh ghi đè lẫn nhau khi nhiều tác vụ chạy song song. */
 function serializeStorage(work: () => Promise<void>): Promise<void> {
   storageWork = storageWork.catch(() => undefined).then(work);
   return storageWork;
 }
 
 function privateIndex(userId: string): string { return `emukey_private_index_${userId}`; }
+/** Lưu dữ liệu nhạy cảm của `userId` vào SecureStore và ghi chỉ mục khóa để có thể dọn sạch khi đăng xuất. */
 async function savePrivateValue(userId: string, key: string, value: string): Promise<void> {
   await serializeStorage(async () => {
     if ((activeSession?.user.id ?? 'anonymous') !== userId) throw new MobileApiError(401);
@@ -217,6 +226,7 @@ async function savePrivateValue(userId: string, key: string, value: string): Pro
     await SecureStore.setItemAsync(key, value, { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY });
   });
 }
+/** Xóa toàn bộ các khóa nhạy cảm đã đánh chỉ mục của `userId` khỏi SecureStore. */
 async function clearPrivateValues(userId: string): Promise<void> {
   await serializeStorage(async () => {
     const index = JSON.parse(await SecureStore.getItemAsync(privateIndex(userId)) ?? '[]') as string[];
@@ -224,11 +234,13 @@ async function clearPrivateValues(userId: string): Promise<void> {
     await SecureStore.deleteItemAsync(privateIndex(userId));
   });
 }
+/** Đăng ký listener nhận thông báo mỗi khi phiên đăng nhập thay đổi; trả về hàm hủy đăng ký. */
 export function subscribeSession(listener: (session: MobileSession | null) => void): () => void {
   sessionListeners.add(listener);
   return () => { sessionListeners.delete(listener); };
 }
 
+/** Lỗi chuẩn hóa từ HTTP API kèm mã trạng thái, mã lỗi nghiệp vụ và thời gian chờ `Retry-After` (nếu có). */
 export class MobileApiError extends Error {
   constructor(
     readonly status: number,
@@ -241,6 +253,10 @@ export class MobileApiError extends Error {
   }
 }
 
+/**
+ * Khôi phục phiên đăng nhập đã lưu từ SecureStore khi mở app.
+ * Bỏ qua dữ liệu nếu không phải vai trò `CUSTOMER` hoặc phiên đã bị thay đổi trong lúc đang đọc.
+ */
 export async function restoreSession(): Promise<MobileSession | null> {
   if (activeSession) return activeSession;
   const generation = sessionGeneration;
@@ -257,6 +273,7 @@ export async function restoreSession(): Promise<MobileSession | null> {
   }
 }
 
+/** Cập nhật phiên trong bộ nhớ, phát sự kiện tới các subscriber và đồng bộ xuống SecureStore. */
 async function saveSession(session: MobileSession | null): Promise<void> {
   activeSession = session;
   refreshRequest = null;
@@ -268,6 +285,7 @@ async function saveSession(session: MobileSession | null): Promise<void> {
   });
 }
 
+/** Vô hiệu hóa phiên hiện tại khi token không còn hợp lệ và xóa sạch dữ liệu nhạy cảm của user đó khỏi SecureStore. */
 async function invalidateSession(session: MobileSession): Promise<void> {
   if (activeSession !== session) return;
   accountGeneration += 1;
@@ -275,8 +293,13 @@ async function invalidateSession(session: MobileSession): Promise<void> {
   finally { await clearPrivateValues(session.user.id); }
 }
 
+/**
+ * Gửi HTTP request tới backend với timeout 8 giây, tự gắn Bearer token và xử lý làm mới phiên khi gặp HTTP 401.
+ * Gộp chung tác vụ refresh cho các request 401 đồng thời và chặn tự động replay request ghi không có `Idempotency-Key`.
+ */
 async function request(path: string, init: RequestInit = {}, authenticated = true, retried = false): Promise<Response> {
   const sessionAtStart = activeSession;
+  // Chặn request mới khi phiên đang trong quá trình đăng xuất để tránh gửi token sắp bị thu hồi.
   if (authenticated && sessionAtStart && logoutOperations.has(sessionAtStart)) throw new MobileApiError(401);
   const accountAtStart = accountGeneration;
   const controller = new AbortController();
@@ -297,14 +320,17 @@ async function request(path: string, init: RequestInit = {}, authenticated = tru
       if (accountAtStart !== accountGeneration || activeSession?.user.id !== sessionAtStart.user.id) throw new MobileApiError(401);
       const replay = () => {
         if (accountAtStart !== accountGeneration || activeSession?.user.id !== sessionAtStart.user.id) throw new MobileApiError(401);
+        // Không tự động gửi lại request thay đổi dữ liệu thiếu Idempotency-Key để tránh thực thi trùng lặp phía server.
         if (!['GET', 'HEAD'].includes((init.method ?? 'GET').toUpperCase()) && !headers.has('Idempotency-Key')) {
           throw new MobileApiError(409, 'Phiên đã được làm mới. Vui lòng thực hiện lại thao tác.');
         }
         return request(path, init, authenticated, true);
       };
+      // Nếu một request khác đã làm mới phiên thành công trước đó thì dùng ngay token mới để replay.
       if (activeSession !== sessionAtStart) return replay();
       if (!sessionAtStart.refreshToken) { await invalidateSession(sessionAtStart); return response; }
       if (refreshWork?.session !== sessionAtStart) {
+        // Giữ cùng X-Refresh-Request-Id cho cùng phiên để server nhận diện retry refresh an toàn khi mạng chập chờn.
         if (refreshRequest?.session !== sessionAtStart) {
           refreshRequest = { session: sessionAtStart, id: Crypto.randomUUID() };
         }
@@ -342,6 +368,7 @@ async function request(path: string, init: RequestInit = {}, authenticated = tru
   }
 }
 
+/** Giải mã JSON từ Response; ném `MobileApiError` kèm mã lỗi và header `Retry-After` nếu HTTP status không thành công. */
 async function json<T>(response: Response): Promise<T> {
   if (!response.ok) {
     let message: string | undefined;
@@ -366,6 +393,7 @@ async function json<T>(response: Response): Promise<T> {
   return response.json() as Promise<T>;
 }
 
+/** Đăng ký tài khoản khách hàng mới (không yêu cầu đăng nhập). */
 export async function register(input: RegisterDto): Promise<void> {
   await json<unknown>(
     await request(
@@ -383,32 +411,41 @@ export async function register(input: RegisterDto): Promise<void> {
   );
 }
 
+/** Xác minh địa chỉ email bằng mã token từ đường dẫn xác thực. */
 export async function verifyEmail(token: string): Promise<void> {
   await json<void>(
     await request('/auth/verify-email', { method: 'POST', body: JSON.stringify({ token: token.trim() }) }, false),
   );
 }
 
+/** Yêu cầu gửi lại email xác minh tài khoản. */
 export async function resendVerification(email: string): Promise<{ accepted: boolean }> {
   return json(
     await request('/auth/resend-verification', { method: 'POST', body: JSON.stringify({ email: email.trim() }) }, false),
   );
 }
 
+/** Gửi yêu cầu đặt lại mật khẩu qua email. */
 export async function forgotPassword(email: string): Promise<void> {
   await json<void>(await request('/auth/forgot-password', { method: 'POST', body: JSON.stringify({ email: email.trim() }) }, false));
 }
 
+/** Đặt mật khẩu mới bằng token khôi phục đã nhận qua email. */
 export async function resetPassword(token: string, password: string): Promise<void> {
   await json<void>(
     await request('/auth/reset-password', { method: 'POST', body: JSON.stringify({ token: token.trim(), password }) }, false),
   );
 }
 
+/** Đổi mật khẩu cho tài khoản đang đăng nhập. */
 export async function changePassword(input: ChangePasswordDto): Promise<{ changed: boolean }> {
   return json(await request('/auth/password', { method: 'PUT', body: JSON.stringify(input) }));
 }
 
+/**
+ * Đăng nhập tài khoản khách hàng trên mobile và lưu phiên vào SecureStore.
+ * Chờ các thao tác đăng xuất đang chạy cho cùng email hoàn tất, chỉ cho phép vai trò `CUSTOMER` và xóa dữ liệu riêng nếu đổi tài khoản.
+ */
 export async function login(email: string, password: string): Promise<MobileSession> {
   const generation = ++accountGeneration;
   sessionGeneration += 1;
@@ -437,6 +474,10 @@ export async function login(email: string, password: string): Promise<MobileSess
   return session;
 }
 
+/**
+ * Đăng xuất phiên hiện tại theo thứ tự an toàn: gỡ push token, thu hồi refresh token trên server, xóa dữ liệu nhạy cảm, checkout intent và phiên cục bộ.
+ * Gộp các lần gọi đồng thời trên cùng phiên bằng `logoutOperations` để tránh thu hồi trùng lặp.
+ */
 export async function logout(): Promise<void> {
   const session = activeSession;
   if (!session) return;
@@ -482,6 +523,7 @@ export async function logout(): Promise<void> {
   return work;
 }
 
+/** Gắn các tham số truy vấn hợp lệ (bỏ qua `null`, `undefined`, chuỗi rỗng) vào đường dẫn API. */
 function buildQueryPath(
   basePath: string,
   params: Record<string, string | number | null | undefined>,
@@ -496,6 +538,7 @@ function buildQueryPath(
   return qs ? `${basePath}?${qs}` : basePath;
 }
 
+/** Gọi endpoint phân trang kiểu cursor và đọc con trỏ trang kế tiếp từ header `X-Next-Cursor`. */
 async function requestCursorPage<T>(
   basePath: string,
   params: Record<string, string | number | null | undefined> = {},
@@ -512,10 +555,12 @@ async function requestCursorPage<T>(
   };
 }
 
+/** Lấy danh sách đơn hàng của khách hàng hiện tại. */
 export async function listOrders(): Promise<MobileOrderSummary[]> {
   return json(await request('/orders'));
 }
 
+/** Lấy một trang đơn hàng theo phân trang cursor. */
 export async function listOrdersPage(
   params?: CursorPaginationParams,
 ): Promise<CursorPage<MobileOrderSummary>> {
@@ -525,14 +570,17 @@ export async function listOrdersPage(
   });
 }
 
+/** Lấy thông tin chi tiết một đơn hàng theo `id`. */
 export async function getOrder(id: string): Promise<MobileOrderDetail> {
   return json(await request(`/orders/${encodeURIComponent(id)}`));
 }
 
+/** Lấy hồ sơ tài khoản mới nhất từ server. */
 export async function getProfile(): Promise<MobileUser> {
   return json(await request('/auth/profile'));
 }
 
+/** Cập nhật hồ sơ người dùng trên server và đồng bộ lại thông tin `user` trong phiên SecureStore. */
 export async function updateProfile(input: ProfileDto): Promise<MobileUser> {
   const profile = await json<MobileUser>(
     await request('/auth/profile', { method: 'PUT', body: JSON.stringify(input) }),
@@ -541,10 +589,12 @@ export async function updateProfile(input: ProfileDto): Promise<MobileUser> {
   return profile;
 }
 
+/** Lấy danh mục sản phẩm công khai (không cần đăng nhập). */
 export async function listProducts(): Promise<MobileProduct[]> {
   return json(await request('/products', {}, false));
 }
 
+/** Lấy danh sách chương trình khuyến mãi đang áp dụng cho một sản phẩm. */
 export async function getProductPromotions(
   productId: string,
 ): Promise<MobileProductPromotion[]> {
@@ -553,6 +603,7 @@ export async function getProductPromotions(
   );
 }
 
+/** Tính thử mức giảm giá và số tiền phải trả khi áp dụng mã khuyến mãi cho cấu hình gói. */
 export async function quotePromotion(
   input: PromotionQuoteRequest,
 ): Promise<MobilePromotionQuote> {
@@ -567,6 +618,7 @@ export async function quotePromotion(
   );
 }
 
+/** So sánh thông số giữa các gói dịch vụ theo danh sách `ids`. */
 export async function comparePlans(ids: readonly string[]): Promise<MobilePlanComparison> {
   return json(
     await request(
@@ -577,8 +629,13 @@ export async function comparePlans(ids: readonly string[]): Promise<MobilePlanCo
   );
 }
 
+// Chống bấm đúp/gọi trùng tạo cùng một đơn hàng trong khi request đầu tiên chưa hoàn tất.
 const pendingOrderCreations = new Map<string, Promise<MobileOrderDetail>>();
 
+/**
+ * Tạo đơn hàng mới có bảo vệ idempotency bằng SHA-256 trên `(userId, payload)` lưu trong SecureStore.
+ * Tự động tái sử dụng đơn đang chờ từ `checkout-intent` (nếu chưa hủy/hết hạn) và lưu lại intent sau khi tạo thành công.
+ */
 export async function createOrder(
   input: MobileCreateOrderInput,
   licenseKey?: string,
@@ -664,14 +721,17 @@ export async function createOrder(
   }
 }
 
+/** Lấy nội dung và hash điều khoản dịch vụ cần chấp nhận cho đơn hàng. */
 export async function getOrderTerms(id: string): Promise<MobileOrderTerms> {
   return json(await request(`/orders/${encodeURIComponent(id)}/service-terms`));
 }
 
+/** Xem trước thông tin và chi phí gia hạn cho một bản quyền. */
 export async function getRenewalPreview(licenseId: string): Promise<MobileRenewalPreview> {
   return json(await request(`/orders/renewal-preview/${encodeURIComponent(licenseId)}`));
 }
 
+/** Ghi nhận người dùng đã chấp nhận đúng phiên bản và hash điều khoản dịch vụ của đơn hàng. */
 export async function acceptServiceTerms(order: MobileOrderDetail, terms: Pick<MobileOrderTerms, 'version' | 'hash'>): Promise<MobileOrderDetail> {
   return json(
       await request(`/orders/${encodeURIComponent(order.id)}/accept-service-terms`, {
@@ -685,28 +745,33 @@ export async function acceptServiceTerms(order: MobileOrderDetail, terms: Pick<M
   );
 }
 
+/** Kiểm tra xem đơn hàng có được phép thử thanh toán lại hay không. */
 export async function getPaymentRetryDecision(id: string): Promise<PaymentRetryDecisionDto> {
   return json(await request(`/orders/${encodeURIComponent(id)}/payment-retry`));
 }
 
+/** Khởi tạo phiên thanh toán (checkout session / QR) cho đơn hàng. */
 export async function createCheckout(id: string): Promise<MobileCheckoutSession> {
   return json(
     await request(`/orders/${encodeURIComponent(id)}/checkout`, { method: 'POST' }),
   );
 }
 
+/** Hủy một đơn hàng chưa hoàn tất thanh toán. */
 export async function cancelOrder(id: string): Promise<MobileOrderDetail> {
   return json(
     await request(`/orders/${encodeURIComponent(id)}/cancel`, { method: 'POST' }),
   );
 }
 
+/** Lấy lịch sử thanh toán (tùy chọn lọc theo `orderId`). */
 export async function listPaymentHistory(options?: {
   orderId?: string;
 }): Promise<PaymentHistoryDto[]> {
   return json(await request(buildQueryPath('/payments/history', { orderId: options?.orderId })));
 }
 
+/** Lấy một trang lịch sử thanh toán theo phân trang cursor. */
 export async function listPaymentHistoryPage(
   params?: CursorPaginationParams & { orderId?: string },
 ): Promise<CursorPage<PaymentHistoryDto>> {
@@ -717,11 +782,17 @@ export async function listPaymentHistoryPage(
   });
 }
 
+/** Lấy danh sách bản quyền thuộc tài khoản hiện tại. */
 export async function listLicenses(): Promise<MobileLicense[]> {
   return json(await request('/licenses'));
 }
+/** Lấy thông tin chi tiết một bản quyền theo `id`. */
 export async function getLicense(id:string):Promise<MobileLicense> {return json(await request(`/licenses/${encodeURIComponent(id)}`));}
 
+/**
+ * Nhận activation key một lần từ server với `Idempotency-Key` (`deliveryId`) lưu trong SecureStore.
+ * Lưu khóa cục bộ trước khi gửi xác nhận đã nhận (`ack`) để tránh mất khóa nếu app bị gián đoạn giữa chừng.
+ */
 export async function retrieveActivationKey(id: string, keyVersion?: number): Promise<ActivationKeyDto> {
   const userId = activeSession?.user.id ?? 'anonymous';
   const intentKey = `emukey_key_delivery_${userId}_${id}_${keyVersion ?? 'current'}`;
@@ -742,6 +813,7 @@ export async function retrieveActivationKey(id: string, keyVersion?: number): Pr
 interface SavedActivationKey { activationKey: string; keyVersion?: number; deliveryId?: string; acknowledged: boolean }
 function activationStorageKey(userId: string, licenseId: string): string { return `${ACTIVATION_KEY_PREFIX}${userId}_${licenseId}`; }
 
+/** Gửi xác nhận (`ack`) tới server cho activation key đã lưu cục bộ và đánh dấu `acknowledged = true`. */
 async function acknowledgeSavedKey(userId: string, licenseId: string, receipt: SavedActivationKey): Promise<void> {
   if (!receipt.deliveryId || !receipt.keyVersion || receipt.acknowledged) return;
   if ((activeSession?.user.id ?? 'anonymous') !== userId) throw new MobileApiError(401);
@@ -752,11 +824,16 @@ async function acknowledgeSavedKey(userId: string, licenseId: string, receipt: S
   await savePrivateValue(userId, activationStorageKey(userId, licenseId), JSON.stringify({ ...receipt, acknowledged: true }));
 }
 
+/** Lưu thủ công activation key vào SecureStore cho `licenseId` thuộc người dùng hiện tại. */
 export async function storeActivationKey(licenseId: string, key: string): Promise<void> {
   const userId = activeSession?.user.id ?? 'anonymous';
   await savePrivateValue(userId, activationStorageKey(userId, licenseId), JSON.stringify({ activationKey: key, acknowledged: true } satisfies SavedActivationKey));
 }
 
+/**
+ * Đọc activation key đã lưu trong SecureStore; tự xóa nếu dữ liệu hỏng hoặc lệch `keyVersion`.
+ * Nếu bản ghi cũ chưa gửi `ack` thành công, tự động gửi lại xác nhận trước khi trả khóa về.
+ */
 export async function loadActivationKey(licenseId: string, keyVersion?: number): Promise<string | null> {
   const userId = activeSession?.user.id ?? 'anonymous';
   const storageKey = activationStorageKey(userId, licenseId);
@@ -773,6 +850,10 @@ export async function loadActivationKey(licenseId: string, keyVersion?: number):
   return receipt.activationKey;
 }
 
+/**
+ * Yêu cầu xác minh hành động nhạy cảm trên bản quyền (xoay khóa, thu hồi thiết bị, khôi phục khóa).
+ * Lưu lại trạng thái chờ vào SecureStore để `RootNavigator` tự điều hướng lại màn bản quyền khi quay về app.
+ */
 export async function requestLicensingActionVerification(licenseId: string, action: 'ROTATE_KEY' | 'REVOKE_DEVICE' | 'REMOTE_REVOKE_DEVICE' | 'KEY_RECOVERY', deviceId?: string): Promise<{ accepted: boolean }> {
   const userId = activeSession?.user.id ?? 'anonymous';
   const license = await getLicense(licenseId);
@@ -780,6 +861,10 @@ export async function requestLicensingActionVerification(licenseId: string, acti
   return json(await request('/licenses/action-verification', { method: 'POST', body: JSON.stringify({ action, ...(deviceId ? { deviceId } : {}), licenseId }) }));
 }
 
+/**
+ * Kiểm tra hành động bản quyền đang chờ xác minh (hết hạn sau 24 giờ) và đối chiếu trạng thái thực tế từ server.
+ * Tự xóa intent khỏi SecureStore khi hành động đã hoàn tất (tăng `keyVersion` hoặc thiết bị đã `REVOKED`).
+ */
 export async function pendingLicensingAction(): Promise<{ licenseId: string } | null> {
   if (!activeSession) return null;
   const userId = activeSession.user.id;
@@ -796,40 +881,49 @@ export async function pendingLicensingAction(): Promise<{ licenseId: string } | 
   return { licenseId: intent.licenseId };
 }
 
+/** Cập nhật tên hiển thị cho thiết bị đã kích hoạt trong một bản quyền. */
 export async function updateDeviceMetadata(licenseId: string, deviceId: string, displayName: string): Promise<LicenseDeviceDto> {
   return json(await request(`/licenses/${encodeURIComponent(licenseId)}/devices/${encodeURIComponent(deviceId)}`, {
     method: 'PATCH', body: JSON.stringify({ displayName }),
   }));
 }
 
+/** Tra cứu trạng thái thực thi bất đồng bộ của một lệnh bản quyền (xoay khóa / khôi phục khóa). */
 export async function getCommandStatus(commandId: string): Promise<Phase6CommandStatusDto> {
   return json(await request(`/commands/${encodeURIComponent(commandId)}`));
 }
 
+/** Lấy danh sách thiết bị đang gắn với một bản quyền. */
 export async function listDevices(licenseId: string): Promise<MobileDevice[]> {
   return json(await request(`/licenses/${encodeURIComponent(licenseId)}/devices`));
 }
 
+/** Yêu cầu server tạo challenge để thiết bị ký bằng private key secp256k1 khi kích hoạt hoặc xác thực. */
 export async function createActivationChallenge(input: ActivationChallengeDto, authenticated = true): Promise<DeviceChallengeDto> {
   return json(await request('/activations/challenge', { method: 'POST', body: JSON.stringify(input) }, authenticated));
 }
 
+/** Thu hồi thiết bị hiện tại gắn với bản quyền (có chữ ký xác thực từ thiết bị). */
 export async function revokeDevice(licenseId: string, deviceId: string, input: RevokeDeviceDto): Promise<LicenseDeviceDto> {
   return json(await request(`/licenses/${encodeURIComponent(licenseId)}/devices/${encodeURIComponent(deviceId)}/revoke`, { method: 'POST', body: JSON.stringify(input) }));
 }
 
+/** Thu hồi thiết bị từ xa bằng `actionToken` xác minh email và mật khẩu hiện tại. */
 export async function remoteRevokeDevice(licenseId: string, deviceId: string, input: { actionToken: string; currentPassword: string }): Promise<LicenseDeviceDto> {
   return json(await request(`/licenses/${encodeURIComponent(licenseId)}/devices/${encodeURIComponent(deviceId)}/remote-revoke`, { method: 'POST', body: JSON.stringify(input) }));
 }
 
+/** Khởi tạo lệnh xoay (rotate) activation key cho bản quyền. */
 export async function rotateActivationKey(licenseId: string, input: RotateActivationKeyDto): Promise<Phase6CommandDto> {
   return json(await request(`/licenses/${encodeURIComponent(licenseId)}/activation-key/rotate`, { method: 'POST', body: JSON.stringify(input) }));
 }
 
+/** Khởi tạo lệnh khôi phục activation key khi bị mất bằng `actionToken` và mật khẩu hiện tại. */
 export async function recoverActivationKey(licenseId: string, input: { actionToken: string; currentPassword: string }): Promise<Phase6CommandDto> {
   return json(await request(`/licenses/${encodeURIComponent(licenseId)}/activation-key/recover`, { method: 'POST', body: JSON.stringify(input) }));
 }
 
+/** Tra cứu xác thực công khai một bản quyền theo `publicId` (không cần đăng nhập). */
 export async function verifyPublicLicense(
   publicId: string,
 ): Promise<PublicLicenseVerificationDto> {
@@ -838,18 +932,22 @@ export async function verifyPublicLicense(
   );
 }
 
+/** Lấy danh sách hội thoại hỗ trợ của khách hàng. */
 export async function listConversations(): Promise<MobileConversation[]> {
   return json(await request('/conversations'));
 }
 
+/** Lấy thông tin chi tiết một hội thoại hỗ trợ. */
 export async function getConversation(conversationId: string): Promise<MobileConversation> {
   return json(await request(`/conversations/${encodeURIComponent(conversationId)}`));
 }
 
+/** Lấy toàn bộ tin nhắn trong một hội thoại hỗ trợ. */
 export async function listConversationMessages(conversationId: string): Promise<MobileConversationMessage[]> {
   return json(await request(`/conversations/${encodeURIComponent(conversationId)}/messages`));
 }
 
+/** Lấy một trang tin nhắn hội thoại theo phân trang cursor. */
 export async function listConversationMessagesPage(
   conversationId: string,
   params?: CursorPaginationParams,
@@ -863,6 +961,7 @@ export async function listConversationMessagesPage(
   );
 }
 
+/** Đóng hội thoại hỗ trợ hiện tại. */
 export async function closeConversation(conversationId: string): Promise<MobileConversation> {
   return json(
     await request(`/conversations/${encodeURIComponent(conversationId)}/close`, {
@@ -871,6 +970,7 @@ export async function closeConversation(conversationId: string): Promise<MobileC
   );
 }
 
+/** Tạo mới hội thoại hỗ trợ (chấp nhận tiêu đề đơn giản kèm `orderId` hoặc DTO đầy đủ). */
 export async function createConversation(
   titleOrInput: string | CreateConversationDto = 'Hội thoại hỗ trợ',
   orderId?: string,
@@ -891,14 +991,17 @@ export async function createConversation(
   );
 }
 
+/** Gửi thêm một tin nhắn từ khách hàng vào hội thoại với `clientMessageId` chống trùng lặp. */
 export async function appendConversationMessage(conversationId: string, clientMessageId: string, content: string): Promise<{ serverSequence: number; content: string }> {
   return json(await request(`/conversations/${encodeURIComponent(conversationId)}/messages`, { method: 'POST', body: JSON.stringify({ clientMessageId, content }) }));
 }
 
+/** Gửi câu hỏi tới trợ lý AI trong ngữ cảnh một hội thoại đã tạo. */
 export async function askConversationAi(conversationId: string, question: string, clientMessageId?: string): Promise<AiAnswerDto> {
   return json(await request(`/conversations/${encodeURIComponent(conversationId)}/ai-ask`, { method: 'POST', body: JSON.stringify({ question, ...(clientMessageId ? { clientMessageId } : {}) }) }));
 }
 
+/** Chuyển hội thoại từ chế độ AI sang chờ nhân viên hỗ trợ xử lý. */
 export async function requestConversationSupport(conversationId: string, reason: string): Promise<MobileConversation> {
   return json(
     await request(`/conversations/${encodeURIComponent(conversationId)}/request-support`, {
@@ -908,12 +1011,14 @@ export async function requestConversationSupport(conversationId: string, reason:
   );
 }
 
+/** Hỏi trợ lý AI công khai dành cho khách chưa đăng nhập. */
 export async function askPublicAi(input: PublicAiAskDto): Promise<PublicAiAnswerDto> {
   return json(
     await request('/public/assistant/ask', { method: 'POST', body: JSON.stringify(input) }, false),
   );
 }
 
+/** Tìm kiếm và lọc danh sách tài liệu trợ giúp công khai. */
 export async function listPublicKnowledgeDocuments(params: {
   search?: string;
   tag?: string;
@@ -931,31 +1036,40 @@ export async function listPublicKnowledgeDocuments(params: {
   return json(await request(`/knowledge/public/documents${qs ? `?${qs}` : ''}`, {}, false));
 }
 
+/** Lấy nội dung chi tiết một tài liệu trợ giúp công khai theo `id`. */
 export async function getPublicKnowledgeDocument(id: string): Promise<PublicKnowledgeDetailDto> {
   return json(await request(`/knowledge/public/documents/${encodeURIComponent(id)}`, {}, false));
 }
 
+/** Lấy danh sách thông báo của người dùng kèm hỗ trợ phân trang cursor. */
 export async function listNotifications(cursor?: string, limit = 20): Promise<MobileNotificationPage | MobileNotification[]> {
   const params = new URLSearchParams({ limit: String(limit) });
   if (cursor) params.set('cursor', cursor);
   return json(await request(`/notifications?${params.toString()}`));
 }
 
+/** Đánh dấu một thông báo đã đọc trên server. */
 export async function markNotificationRead(notificationId: string): Promise<MobileNotification> {
   return json(await request(`/notifications/${encodeURIComponent(notificationId)}/read`, { method: 'POST' }));
 }
 
+/** Đăng ký push token với backend và lưu lại trong SecureStore để dọn dẹp khi đổi token hoặc đăng xuất. */
 export async function registerPushToken(token: string, provider: 'FCM' | 'EXPO'): Promise<void> {
   await json<void>(await request('/notifications/push-tokens', { method: 'POST', body: JSON.stringify({ provider, token }) }));
   await SecureStore.setItemAsync(PUSH_TOKEN_KEY, token);
 }
 
+/** Gỡ bỏ một push token đã đăng ký khỏi backend. */
 export async function removePushToken(token: string): Promise<void> {
   await json<void>(await request('/notifications/push-tokens/remove', { method: 'POST', body: JSON.stringify({ token }) }));
 }
 
 // Native tokens from Expo Notifications are FCM on Android, APNs on iOS.
 // The installed backend adapter supports FCM; never label an APNs token as FCM.
+/**
+ * Xin quyền thông báo trên Android, đăng ký FCM push token và lắng nghe khi token xoay vòng.
+ * Dùng `pushRegistrationGeneration` để hủy đăng ký cũ khi phiên thay đổi; lỗi thiết lập không làm gián đoạn truy cập tài khoản.
+ */
 export function observeDevicePushTokens(): () => void {
   const generation = ++pushRegistrationGeneration;
   let subscription: { remove(): void } | undefined;
@@ -987,6 +1101,10 @@ export function observeDevicePushTokens(): () => void {
   return () => { if (active()) pushRegistrationGeneration += 1; subscription?.remove(); };
 }
 
+/**
+ * Lắng nghe sự kiện người dùng chạm vào push notification (cả lúc đang mở app lẫn cold-start) và gọi `onNotification`.
+ * Chỉ chuyển tiếp `notificationId` đúng định dạng UUID và xóa phản hồi cuối sau khi đã xử lý.
+ */
 export function observeNotificationResponses(onNotification:(id:string)=>void):()=>void {
   let active=true;
   let subscription:{remove():void}|undefined;

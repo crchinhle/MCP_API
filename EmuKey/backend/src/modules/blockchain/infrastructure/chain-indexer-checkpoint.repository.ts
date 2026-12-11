@@ -1,3 +1,4 @@
+// Lưu checkpoint quét block, lease và dữ liệu định danh event cho indexer.
 import { Pool } from 'pg';
 import type { Hex } from 'viem';
 
@@ -42,9 +43,11 @@ export interface PendingReceiptBlock {
 const SUBMITTED_RECEIPT_BLOCK = "status='SUBMITTED' AND receipt_status='SUCCESS' AND receipt_block_number IS NOT NULL";
 const REGISTRY_RECEIPT_WORK = `network=$1 AND chain_id=$2 AND contract_address=lower($3) AND ${SUBMITTED_RECEIPT_BLOCK}`;
 
+/** Chia phạm vi quét theo registry và kiểm soát tiến độ giữa các worker. */
 export class ChainIndexerCheckpointRepository {
   constructor(private readonly pool: Pool) {}
 
+  /** Tìm registry có receipt đang chờ đối chiếu event. */
   async pendingReceiptRegistries(
     chain: Pick<CheckpointOwner, 'network' | 'chainId'>,
     contractAddresses: string[],
@@ -61,6 +64,7 @@ export class ChainIndexerCheckpointRepository {
     return result.rows.map(({ address }) => address);
   }
 
+  /** Liệt kê block receipt cần được kiểm tra lại. */
   async pendingReceiptBlocks(
     owner: CheckpointOwner,
     deploymentBlock: number,
@@ -69,6 +73,7 @@ export class ChainIndexerCheckpointRepository {
     limit: number,
   ): Promise<PendingReceiptBlock[]> {
     const result = await this.pool.query<{ receipt_block_number: string; receipt_block_hash: Hex; targets: ReceiptEventTarget[] }>(
+      // Chọn nhóm block cần đối soát receipt để giới hạn phạm vi truy vấn mỗi lượt.
       `WITH blocks AS (
          SELECT DISTINCT receipt_block_number FROM chain_commands
          WHERE ${REGISTRY_RECEIPT_WORK}
@@ -87,10 +92,12 @@ export class ChainIndexerCheckpointRepository {
     }));
   }
 
+  /** Đặt lại thông tin kiểm tra của nhóm receipt theo block. */
   async recheckReceiptBlock(owner: CheckpointOwner, blockNumber: number, blockHash: Hex): Promise<void> {
     // The receipt is immutable. Reuse the existing same-hash reconciliation
     // path for a canonical mismatch, without taking over an active claim.
     await this.pool.query(
+      // Đưa lệnh trong block lệch về trạng thái chưa rõ để worker truy vấn receipt lại.
       `WITH candidates AS (
          SELECT id FROM chain_commands WHERE ${REGISTRY_RECEIPT_WORK}
            AND receipt_block_number=$4 AND receipt_block_hash=$5
@@ -105,6 +112,7 @@ export class ChainIndexerCheckpointRepository {
     );
   }
 
+  /** Đọc thông tin block gốc của các registry trong namespace. */
   async namespaceRegistryOrigins(
     chain: Pick<CheckpointOwner, 'network' | 'chainId'>,
   ): Promise<CheckpointOwner[]> {
@@ -118,6 +126,7 @@ export class ChainIndexerCheckpointRepository {
     return result.rows.map((row) => ({ network: chain.network.toLowerCase(), chainId: chain.chainId, contractAddress: row.contract_address }));
   }
 
+  /** Giữ lease phạm vi block để tránh hai worker cập nhật cùng checkpoint. */
   async claimRange(
     owner: CheckpointOwner,
     workerId: string,
@@ -151,6 +160,7 @@ export class ChainIndexerCheckpointRepository {
     };
   }
 
+  /** Tiến checkpoint khi phạm vi đã xử lý vẫn thuộc lease hiện tại. */
   async completeRange(
     owner: CheckpointOwner,
     workerId: string,
@@ -179,6 +189,7 @@ export class ChainIndexerCheckpointRepository {
     );
   }
 
+  /** Trả lease để worker có thể nhận lại phạm vi quét. */
   async release(owner: CheckpointOwner, workerId: string): Promise<void> {
     await this.pool.query(
       `UPDATE chain_indexer_checkpoints SET locked_by=NULL, locked_at=NULL,
@@ -189,6 +200,7 @@ export class ChainIndexerCheckpointRepository {
     );
   }
 
+  /** Đọc định danh log đã lưu để so với dữ liệu RPC. */
   async eventIdentities(
     owner: CheckpointOwner,
     fromBlock: number,
@@ -221,6 +233,7 @@ export class ChainIndexerCheckpointRepository {
     }));
   }
 
+  /** Tìm các block có log đang gắn với lệnh. */
   async commandEventBlocks(owner: CheckpointOwner, commandId: string): Promise<number[]> {
     const result = await this.pool.query<{ block_number: string }>(
       `SELECT DISTINCT block_number FROM chain_events
@@ -231,6 +244,7 @@ export class ChainIndexerCheckpointRepository {
     return result.rows.map(({ block_number }) => Number(block_number));
   }
 
+  /** Đọc ngữ cảnh registry và lệnh cần đối chiếu event. */
   async commandContext(
     commandId: string,
   ): Promise<ChainCommandEventContext | null> {

@@ -1,3 +1,7 @@
+/**
+ * Tầng application (module assistance): quản lý các React Query hook cho cơ sở tri thức
+ * (knowledge base) gồm tài liệu nội bộ của nhà cung cấp/admin và trung tâm trợ giúp công khai.
+ */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import type {
@@ -10,6 +14,7 @@ import type {
 } from '../../infrastructure/api/generated';
 import { requestJson } from '../auth/authContext';
 
+/** Lấy cấu hình năng lực/giới hạn tải tài liệu tri thức (cache 60s vì ít thay đổi). */
 export function useKnowledgeCapabilities(enabled: boolean) {
   return useQuery({
     queryKey: ['knowledge', 'capabilities'],
@@ -19,6 +24,10 @@ export function useKnowledgeCapabilities(enabled: boolean) {
   });
 }
 
+/**
+ * Suy ra trạng thái hiển thị của một phiên bản tài liệu: `PUBLISHED` nếu đang là bản hiện hành,
+ * `PREVIOUS` nếu đã có phiên bản mới hơn cùng `logicalDocumentKey` đang phát hành, ngược lại giữ `status` gốc.
+ */
 export function knowledgeDocumentState(document: KnowledgeDocumentDto, documents: readonly KnowledgeDocumentDto[]) {
   if (document.isCurrent) return 'PUBLISHED';
   if (
@@ -34,6 +43,7 @@ export function knowledgeDocumentState(document: KnowledgeDocumentDto, documents
   return document.status;
 }
 
+/** Lấy danh sách toàn bộ tài liệu tri thức trong phạm vi quản trị của tài khoản hiện tại. */
 export function useKnowledgeDocuments() {
   return useQuery({
     queryKey: ['knowledge', 'documents'],
@@ -41,6 +51,7 @@ export function useKnowledgeDocuments() {
   });
 }
 
+/** Lấy chi tiết một tài liệu tri thức theo `id`; chỉ gọi API khi `id` hợp lệ. */
 export function useKnowledgeDocument(id: string | undefined) {
   return useQuery({
     queryKey: ['knowledge', 'documents', id],
@@ -49,6 +60,10 @@ export function useKnowledgeDocument(id: string | undefined) {
   });
 }
 
+/**
+ * Tải lên tài liệu tri thức mới (PDF/TXT) qua `FormData`; sau khi thành công sẽ
+ * `invalidateQueries` nhóm `['knowledge', 'documents']` để làm mới danh sách.
+ */
 export function useCreateKnowledgeDocument() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -81,6 +96,10 @@ export function useCreateKnowledgeDocument() {
   });
 }
 
+/**
+ * Phát hành (publish) một phiên bản tài liệu với kiểm tra phiên bản lạc quan (`expectedCurrentVersion`),
+ * đồng thời làm mới cả cache nội bộ (`documents`) và cache công khai (`public`).
+ */
 export function usePublishKnowledgeDocument() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -96,6 +115,7 @@ export function usePublishKnowledgeDocument() {
   });
 }
 
+/** Truy vấn tìm kiếm ngữ nghĩa trong cơ sở tri thức; chỉ kích hoạt khi câu hỏi không rỗng. */
 export function useKnowledgeSearch(question: string) {
   return useQuery({
     enabled: question.trim().length > 0,
@@ -109,6 +129,10 @@ export function useKnowledgeSearch(question: string) {
 }
 
 // PUBLIC READ HOOKS FOR HELP CENTER
+/**
+ * Lấy danh sách tài liệu công khai cho trang Help Center theo bộ lọc tìm kiếm, thẻ, sản phẩm và phân trang.
+ * Loại bỏ giá trị thẻ mặc định `'Tất cả'` khỏi query string để lấy toàn bộ kết quả.
+ */
 export function usePublicKnowledgeDocuments(params: {
   search?: string;
   tag?: string;
@@ -133,6 +157,7 @@ export function usePublicKnowledgeDocuments(params: {
   });
 }
 
+/** Lấy nội dung chi tiết một tài liệu công khai theo `id` cho trang Help Center (cache 60s). */
 export function usePublicKnowledgeDocument(id: string | undefined) {
   return useQuery({
     queryKey: ['knowledge', 'public', 'detail', id],

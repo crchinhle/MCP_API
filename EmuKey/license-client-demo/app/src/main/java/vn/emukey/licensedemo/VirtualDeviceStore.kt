@@ -1,3 +1,4 @@
+/** Lưu thiết bị ảo và kết quả kiểm tra bản quyền ở dạng mã hóa. */
 package vn.emukey.licensedemo
 
 import android.content.Context
@@ -37,19 +38,23 @@ internal data class VirtualDevice(
     val maxDevices: Int? = null,
 )
 
+/** Dẫn xuất secret riêng cho thiết bị ảo từ secret chung và mã thiết bị. */
 @OptIn(ExperimentalStdlibApi::class)
 internal fun deriveInstallationSecret(baseSecret: String, deviceCode: String): String {
+    // Đưa mã thiết bị vào HMAC để các thiết bị ảo cùng bản cài đặt có secret riêng.
     val algorithm = "HmacSHA256"
     return Mac.getInstance(algorithm).apply {
         init(SecretKeySpec(baseSecret.hexToByteArray(), algorithm))
     }.doFinal("device:$deviceCode".encodeToByteArray()).toHexString()
 }
 
+/** Mã hóa và giải mã danh sách thiết bị ảo cùng trạng thái đã lưu. */
 internal class VirtualDeviceStore(
     private val read: () -> String?,
     private val write: (String) -> Unit,
     private val wrappingKey: () -> SecretKey,
 ) {
+    /** Giải mã dữ liệu thiết bị đã lưu hoặc trả danh sách rỗng khi chưa có. */
     fun load(): List<VirtualDevice> {
         val stored = read() ?: return emptyList()
         val envelope = JSONObject(stored)
@@ -77,6 +82,7 @@ internal class VirtualDeviceStore(
         }
     }
 
+    /** Mã hóa snapshot thiết bị trước khi ghi vào nơi lưu trữ. */
     fun save(devices: List<VirtualDevice>) {
         val entries = JSONArray()
         devices.forEach { device ->
@@ -107,6 +113,7 @@ internal class VirtualDeviceStore(
         .put("status", status.name).put("time", time.toString()).put("planName", planName)
 
     companion object {
+        /** Mở kho thiết bị dùng SharedPreferences và khóa từ Android Keystore. */
         fun open(context: Context): VirtualDeviceStore {
             val preferences = context.getSharedPreferences("virtual_devices", Context.MODE_PRIVATE)
             return VirtualDeviceStore(

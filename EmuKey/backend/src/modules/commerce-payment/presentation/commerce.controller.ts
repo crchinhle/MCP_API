@@ -1,3 +1,4 @@
+// Ánh xạ API đơn hàng, checkout, webhook và rà soát thanh toán sang dịch vụ thương mại.
 import {
   BadRequestException,
   Body,
@@ -61,6 +62,7 @@ function parseCommercePage(query: CommercePageQuery) {
   return page;
 }
 
+/** Tiếp nhận thao tác mua và thanh toán của khách hàng đã xác thực. */
 @ApiTags('commerce')
 @Controller('orders')
 @UseGuards(AuthGuard, RolesGuard)
@@ -69,6 +71,7 @@ function parseCommercePage(query: CommercePageQuery) {
 export class CommerceController {
   constructor(private readonly service: CommerceService) {}
 
+  /** Tạo đơn từ yêu cầu mua có idempotency key. */
   @Post()
   @ApiHeader({ name: 'Idempotency-Key', required: true })
   @ApiOperation({ summary: 'Create a purchase or resume an account-owned renewal. No license secret required.' })
@@ -82,6 +85,7 @@ export class CommerceController {
     return this.service.createOrder(actor, idempotencyKey, undefined, dto);
   }
 
+  /** Trả danh sách đơn đã phân trang của khách hàng. */
   @Get()
   @ApiCursorPagination({ type: OrderDto, isArray: true })
   async list(
@@ -94,6 +98,7 @@ export class CommerceController {
     return page.items;
   }
 
+  /** Hiển thị thông tin gia hạn để khách kiểm tra trước khi đặt đơn. */
   @Get('renewal-preview/:licenseId')
   @ApiOkResponse({ type: RenewalPreviewDto })
   @ApiNotFoundResponse()
@@ -101,6 +106,7 @@ export class CommerceController {
     return this.service.renewalPreview(actor, licenseId);
   }
 
+  /** Trả chi tiết đơn thuộc khách hàng đang đăng nhập. */
   @Get(':id')
   @ApiOkResponse({ type: OrderDto })
   @ApiNotFoundResponse()
@@ -111,6 +117,7 @@ export class CommerceController {
     return this.service.findOrder(actor, id);
   }
 
+  /** Trả điều khoản khách cần xem trước khi checkout. */
   @Get(':id/service-terms')
   @ApiOperation({ summary: 'Get the platform Service Terms content' })
   @ApiOkResponse({ type: OrderTermsDto })
@@ -122,6 +129,7 @@ export class CommerceController {
     return this.service.getServiceTerms(actor, id);
   }
 
+  /** Ghi nhận khách đã chấp thuận phiên bản điều khoản của đơn. */
   @Post(':id/accept-service-terms')
   @HttpCode(HttpStatus.OK)
   @ApiOkResponse({ type: OrderDto })
@@ -133,6 +141,7 @@ export class CommerceController {
     return this.service.acceptServiceTerms(actor, id, dto);
   }
 
+  /** Trả lựa chọn tiếp tục hoặc thử lại thanh toán. */
   @Get(':id/payment-retry')
   @ApiOperation({ summary: 'Check whether a new payment attempt is safe for this order' })
   @ApiOkResponse({ type: PaymentRetryDecisionDto })
@@ -141,6 +150,7 @@ export class CommerceController {
     return this.service.paymentRetryDecision(actor, id);
   }
 
+  /** Tạo hoặc tiếp tục phiên thanh toán của đơn. */
   @Post(':id/checkout')
   @HttpCode(HttpStatus.OK)
   @ApiHeader({ name: 'X-Checkout-Presentation', required: false, schema: { enum: ['web'] } })
@@ -153,6 +163,7 @@ export class CommerceController {
     return this.service.checkout(actor, id, presentation === 'web');
   }
 
+  /** Chạy thanh toán thử trên môi trường sandbox khi được phép. */
   @Post(':id/payment-attempts/:attemptId/simulate')
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({ summary: 'Request a sandbox bank transfer for an eligible checkout' })
@@ -166,6 +177,7 @@ export class CommerceController {
     return this.service.simulatePayment(actor, id, attemptId);
   }
 
+  /** Hủy đơn theo trạng thái và quyền sở hữu. */
   @Post(':id/cancel')
   @HttpCode(HttpStatus.OK)
   @ApiOkResponse({ type: OrderDto })
@@ -177,11 +189,13 @@ export class CommerceController {
   }
 }
 
+/** Tiếp nhận callback từ gateway và cung cấp API lịch sử, biên nhận, rà soát. */
 @ApiTags('payments')
 @Controller('payments')
 export class PaymentController {
   constructor(private readonly service: CommerceService) {}
 
+  /** Chuyển webhook ngân hàng kèm thông tin xác thực cho luồng VietQR. */
   @Post('sepay-bank/webhook')
   @SkipGlobalRateLimit()
   @HttpCode(HttpStatus.OK)
@@ -191,6 +205,7 @@ export class PaymentController {
     return this.service.ingestBankWebhook(payload, signature);
   }
 
+  /** Chuyển IPN từ nhà cung cấp vào luồng ghi nhận idempotent. */
   @Post('ipn')
   @SkipGlobalRateLimit()
   @HttpCode(HttpStatus.OK)
@@ -203,6 +218,7 @@ export class PaymentController {
     return this.service.ingestIpn(payload, signature);
   }
 
+  /** Trả lịch sử thanh toán theo khách hàng và bộ lọc. */
   @Get('history')
   @UseGuards(AuthGuard, RolesGuard)
   @Roles('CUSTOMER', 'PROVIDER_ADMIN', 'SYSTEM_ADMIN', 'SUPPORT_STAFF')
@@ -224,6 +240,7 @@ export class PaymentController {
     return page.items;
   }
 
+  /** Trả danh sách giao dịch cần rà soát cho vai trò vận hành. */
   @Get('review')
   @UseGuards(AuthGuard, RolesGuard)
   @Roles('SYSTEM_ADMIN')
@@ -240,6 +257,7 @@ export class PaymentController {
     return page.items;
   }
 
+  /** Áp dụng quyết định xử lý giao dịch do người có quyền gửi. */
   @Post('review/:id')
   @HttpCode(HttpStatus.OK)
   @UseGuards(AuthGuard, RolesGuard)
@@ -256,6 +274,7 @@ export class PaymentController {
     return this.service.reviewPayment(actor, id, dto);
   }
 
+  /** Trả chi tiết biên nhận theo quyền truy cập giao dịch. */
   @Get(':id/receipt')
   @UseGuards(AuthGuard, RolesGuard)
   @Roles('CUSTOMER', 'PROVIDER_ADMIN', 'SYSTEM_ADMIN', 'SUPPORT_STAFF')

@@ -1,3 +1,4 @@
+// Lưu lệnh, lease xử lý, nonce và bằng chứng gửi transaction trong PostgreSQL.
 import { Pool, type PoolClient } from 'pg';
 import { postgresErrorCode } from '../../../platform/observability/error-diagnostics.js';
 import type {
@@ -79,10 +80,12 @@ function operationsCommand(row: OperationsCommandRow): OperationsCommandRow {
   };
 }
 
+/** Báo lệnh đang bị tiến trình khác giữ quyền xử lý. */
 export class ChainCommandBusyError extends Error {
   constructor() { super('CHAIN_COMMAND_RECONCILIATION_BUSY'); }
 }
 
+/** Báo quyền ghi đã hết hiệu lực khi lease không còn khớp. */
 export class ChainCommandClaimLostError extends Error {
   constructor() { super('CHAIN_COMMAND_CLAIM_LOST'); }
 }
@@ -98,6 +101,7 @@ function checkClaim(result: { rowCount: number | null }, claim?: ChainCommandCla
   if (claim && result.rowCount === 0) throw new ChainCommandClaimLostError();
 }
 
+/** Báo chưa đủ bằng chứng để quyết định sử dụng lại nonce. */
 export class UnverifiedNonceReservationError extends Error {
   constructor(readonly transactionHash: string | null) {
     super('CHAIN_NONCE_RESERVATION_UNVERIFIED');
@@ -139,11 +143,13 @@ function mapCommand(row: Record<string, unknown>): ChainCommandRecord {
   };
 }
 
+/** Kiểm soát chuyển trạng thái lệnh và quyền ghi của worker theo lease. */
 export class ChainCommandRepository {
   constructor(
     private readonly pool: Pool,
   ) {}
 
+  /** Đọc danh sách lệnh còn cần vận hành theo dõi. */
   async listOpen(page: number, pageSize: number, licenseId?: string) {
     const result = await this.pool.query<OperationsCommandRow>(
       `SELECT ${OPERATIONS_COMMAND_COLUMNS}
@@ -161,6 +167,7 @@ export class ChainCommandRepository {
     };
   }
 
+  /** Ghép lệnh với trạng thái sau đối soát. */
   async readReconciledCommand(commandId: string) {
     const result = await this.pool.query<OperationsCommandRow & {
       licenseStatus: string; expiresAt: Date; lastAppliedChainEventId: string | null;
@@ -182,6 +189,7 @@ export class ChainCommandRepository {
     };
   }
 
+  /** Giữ quyền xử lý lệnh đích trong khi chạy thao tác đối soát. */
   async withReconciliationClaim<T>(
     commandId: string,
     work: (command: ChainCommandRecord | null, client: PoolClient) => Promise<T>,
@@ -203,6 +211,7 @@ export class ChainCommandRepository {
     });
   }
 
+  /** Đọc các trường cần để đối soát receipt của lệnh. */
   async readReceiptTarget(id: string) {
     const result = await this.pool.query<{
       id: string; transactionHash: string | null; status: ChainCommandStatus; receiptStatus: string | null;
@@ -219,9 +228,11 @@ export class ChainCommandRepository {
     return row && { ...row, chainId: Number(row.chainId) };
   }
 
+  /** Chọn lệnh sẵn sàng bằng khóa bỏ qua dòng do worker khác giữ. */
   async claimNext(workerId: string): Promise<ChainCommandRecord | null> {
     return this.transaction(async (client) => {
       const result = await client.query<Record<string, unknown>>(
+        // Nhận lệnh đến hạn và gắn lease trong cùng câu lệnh để hai worker không lấy cùng một việc.
         `WITH candidate AS (
            SELECT id FROM chain_commands
            WHERE status IN ('PENDING', 'RETRYABLE_FAILED')
@@ -241,6 +252,7 @@ export class ChainCommandRepository {
     });
   }
 
+  /** Đưa lệnh retry hợp lệ về trạng thái chờ xử lý. */
   async markPending(id: string, workerId: string, claim?: ChainCommandClaim): Promise<void> {
     await this.transaction(async (client) => {
       await this.lockCommandLicense(client, id);
@@ -259,6 +271,7 @@ export class ChainCommandRepository {
     });
   }
 
+  /** Kiểm tra bằng chứng đã lưu trước khi cho phép phục hồi lệnh. */
   async recoverDeadLetter(
     commandId: string,
     mode: 'REQUEUE_NO_SUBMISSION' | 'RECONCILE_SAME_RAW' | 'ABANDON_REVERTED' | 'ABANDON_NO_EFFECT',
@@ -339,12 +352,15 @@ export class ChainCommandRepository {
     });
   }
 
+  /** Giữ lease cho lệnh cần xác minh kết quả broadcast. */
   async claimUnknown(workerId: string, freshOnly = false): Promise<ChainCommandRecord | null> {
     return this.claimStatus(workerId, 'SUBMITTED_UNKNOWN', freshOnly);
   }
 
+  /** Kiểm tra còn lệnh đủ điều kiện cho vòng đối soát nhanh. */
   async hasFastReceiptWork(): Promise<boolean> {
     const { rows } = await this.pool.query<{ pending: boolean }>(
+      // Kiểm tra cả receipt chưa thành công lẫn lệnh cần quét lại sau khi cơ sở chain thay đổi.
       `SELECT EXISTS (
          SELECT 1 FROM chain_commands
          WHERE status IN ('SUBMITTED', 'SUBMITTED_UNKNOWN') AND verified_historical_nonce IS NULL
@@ -366,10 +382,12 @@ export class ChainCommandRepository {
     return rows[0]?.pending === true;
   }
 
+  /** Giữ lease cho lệnh đã gửi cần đọc receipt. */
   async claimSubmitted(workerId: string, freshOnly = false): Promise<ChainCommandRecord | null> {
     return this.claimStatus(workerId, 'SUBMITTED', freshOnly);
   }
 
+  /** Đọc commitment của license phục vụ chuẩn bị lệnh. */
   async getLicenseCommitment(licenseId: string): Promise<{
     commitment: string;
     keyVersion: number;
@@ -391,6 +409,7 @@ export class ChainCommandRepository {
       : null;
   }
 
+  /** Đọc commitment tương ứng với dữ liệu xoay khóa. */
   async getRotationCommitment(licenseId: string): Promise<{
     commitment: string;
     keyVersion: number;
@@ -412,6 +431,7 @@ export class ChainCommandRepository {
       : null;
   }
 
+  /** Tìm lệnh cấp license còn đủ điều kiện phục hồi dữ liệu khóa. */
   async findRecoverableIssue(
     commandId: string,
     licenseId: string,
@@ -426,6 +446,7 @@ export class ChainCommandRepository {
     return result.rows[0] ? mapCommand(result.rows[0]) : null;
   }
 
+  /** Khóa license và lệnh khi thay dữ liệu kích hoạt chưa gửi. */
   async rotatePendingActivation(
     command: ChainCommandRecord,
     commitment: string,
@@ -477,6 +498,7 @@ export class ChainCommandRepository {
     });
   }
 
+  /** Giữ nonce dưới khóa theo signer sau khi kiểm tra lease và bằng chứng lịch sử. */
   async reserveNonce(
     id: string,
     relayerAddress: string,
@@ -488,6 +510,7 @@ export class ChainCommandRepository {
       throw new Error('INVALID_RELAYER_NONCE');
     }
     return this.transaction(async (client) => {
+      // Tuần tự hóa cấp nonce theo địa chỉ relayer để các worker không giữ trùng nonce.
       const lockKey = `chain-nonce:${relayerAddress.toLowerCase()}`;
       await client.query(
         'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',
@@ -547,6 +570,7 @@ export class ChainCommandRepository {
       const reserved = await client.query<{ nonce: string }>(
         // Match the partial unique index. Do not allocate past unverified
         // historical commands the RPC has not observed at their stored nonce.
+        // Chọn nonce trống thấp nhất mà bằng chứng lịch sử cho phép rồi ghi vào lệnh còn giữ lease.
         `WITH occupied AS (
            SELECT nonce, status
            FROM chain_commands
@@ -582,6 +606,7 @@ export class ChainCommandRepository {
     });
   }
 
+  /** Lưu bytes transaction đã ký cùng hash để có thể đối soát hoặc gửi lại. */
   async markPrepared(
     id: string,
     transaction: PreparedChainTransaction,
@@ -619,6 +644,7 @@ export class ChainCommandRepository {
     return mapCommand(result.rows[0]);
   }
 
+  /** Ghi dấu chuẩn bị gửi trước khi có tác dụng phụ bên RPC. */
   async beginBroadcast(id: string, transaction: PreparedChainTransaction, claim: ChainCommandClaim): Promise<void> {
     await this.transaction(async (client) => {
       await this.lockCommandLicense(client, id);
@@ -634,6 +660,7 @@ export class ChainCommandRepository {
     });
   }
 
+  /** Kiểm tra lại lease và cơ sở chain trước khi cho phép gửi. */
   async withBroadcastClaim(
     id: string, transaction: PreparedChainTransaction, claim: ChainCommandClaim, send: () => Promise<void>,
   ): Promise<void> {
@@ -641,6 +668,7 @@ export class ChainCommandRepository {
       await this.lockCommandLicense(client, id);
       const values: unknown[] = [id, transaction.transactionHash, transaction.rawTransaction];
       const { rows: [target] } = await client.query<{ basis_valid: boolean }>(
+        // Kiểm tra event nền và khóa lệnh ngay trước khi gọi RPC để reorg có thể vô hiệu hóa quyền gửi.
         `SELECT (command.command_type='ISSUE_LICENSE' OR command.basis_chain_event_id IS NOT DISTINCT FROM (
            SELECT prior.confirmation_chain_event_id FROM chain_commands prior
            WHERE prior.license_id=command.license_id AND prior.status='CONFIRMED'
@@ -660,6 +688,7 @@ export class ChainCommandRepository {
     });
   }
 
+  /** Ghi lệnh đã gửi sau khi có kết quả broadcast phù hợp. */
   async markSubmitted(id: string, owner?: PoolClient | ChainCommandClaim): Promise<void> {
     const claim = owner && 'claimedAt' in owner ? owner : undefined;
     const update = async (client: PoolClient) => {
@@ -684,6 +713,7 @@ export class ChainCommandRepository {
     });
   }
 
+  /** Giữ bằng chứng transaction để đối soát khi kết quả gửi không rõ. */
   async markUnknown(id: string, transactionHash?: string, claim?: ChainCommandClaim): Promise<void> {
     await this.transaction(async (client) => {
       await this.lockCommandLicense(client, id);
@@ -717,6 +747,7 @@ export class ChainCommandRepository {
     });
   }
 
+  /** Lưu receipt và chỉ nâng trạng thái khi cơ sở chain còn hợp lệ. */
   async markReceipt(id: string, receipt: ChainReceipt, owner?: PoolClient | ChainCommandClaim): Promise<void> {
     const claim = owner && 'claimedAt' in owner ? owner : undefined;
     const promote = claim?.status === 'SUBMITTED_UNKNOWN' && receipt.status === 'SUCCESS';
@@ -724,6 +755,7 @@ export class ChainCommandRepository {
       const values: unknown[] = [id, receipt.status, receipt.blockNumber ?? null,
         receipt.blockHash ?? null, receipt.transactionHash];
       const result = await client.query(
+        // Cập nhật receipt nhưng giữ dấu reorg để receipt thành công không khôi phục nhầm lệnh.
         `UPDATE chain_commands
        SET ${promote ? "status=CASE WHEN last_error='CHAIN_BASIS_REORGED' THEN status ELSE 'SUBMITTED' END," : ''} receipt_status = $2,
            receipt_block_number = COALESCE($3, receipt_block_number),
@@ -748,6 +780,7 @@ export class ChainCommandRepository {
     }
   }
 
+  /** Ghi kết quả revert để luồng xử lý phân biệt với lỗi RPC. */
   async markReverted(id: string, receipt: ChainReceipt, owner?: PoolClient | ChainCommandClaim): Promise<void> {
     const claim = owner && 'claimedAt' in owner ? owner : undefined;
     const client = owner && 'query' in owner ? owner : this.pool;
@@ -766,6 +799,7 @@ export class ChainCommandRepository {
     checkClaim(result, claim);
   }
 
+  /** Chọn backoff hoặc dead letter tùy loại lỗi và số lần thử. */
   async markFailure(
     id: string,
     attemptCount: number,
@@ -773,6 +807,7 @@ export class ChainCommandRepository {
     claim?: ChainCommandClaim,
     rpcRetryDelaySeconds?: number,
   ): Promise<void> {
+    // Lỗi RPC dùng khoảng chờ riêng để sự cố hạ tầng không đẩy lệnh hợp lệ vào dead letter.
     const rpcRetry = rpcRetryDelaySeconds !== undefined;
     const terminal = !rpcRetry && attemptCount >= 5;
     const status = terminal ? 'DEAD_LETTER' : 'RETRYABLE_FAILED';
@@ -793,10 +828,12 @@ export class ChainCommandRepository {
     });
   }
 
+  /** Trả lease để lệnh chưa rõ kết quả được kiểm tra ở vòng sau. */
   async releaseUnknown(id: string, claim?: ChainCommandClaim): Promise<void> {
     return this.releaseReceiptClaim(id, 'SUBMITTED_UNKNOWN', claim);
   }
 
+  /** Trả lease để lệnh đã gửi được đối soát ở vòng sau. */
   async releaseSubmitted(id: string, claim?: ChainCommandClaim): Promise<void> {
     return this.releaseReceiptClaim(id, 'SUBMITTED', claim);
   }

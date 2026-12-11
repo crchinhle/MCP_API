@@ -1,3 +1,7 @@
+/**
+ * Màn hình tổng quan tài khoản khách hàng (tầng presentation).
+ * Hiển thị chỉ số bản quyền, thiết bị đang dùng, danh sách bản quyền sắp hết hạn và đơn hàng gần đây.
+ */
 import {
   BookOutlined,
   CalendarOutlined,
@@ -39,6 +43,10 @@ function formatMetric(value: number): string {
   return String(value);
 }
 
+/**
+ * Tổng hợp dữ liệu song song từ `useLicenses` và `useOrders` để dựng bảng điều khiển trang chủ khách hàng.
+ * Tách trạng thái lỗi riêng từng khối để một nguồn dữ liệu gặp sự cố không chặn hiển thị phần còn lại.
+ */
 export function BuyerHomeScreen() {
   const navigate = useNavigate();
   const licenses = useLicenses();
@@ -48,6 +56,7 @@ export function BuyerHomeScreen() {
   const now = new Date();
   const metrics = selectBuyerHomeMetrics(orderRows, licenseRows, now);
   const expiringLicenses = selectExpiringLicenses(licenseRows, now).slice(0, 3);
+  // Sắp xếp đơn hàng mới nhất lên đầu; dùng `-Infinity` làm fallback khi `createdAt` không hợp lệ.
   const recentOrders = [...orderRows]
     .sort((left, right) => {
       const leftTime = Date.parse(left.createdAt);
@@ -56,6 +65,7 @@ export function BuyerHomeScreen() {
     })
     .slice(0, 3);
 
+  // Chỉ chặn toàn màn hình khi cả 2 nguồn dữ liệu cùng đang tải hoặc cùng lỗi mà chưa có cache.
   const initialLoading = licenses.isLoading && orders.isLoading;
   const bothFailed = licenses.isError && orders.isError && !licenses.data && !orders.data;
 

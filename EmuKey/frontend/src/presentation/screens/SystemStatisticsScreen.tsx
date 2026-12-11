@@ -1,3 +1,7 @@
+/**
+ * Màn hình thống kê toàn hệ thống dành cho quản trị viên (tầng presentation).
+ * Hiển thị KPI tổng hợp, biểu đồ/bảng theo ngày và bảng xếp hạng nhà cung cấp/sản phẩm dẫn đầu.
+ */
 import {
   BarChartOutlined,
   DollarOutlined,
@@ -38,6 +42,9 @@ import {
 } from '../components/WorkspacePrimitives';
 import { formatVnd } from '../formatters';
 
+/**
+ * Kiểm tra lỗi API có phải lỗi khoảng ngày không hợp lệ (INVALID_RANGE / HTTP 400) hay không.
+ */
 function isInvalidRangeError(error: unknown): boolean {
   return (
     error instanceof ApiRequestError &&
@@ -45,6 +52,10 @@ function isInvalidRangeError(error: unknown): boolean {
   );
 }
 
+/**
+ * Màn hình thống kê toàn nền tảng theo kỳ.
+ * Cho phép lọc khoảng ngày, hiển thị lỗi khoảng ngày ngay cạnh bộ lọc và chuyển đổi giữa chế độ biểu đồ/bảng.
+ */
 export function SystemStatisticsScreen() {
   const [preset, setPreset] = useState<StatisticsPreset>('30d');
   const [range, setRange] = useState<DateRangeValue>(() => rangeForPreset('30d'));

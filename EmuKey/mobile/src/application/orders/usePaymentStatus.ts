@@ -1,3 +1,4 @@
+// Hook theo dõi trạng thái thanh toán SePay, tiến trình cấp/gia hạn bản quyền, mở phiên thanh toán và xử lý deep link quay về ở tầng application.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Linking } from 'react-native';
 
@@ -21,8 +22,13 @@ import { providerHandoffLabel, providerLicenseReady } from '../licenses/licenseP
 import { markFocusRefreshStale } from '../navigation/useSafeFocusRefresh';
 import { matchesPaymentReturn } from './sepayHelpers';
 
+// Chu kỳ polling trạng thái đơn hàng và bản quyền (5 giây) khi đang chờ thanh toán hoặc cấp phát.
 const POLL_INTERVAL_MS = 5_000;
 
+/**
+ * Hook điều phối màn hình thanh toán đơn hàng: polling trạng thái đơn/bản quyền, kiểm tra quyền thử lại SePay,
+ * mở phiên checkout WebView và lắng nghe URL quay về từ cổng thanh toán.
+ */
 export function usePaymentStatus(orderId: string, activeScreen = true) {
   const { user } = useCustomerSession();
   const [order, setOrder] = useState<MobileOrderDetail | null>(null);
@@ -76,6 +82,7 @@ export function usePaymentStatus(orderId: string, activeScreen = true) {
           value.renewalExpiresAt
         ) {
           loadedLicense = await getLicense(value.targetLicenseId);
+          // So sánh theo giây để bỏ qua sai lệch mili giây khi kiểm tra hạn mới của đơn gia hạn đã đồng bộ chưa.
           const expiryUpdated =
             Math.floor(Date.parse(loadedLicense.expiresAt) / 1000) >=
             Math.floor(Date.parse(value.renewalExpiresAt) / 1000);
@@ -115,6 +122,7 @@ export function usePaymentStatus(orderId: string, activeScreen = true) {
         value.orderStatus === 'CANCELLED' ||
         value.orderStatus === 'EXPIRED'
       ) {
+        // Đơn đã rời trạng thái chờ thanh toán: xóa checkout intent và đánh dấu làm mới các màn hình danh sách.
         void clearCheckoutIntent(user?.id, value.id);
         markFocusRefreshStale();
       }
@@ -175,6 +183,7 @@ export function usePaymentStatus(orderId: string, activeScreen = true) {
     return () => subscription?.remove?.();
   }, [handlePaymentReturn]);
 
+  // Trạng thái kết thúc polling: đơn đã hủy/hết hạn hoặc đã nhận tiền và bản quyền sẵn sàng.
   const isTerminal =
     order?.orderStatus === 'CANCELLED' ||
     order?.orderStatus === 'EXPIRED' ||
@@ -190,6 +199,7 @@ export function usePaymentStatus(orderId: string, activeScreen = true) {
   }, [orderId, refresh]);
 
   useEffect(() => {
+    // Tạm dừng polling khi màn hình không active, đang mở WebView SePay hoặc đã đạt trạng thái cuối.
     if (!activeScreen || Boolean(checkout) || isTerminal) return undefined;
 
     const timer = setInterval(() => {
@@ -219,6 +229,7 @@ export function usePaymentStatus(orderId: string, activeScreen = true) {
         return null;
       }
       const session = await createCheckout(orderId);
+      // Chỉ chấp nhận URL cổng thanh toán qua HTTPS để tránh mở liên kết không an toàn trong WebView.
       if (!session.checkoutUrl.startsWith('https://')) {
         throw new Error('UNSAFE_CHECKOUT_URL');
       }

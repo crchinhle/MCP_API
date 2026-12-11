@@ -1,3 +1,7 @@
+/**
+ * Màn hình bảng điều khiển quản trị hệ thống (tầng presentation).
+ * Điều phối các phân hệ tổng quan, người dùng, thanh toán và blockchain theo query param view.
+ */
 import { Button, Skeleton } from 'antd';
 import { BankOutlined, DownOutlined, FileTextOutlined, TeamOutlined, UpOutlined } from '@ant-design/icons';
 import { useState } from 'react';
@@ -17,6 +21,9 @@ interface CountQuery {
   refetch: () => unknown;
 }
 
+/**
+ * Hiển thị một chỉ số đếm quản trị kèm trạng thái tải và nút thử lại khi truy vấn lỗi.
+ */
 function OverviewCount({ title, count, query }: { title: string; count: number | undefined; query: CountQuery }) {
   if (query.isPending) return <span role="status" aria-label={`Đang tải ${title.toLocaleLowerCase('vi')}`}><Skeleton.Input active size="small" /></span>;
   return <div className="system-count">
@@ -25,6 +32,9 @@ function OverviewCount({ title, count, query }: { title: string; count: number |
   </div>;
 }
 
+/**
+ * Trang tổng quan hệ thống gồm chỉ số tài khoản/tài liệu, danh sách công việc cần xử lý và tình trạng lời mời nhà cung cấp.
+ */
 function SystemOverview() {
   const overview = useAdminOverviewCounts();
   const counts = overview.data;
@@ -67,6 +77,9 @@ function SystemOverview() {
   </div>;
 }
 
+/**
+ * Phân hệ thanh toán & đối soát cho quản trị viên hệ thống: theo dõi bàn giao, rà soát giao dịch và lịch sử thanh toán.
+ */
 function SystemPayments() {
   const [showDeliveries, setShowDeliveries] = useState(false);
   return <div className="system-screen ops-screen ops-payments-screen">
@@ -79,8 +92,12 @@ function SystemPayments() {
   </div>;
 }
 
+/**
+ * Bộ điều hướng nội bộ của console hệ thống dựa trên query param ?view= (users, payments, blockchain hoặc tổng quan).
+ */
 export function SystemConsoleScreen() {
   const view = new URLSearchParams(useLocation().search).get('view');
+  // Chuyển hướng đường dẫn cũ ?view=audit về trang tổng quan quản trị.
   if (view === 'audit') return <Navigate to="/system/console" replace />;
   if (view === 'users') return <SystemUsersPanel />;
   if (view === 'payments') return <SystemPayments />;

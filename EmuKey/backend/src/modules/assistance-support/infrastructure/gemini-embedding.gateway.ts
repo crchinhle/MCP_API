@@ -1,3 +1,4 @@
+// Chuyển văn bản thành vector qua API embedding của Gemini.
 import { GoogleGenAI } from '@google/genai';
 import { Logger } from '@nestjs/common';
 import {
@@ -13,6 +14,7 @@ export interface GeminiEmbeddingOptions {
 }
 
 /** https://ai.google.dev/gemini-api/docs/embeddings — text retrieval task types. */
+/** Chuyển văn bản thành vector qua API embedding của Gemini. */
 export class GeminiEmbeddingGateway implements EmbeddingPort {
   private readonly logger = new Logger(GeminiEmbeddingGateway.name);
   readonly model: string;
@@ -39,6 +41,7 @@ export class GeminiEmbeddingGateway implements EmbeddingPort {
     this.client = new GoogleGenAI({ apiKey: options.apiKey });
   }
 
+  /** Tạo vector biểu diễn văn bản cho truy xuất ngữ nghĩa. */
   async embed(input: Parameters<EmbeddingPort['embed']>[0]): Promise<number[]> {
     const started = Date.now();
     if (!input.text.trim() || input.text.length > 32_000)
@@ -53,6 +56,7 @@ export class GeminiEmbeddingGateway implements EmbeddingPort {
         taskType: input.taskType,
         outputDimensionality: this.dimensions,
         abortSignal: signal,
+        // Tắt retry bổ sung của SDK khi bên gọi đã truyền signal quản lý thời hạn.
         httpOptions: { timeout: this.timeoutMs, ...(input.signal ? { retryOptions: { attempts: 1 } } : {}) },
       },
     });

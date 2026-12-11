@@ -1,3 +1,7 @@
+/**
+ * Màn hình danh sách hỗ trợ trong tầng presentation: hiển thị các hội thoại hỗ trợ
+ * của khách hàng, tự làm mới khi quay lại màn hình và dẫn sang tạo mới hoặc xem chi tiết.
+ */
 import { memo, useCallback } from 'react';
 import { FlatList, RefreshControl, StyleSheet } from 'react-native';
 
@@ -18,6 +22,7 @@ import { StatusBadge } from '../../components/ui/StatusBadge';
 import { SurfaceCard } from '../../components/ui/SurfaceCard';
 import { colors, spacing } from '../../theme/tokens';
 
+/** Thẻ tóm tắt một hội thoại hỗ trợ gồm tiêu đề, chủ đề ngữ cảnh và trạng thái xử lý. */
 const SupportConversationCard = memo(function SupportConversationCard({
   item,
   onOpenThread,
@@ -57,6 +62,10 @@ export interface SupportListScreenProps {
   readonly onOpenThread: (conversationId: string) => void;
 }
 
+/**
+ * Hiển thị danh sách hội thoại hỗ trợ với pull-to-refresh và trạng thái loading/error/empty,
+ * cho phép tạo yêu cầu mới hoặc mở chi tiết từng hội thoại.
+ */
 export function SupportListScreen({
   onBack,
   onCreateRequest,
@@ -64,6 +73,7 @@ export function SupportListScreen({
 }: SupportListScreenProps) {
   const { conversations, loading, refreshing, error, reload, refresh } =
     useSupportRequests();
+  // Làm mới danh sách khi màn hình lấy lại focus sau khi tạo yêu cầu hoặc đóng hội thoại.
   useSafeFocusRefresh(() => {
     void refresh();
   });

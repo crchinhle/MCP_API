@@ -1,3 +1,7 @@
+/**
+ * Định nghĩa cấu hình menu điều hướng theo từng vai trò (Buyer, Provider, Support, System Admin)
+ * và component `RoleShell` bọc `AppShell` cùng `<Outlet />` trong tầng presentation.
+ */
 import {
   ApiOutlined,
   AppstoreOutlined,
@@ -77,6 +81,7 @@ const roleZoneLabels: Record<AppShellRole, string> = {
   SYSTEM_ADMIN: 'Khu vực quản trị',
 };
 
+/** Ánh xạ đường dẫn điều hướng sang biểu tượng tương ứng trong thanh menu. */
 function navIconForPath(to: string): ReactNode {
   if (to === '/buyer' || to === '/provider' || to === '/system/console') return <DashboardOutlined aria-hidden="true" />;
   if (to === '/catalog') return <ShoppingOutlined aria-hidden="true" />;
@@ -97,12 +102,16 @@ function navIconForPath(to: string): ReactNode {
   return <AppstoreOutlined aria-hidden="true" />;
 }
 
+/**
+ * Khung giao diện theo vai trò người dùng, xác định trạng thái active của từng mục menu và render route con qua `<Outlet />`.
+ */
 export function RoleShell({ config }: { readonly config: RoleShellConfig }) {
   const location = useLocation();
   const current = `${location.pathname}${location.search}`;
   const isSystem = config.role === 'SYSTEM_ADMIN';
   const normalizedPathname = location.pathname.replace(/\/$/, '') || '/';
 
+  // Các mục trong System Console dùng chung pathname và phân biệt bằng query param `view`.
   const systemItemActive = (to: string) => {
     const [pathname, search] = to.split('?');
     return (

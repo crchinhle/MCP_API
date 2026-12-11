@@ -1,3 +1,4 @@
+// Kiểm tra mạng EVM và contract phục vụ trạng thái sẵn sàng.
 import type { ConfigService } from '@nestjs/config';
 import {
   createPublicClient,
@@ -15,6 +16,7 @@ export interface EvmReadinessClient {
   getCode(input: { address: Address }): Promise<Hex | undefined>;
 }
 
+/** Đối chiếu chain ID và sự hiện diện của mã contract trên RPC. */
 export class EvmReadinessProbe implements ReadinessProbe {
   readonly name = 'blockchain';
   private readonly address: Address;
@@ -51,6 +53,7 @@ export class EvmReadinessProbe implements ReadinessProbe {
     });
   }
 
+  /** Kiểm tra quyền truy cập hiện tại theo thiết bị đã liên kết. */
   async check(signal?: AbortSignal): Promise<void> {
     if ((await this.client.getChainId()) !== this.chainId) {
       throw new Error('EVM_CHAIN_ID_MISMATCH');

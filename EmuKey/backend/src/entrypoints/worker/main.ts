@@ -1,3 +1,4 @@
+// Khởi động worker và xử lý vòng đời của tiến trình nền.
 import { startTelemetry } from '../../platform/observability/instrumentation.js';
 import { waitForShutdown } from '../../platform/lifecycle/wait-for-shutdown.js';
 import type { INestApplicationContext } from '@nestjs/common';

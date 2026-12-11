@@ -1,3 +1,4 @@
+// Domain component khung nhập và áp dụng mã khuyến mãi trong luồng thanh toán thuộc tầng presentation.
 import { StyleSheet, TextInput, View } from 'react-native';
 
 import type { MobilePromotionQuote } from '../../infrastructure/api/client';
@@ -20,6 +21,10 @@ export interface PromotionCodeBoxProps {
   readonly disabled?: boolean;
 }
 
+/**
+ * Cho phép nhập mã khuyến mãi (tự viết hoa, tắt auto-correct), gửi áp dụng hoặc gỡ mã
+ * và hiển thị bảng bóc tách giá gốc – giảm giá – cần thanh toán khi có `quote`.
+ */
 export function PromotionCodeBox({
   code,
   onChangeCode,

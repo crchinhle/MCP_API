@@ -1,3 +1,4 @@
+// Cung cấp API kích hoạt, quản lý thiết bị và các thao tác vòng đời license.
 import {
   Body,
   Controller,
@@ -45,12 +46,14 @@ import { LicensingService } from './licensing.service.js';
 import { parseLicensingPagination } from './licensing-pagination.js';
 import { LicenseDeviceDto } from '../blockchain/presentation/license.dto.js';
 
+/** Áp dụng ràng buộc HTTP và chuyển yêu cầu license tới dịch vụ nghiệp vụ. */
 @ApiTags('licensing')
 @Controller()
 @ApiBearerAuth()
 export class LicensingController {
   constructor(private readonly service: LicensingService) {}
 
+  /** Cập nhật thông tin hiển thị của thiết bị theo quyền sở hữu. */
   @Patch('licenses/:licenseId/devices/:deviceId')
   @UseGuards(AuthGuard, RolesGuard) @Roles('CUSTOMER')
   @ApiOkResponse({ type: LicenseDeviceDto })
@@ -59,6 +62,7 @@ export class LicensingController {
     return this.service.updateDeviceMetadata(actor,licenseId,deviceId,dto);
   }
 
+  /** Khởi tạo challenge cho thiết bị trước bước kích hoạt. */
   @Post('activations/challenge')
   @UseGuards(OptionalAuthGuard)
   @ApiOperation({ summary: 'Create a device challenge; activation challenges resolve the license from the bearer activation key and require no purchaser login' })
@@ -68,6 +72,7 @@ export class LicensingController {
     return this.service.challenge(actor ?? null, dto);
   }
 
+  /** Gửi bằng chứng kích hoạt để tạo hoặc tiếp tục liên kết thiết bị. */
   @Post('activations')
   @UseGuards(OptionalAuthGuard)
   @ApiOperation({ summary: 'Activate a device with a bearer activation key and device proof; no purchaser session is required' })
@@ -77,6 +82,7 @@ export class LicensingController {
     return this.service.activate(actor ?? null, dto);
   }
 
+  /** Khởi tạo xác minh bổ sung cho thao tác nhạy cảm. */
   @Post('licenses/action-verification')
   @UseGuards(AuthGuard, RolesGuard)
   @Roles('CUSTOMER')
@@ -84,6 +90,7 @@ export class LicensingController {
     return this.service.requestActionVerification(actor, dto);
   }
 
+  /** Đổi bằng chứng xác minh lấy token thao tác có phạm vi. */
   @Post('licenses/action-verification/resolve')
   @UseGuards(AuthGuard, RolesGuard)
   @Roles('CUSTOMER')
@@ -96,6 +103,7 @@ export class LicensingController {
     return this.service.resolveActionVerification(actor, dto.actionToken);
   }
 
+  /** Tra cứu trạng thái thực thi lệnh license theo quyền truy cập. */
   @Get('commands/:commandId')
   @UseGuards(AuthGuard, RolesGuard)
   @Roles('CUSTOMER', 'PROVIDER_ADMIN')
@@ -104,6 +112,7 @@ export class LicensingController {
     return this.service.commandStatus(actor, commandId);
   }
 
+  /** Yêu cầu thu hồi liên kết thiết bị bằng dữ liệu xác minh. */
   @Post('licenses/:licenseId/devices/:deviceId/revoke')
   @UseGuards(AuthGuard, RolesGuard)
   @Roles('CUSTOMER')
@@ -117,6 +126,7 @@ export class LicensingController {
     return this.service.revokeDevice(actor, licenseId, deviceId, dto);
   }
 
+  /** Yêu cầu thu hồi thiết bị từ xa theo quy trình xác thực. */
   @Post('licenses/:licenseId/devices/:deviceId/remote-revoke')
   @UseGuards(AuthGuard, RolesGuard)
   @Roles('CUSTOMER')
@@ -130,6 +140,7 @@ export class LicensingController {
     return this.service.remoteRevokeDevice(actor, licenseId, deviceId, dto);
   }
 
+  /** Yêu cầu thay phiên bản khóa kích hoạt. */
   @Post('licenses/:licenseId/activation-key/rotate')
   @UseGuards(AuthGuard, RolesGuard)
   @Roles('CUSTOMER')
@@ -142,6 +153,7 @@ export class LicensingController {
     return this.service.rotate(actor, licenseId, dto);
   }
 
+  /** Khôi phục khả năng nhận khóa sau khi xác minh danh tính. */
   @Post('licenses/:licenseId/activation-key/recover')
   @UseGuards(AuthGuard, RolesGuard)
   @Roles('CUSTOMER')
@@ -154,6 +166,7 @@ export class LicensingController {
     return this.service.recoverActivationKey(actor, licenseId, dto);
   }
 
+  /** Gửi thao tác thay đổi trạng thái license theo quyền được cấp. */
   @Post('licenses/:licenseId/lifecycle')
   @UseGuards(AuthGuard, RolesGuard)
   @Roles('PROVIDER_ADMIN')
@@ -171,6 +184,7 @@ export class LicensingController {
     return this.service.lifecycle(actor, licenseId, dto);
   }
 
+  /** Phân trang lịch sử thay đổi trạng thái license. */
   @Get('licenses/:licenseId/lifecycle-history')
   @UseGuards(AuthGuard, RolesGuard)
   @Roles('PROVIDER_ADMIN', 'CUSTOMER')
@@ -194,6 +208,7 @@ export class LicensingController {
     return items;
   }
 
+  /** Cấp quyền sử dụng cho thiết bị qua luồng entitlement. */
   @Post('entitlements/issue')
   @UseGuards(OptionalAuthGuard)
   @ApiCreatedResponse({ type: EntitlementDto })
@@ -201,6 +216,7 @@ export class LicensingController {
     return this.service.issueEntitlement(actor ?? null, dto);
   }
 
+  /** Làm mới quyền sử dụng khi có bằng chứng hợp lệ. */
   @Post('entitlements/refresh')
   @UseGuards(OptionalAuthGuard)
   @ApiCreatedResponse({ type: EntitlementDto })
@@ -208,6 +224,7 @@ export class LicensingController {
     return this.service.refreshEntitlement(actor ?? null, dto);
   }
 
+  /** Trả kết quả kiểm tra entitlement do client gửi. */
   @Post('entitlements/verify')
   @HttpCode(200)
   @UseGuards(OptionalAuthGuard)

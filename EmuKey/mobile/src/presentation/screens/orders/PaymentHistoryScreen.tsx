@@ -1,3 +1,7 @@
+/**
+ * Màn hình lịch sử giao dịch thanh toán của khách hàng trong tầng presentation.
+ * Hiển thị các giao dịch đã ghi nhận từ cổng thanh toán, trạng thái đối soát và liên kết tới chi tiết đơn hàng tương ứng.
+ */
 import { memo, useCallback } from 'react';
 import { FlatList, RefreshControl, StyleSheet, View } from 'react-native';
 
@@ -24,6 +28,9 @@ export interface PaymentHistoryScreenProps {
   readonly onOpenOrderDetail: (orderId: string) => void;
 }
 
+/**
+ * Thẻ hiển thị một giao dịch thanh toán kèm phân loại, mã tham chiếu và nút mở chi tiết đơn hàng (nếu giao dịch đã gắn đơn).
+ */
 const PaymentHistoryCard = memo(function PaymentHistoryCard({
   item,
   onOpenOrderDetail,
@@ -118,6 +125,10 @@ const PaymentHistoryCard = memo(function PaymentHistoryCard({
   );
 });
 
+/**
+ * Tải và hiển thị danh sách giao dịch thanh toán từ `usePaymentHistory` với hỗ trợ kéo để làm mới.
+ * Phân biệt lỗi lần tải đầu (trạng thái lỗi toàn màn hình) với lỗi khi làm mới (thông báo cảnh báo phía trên danh sách).
+ */
 export function PaymentHistoryScreen({
   onBack,
   onOpenOrderDetail,

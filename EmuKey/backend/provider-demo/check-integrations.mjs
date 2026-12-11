@@ -1,3 +1,4 @@
+// Kiểm tra và cấu hình tích hợp của nhà cung cấp dùng cho demo.
 import { Buffer } from 'node:buffer';
 import { randomBytes } from 'node:crypto';
 import { resolve } from 'node:path';
@@ -7,6 +8,7 @@ import { Pool } from 'pg';
 const legacyEndpoint = 'http://127.0.0.1:4123/receive';
 const isDemoIntegration = (row, endpoint) => !row || [legacyEndpoint, endpoint].includes(row.endpoint_url);
 
+/** Chuẩn bị cấu hình cho các nhà cung cấp được chọn và kiểm tra tích hợp hiện có. */
 export async function prepareDemoSettings(pool, repository, integrations, endpoint, providerIds) {
   if (!providerIds.length || new Set(providerIds).size !== providerIds.length ||
       providerIds.some(id => !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/.test(id))) {
@@ -40,6 +42,7 @@ export async function prepareDemoSettings(pool, repository, integrations, endpoi
   return {credentials, products, visibleProductIds};
 }
 
+/** Ghi endpoint demo cùng thông tin xác thực tương ứng cho từng nhà cung cấp. */
 export async function configureDemoIntegrations(repository, integrations, endpoint, credentials) {
   const candidates = [];
   for (const [providerId, token] of Object.entries(credentials)) {
@@ -68,6 +71,7 @@ export async function configureDemoIntegrations(repository, integrations, endpoi
   return candidates.map(({providerId}) => providerId);
 }
 
+/** Mở kết nối và thực hiện thao tác kiểm tra hoặc cấu hình theo tham số CLI. */
 async function run(endpoint, action, providerList) {
   const {LicenseSecretCodec} = await import('../dist/modules/licensing/infrastructure/license-secret-codec.js');
   const {HttpProviderLicenseGateway} = await import('../dist/modules/licensing/infrastructure/http-provider-license.gateway.js');

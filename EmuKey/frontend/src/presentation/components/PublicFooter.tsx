@@ -1,3 +1,6 @@
+/**
+ * Thành phần chân trang (footer) cho các màn hình công khai và hook điều hướng SPA trong tầng presentation.
+ */
 import type { MouseEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 
@@ -18,6 +21,7 @@ const footerLinks = [
 export function useInAppLinkClick() {
   const navigate = useNavigate();
   return (to: string) => (event: MouseEvent<HTMLElement>) => {
+    // Chỉ chặn điều hướng mặc định khi click chuột trái thông thường; giữ nguyên hành vi mở tab/cửa sổ mới.
     if (
       event.defaultPrevented ||
       event.button !== 0 ||

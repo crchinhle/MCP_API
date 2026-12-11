@@ -1,3 +1,7 @@
+/**
+ * Màn hình chi tiết một bản quyền trong tầng presentation.
+ * Hiển thị trạng thái, hạn sử dụng, phạm vi thiết bị, thông tin đối chiếu kỹ thuật và lối vào các luồng khóa/thiết bị/gia hạn/hỗ trợ.
+ */
 import * as Clipboard from 'expo-clipboard';
 import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
@@ -38,6 +42,10 @@ export interface LicenseDetailScreenProps {
   readonly onOpenSupport: (licenseId: string, publicLicenseId: string) => void;
 }
 
+/**
+ * Tải và hiển thị thông tin tổng quan lẫn kỹ thuật của một bản quyền theo `licenseId`.
+ * Cung cấp các thao tác nghiệp vụ chính: xem mã kích hoạt, quản lý thiết bị, gia hạn, sao chép mã công khai và tạo yêu cầu hỗ trợ.
+ */
 export function LicenseDetailScreen({
   licenseId,
   onBack,
@@ -73,8 +81,10 @@ export function LicenseDetailScreen({
 
   const isProviderManaged = license.fulfillmentMode === 'PROVIDER_HANDOFF';
   const handoff = providerHandoffStatus(license);
+  // Cho phép mở màn hình gia hạn với cả trạng thái hết hạn/tạm ngưng để màn hình gia hạn kiểm tra điều kiện chi tiết từ server.
   const canRenew = ['ACTIVE', 'EXPIRED', 'SUSPENDED'].includes(license.status);
 
+  // Sao chép mã tra cứu công khai (EMU-...) phục vụ xác minh hoặc hỗ trợ, không phải mã kích hoạt bí mật.
   const copyPublicId = async () => {
     await Clipboard.setStringAsync(license.publicLicenseId);
     setCopiedPublicId(true);

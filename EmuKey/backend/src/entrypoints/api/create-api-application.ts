@@ -1,3 +1,4 @@
+// Lắp ráp ứng dụng HTTP và chính sách dùng chung trước khi API nhận request.
 import { ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { NestFactory, Reflector } from '@nestjs/core';
@@ -16,6 +17,7 @@ export interface CreateApiApplicationOptions {
   logger?: false;
 }
 
+/** Tạo ứng dụng NestJS với middleware và cấu hình HTTP dùng chung. */
 export async function createApiApplication(
   options: CreateApiApplicationOptions = {},
 ): Promise<NestExpressApplication> {

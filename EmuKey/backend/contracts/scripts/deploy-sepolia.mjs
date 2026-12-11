@@ -1,3 +1,4 @@
+// Triển khai contract trên Sepolia và ghi metadata theo kiểu triển khai đã chọn.
 import { readFile, writeFile } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import { resolve } from 'node:path';

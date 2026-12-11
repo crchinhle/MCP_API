@@ -1,3 +1,4 @@
+// Tạo các digest và commitment license theo định dạng dùng chung với contract.
 import canonicalize from 'canonicalize';
 import {
   encodeAbiParameters,
@@ -14,6 +15,7 @@ export const DOMAIN_PLAN_V2 = keccak256(
 );
 export const DOMAIN_PLAN_V3 = keccak256(stringToHex('LICENSE_PLAN_COMMITMENT_V3'));
 
+/** Ánh xạ namespace nhà cung cấp sang digest cố định cho contract. */
 export function providerNamespaceDigest(namespace: string): Hex {
   const canonical = namespace.toLowerCase();
   if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(canonical) || canonical.length > 100) {
@@ -53,6 +55,7 @@ function assertCanonicalJson(value: unknown, seen = new Set<object>()): void {
   seen.delete(value);
 }
 
+/** Kiểm tra và chuẩn hóa JSON quyền lợi để tạo đầu vào băm ổn định. */
 export function canonicalizeEntitlements(value: unknown): string {
   assertCanonicalJson(value);
   const result = canonicalize(value);
@@ -60,10 +63,12 @@ export function canonicalizeEntitlements(value: unknown): string {
   return result;
 }
 
+/** Tạo digest của quyền lợi theo biểu diễn JSON chuẩn hóa. */
 export function entitlementsHash(value: unknown): Hex {
   return keccak256(stringToHex(canonicalizeEntitlements(value)));
 }
 
+/** Chuyển UUID hợp lệ sang dạng bytes16 dùng khi mã hóa dữ liệu contract. */
 export function uuidToBytes16(value: string): Hex {
   // Encode the canonical PostgreSQL UUID value, not a UUID generation policy.
   // Seeded/imported IDs and UUIDv7 must retain all 128 bits unchanged.
@@ -95,6 +100,7 @@ function positiveUint(value: number, name: string): bigint {
   return BigInt(value);
 }
 
+/** Ràng buộc dữ liệu gói và địa chỉ nhà cung cấp trong commitment V2. */
 export function planCommitment(input: PlanCommitmentInput): Hex {
   return keccak256(
     encodeAbiParameters(
@@ -115,6 +121,7 @@ export function planCommitment(input: PlanCommitmentInput): Hex {
   );
 }
 
+/** Ràng buộc dữ liệu gói với namespace nhà cung cấp trong commitment V3. */
 export function planCommitmentForProvider(input: Omit<PlanCommitmentInput, 'providerChainAddress'> & { providerNamespace: Hex }): Hex {
   if (!/^0x[0-9a-fA-F]{64}$/.test(input.providerNamespace) || /^0x0{64}$/.test(input.providerNamespace)) {
     throw new Error('Invalid provider namespace digest');
@@ -134,6 +141,7 @@ export function planCommitmentForProvider(input: Omit<PlanCommitmentInput, 'prov
   ));
 }
 
+/** Băm secret kích hoạt để tạo commitment dùng khi đối chiếu. */
 export function activationCommitment(secret32: Hex): Hex {
   if (!/^0x[0-9a-fA-F]{64}$/.test(secret32)) {
     throw new Error('Activation secret must contain exactly 32 bytes');

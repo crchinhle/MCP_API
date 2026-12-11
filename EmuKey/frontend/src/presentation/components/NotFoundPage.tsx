@@ -1,3 +1,6 @@
+/**
+ * Tầng presentation: trang 404 hiển thị khi người dùng truy cập đường dẫn không tồn tại.
+ */
 import { CompassOutlined } from '@ant-design/icons';
 import { Button } from 'antd';
 
@@ -5,6 +8,7 @@ import { PublicFooter, useInAppLinkClick } from './PublicFooter';
 import { SiteHeader } from './SiteHeader';
 import { EmptyState } from './WorkspacePrimitives';
 
+/** Hiển thị giao diện không tìm thấy trang kèm nút quay về trang chủ hoặc lùi lịch sử trình duyệt. */
 export function NotFoundPage() {
   const inAppLink = useInAppLinkClick();
   return (

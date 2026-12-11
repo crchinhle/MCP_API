@@ -1,3 +1,4 @@
+// Lập lịch lấy lệnh và đối soát blockchain trong worker.
 import { InjectQueue } from '@nestjs/bullmq';
 import { Inject, Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import type { Queue } from 'bullmq';
@@ -14,6 +15,7 @@ const RECONCILIATION_POLL_INTERVAL_MS = 10_000;
 const FAST_RECEIPT_POLL_INTERVAL_MS = 1_000;
 const RECONCILIATION_SCHEDULER = 'durable-chain-reconciliation-poller';
 
+/** Đăng ký các job định kỳ và quản lý vòng đời lập lịch. */
 @Injectable()
 export class ChainCommandScheduler implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(ChainCommandScheduler.name);
@@ -29,12 +31,14 @@ export class ChainCommandScheduler implements OnModuleInit, OnModuleDestroy {
     @Inject(CHAIN_RPC_INDEXER) private readonly indexer: ReconciliationIndexer,
   ) {}
 
+  /** Khởi động lịch xử lý và đối soát khi module sẵn sàng. */
   async onModuleInit(): Promise<void> {
     this.redis.on('ready', this.recoverPollers);
     await this.indexer.initialize?.().catch(() => this.logger.warn({ event: 'blockchain.registry.startup_discovery.failed' }));
     await this.registerPollers();
   }
 
+  /** Dừng bộ lập lịch khi worker được tắt. */
   onModuleDestroy(): void {
     this.redis.off('ready', this.recoverPollers);
   }

@@ -1,3 +1,7 @@
+/**
+ * Màn hình danh sách thông báo của khách hàng trong tầng presentation.
+ * Hỗ trợ phân trang bằng cursor, kéo để làm mới và điều hướng tới đối tượng liên quan khi chạm thông báo.
+ */
 import { memo, useCallback } from 'react';
 import { FlatList, RefreshControl, StyleSheet, View } from 'react-native';
 
@@ -19,6 +23,9 @@ interface NotificationRowProps {
   readonly onPress: (item: MobileNotification) => void;
 }
 
+/**
+ * Hiển thị một mục thông báo với trạng thái đã đọc/chưa đọc, được memo hóa cho FlatList.
+ */
 const NotificationRow = memo(function NotificationRow({
   item,
   onPress,
@@ -54,6 +61,10 @@ export interface NotificationsScreenProps {
   readonly onOpenTarget: (target: MobileNotification['target']) => void;
 }
 
+/**
+ * Hiển thị danh sách thông báo từ `useNotifications` kèm trạng thái lỗi, rỗng và nút tải thêm.
+ * Khi người dùng chạm vào một thông báo, điều hướng đến màn hình đích và đồng bộ trạng thái đã đọc.
+ */
 export function NotificationsScreen({
   onBack,
   onOpenTarget,
@@ -72,6 +83,7 @@ export function NotificationsScreen({
     markRead,
   } = useNotifications();
 
+  // Điều hướng ngay tới đích trước khi gọi markRead ở nền để thao tác chạm phản hồi tức thì.
   const handlePressItem = useCallback(
     (item: MobileNotification) => {
       onOpenTarget(item.target);

@@ -1,3 +1,4 @@
+// Điều phối đơn mua, gia hạn, checkout và tiếp nhận kết quả từ gateway thanh toán.
 import { randomBytes, randomUUID } from 'node:crypto';
 
 import {
@@ -36,6 +37,7 @@ import {
 
 const ACTIVATION_ENVELOPE_TTL = 86_400;
 
+/** Áp dụng quyền nghiệp vụ và kết nối các luồng mua hàng với kho dữ liệu và gateway. */
 @Injectable()
 export class CommerceService {
   constructor(
@@ -48,6 +50,7 @@ export class CommerceService {
     private readonly vietQr?: SePayVietQrGateway,
   ) {}
 
+  /** Kiểm tra quyền mua và idempotency key trước khi lưu đơn. */
   async createOrder(
     actor: AuthPrincipal,
     idempotencyKey: string | undefined,
@@ -82,6 +85,7 @@ export class CommerceService {
     }
   }
 
+  /** Tính báo giá khuyến mãi từ lựa chọn mua của khách hàng. */
   async quotePromotion(actor: AuthPrincipal, dto: QuotePromotionDto) {
     this.requireCustomer(actor);
     this.validateRenewalSelection(dto);
@@ -101,12 +105,14 @@ export class CommerceService {
     }
   }
 
+  /** Đọc danh sách đơn thuộc khách hàng đang xác thực. */
   async listOrders(actor: AuthPrincipal, pagination: Pagination) {
     this.requireCustomer(actor);
     await this.repository.cancelOverdueOrders(actor.sub);
     return this.repository.listCustomerOrders(actor.sub, pagination);
   }
 
+  /** Trả phương án gia hạn dựa trên license và gói còn áp dụng. */
   async renewalPreview(actor: AuthPrincipal, licenseId: string) {
     this.requireCustomer(actor);
     const offer = await this.repository.findRenewalOffer(actor.sub, licenseId);
@@ -124,6 +130,7 @@ export class CommerceService {
     };
   }
 
+  /** Đọc chi tiết đơn trong phạm vi người sở hữu. */
   async findOrder(actor: AuthPrincipal, id: string) {
     this.requireCustomer(actor);
     await this.repository.cancelOverdueOrders(actor.sub);
@@ -132,10 +139,12 @@ export class CommerceService {
     return order;
   }
 
+  /** Yêu cầu kho dữ liệu hủy các đơn đã quá thời hạn. */
   cancelOverdueOrders() {
     return this.repository.cancelOverdueOrders();
   }
 
+  /** Trả điều khoản dịch vụ áp dụng cho đơn. */
   async getServiceTerms(actor: AuthPrincipal, id: string) {
     this.requireCustomer(actor);
     const order = await this.repository.findOrder(actor.sub, id);
@@ -159,6 +168,7 @@ export class CommerceService {
     };
   }
 
+  /** Ghi việc chấp nhận phiên bản điều khoản dùng cho checkout. */
   async acceptServiceTerms(actor: AuthPrincipal, id: string, dto: AcceptServiceTermsDto) {
     this.requireCustomer(actor);
     if (dto.accepted !== true) throw new BadRequestException('Service Terms must be accepted explicitly.');
@@ -172,6 +182,7 @@ export class CommerceService {
     }
   }
 
+  /** Đánh giá khả năng mở lại hoặc tạo lượt thanh toán của đơn. */
   async paymentRetryDecision(actor: AuthPrincipal, id: string) {
     this.requireCustomer(actor);
     try {
@@ -182,6 +193,7 @@ export class CommerceService {
     }
   }
 
+  /** Hủy đơn nếu quyền sở hữu và trạng thái cho phép. */
   async cancelOrder(actor: AuthPrincipal, id: string) {
     this.requireCustomer(actor);
     try {
@@ -195,6 +207,7 @@ export class CommerceService {
     }
   }
 
+  /** Chuẩn bị lượt thanh toán rồi gọi gateway để tạo phiên tương ứng. */
   async checkout(actor: AuthPrincipal, id: string, webCheckout = false) {
     this.requireCustomer(actor);
     let preparation;
@@ -235,6 +248,7 @@ export class CommerceService {
     }
   }
 
+  /** Kích hoạt mô phỏng khi lượt thanh toán đủ điều kiện sandbox. */
   async simulatePayment(actor: AuthPrincipal, orderId: string, attemptId: string) {
     this.requireCustomer(actor);
     if (!this.vietQr?.canSimulate(actor.sub)) this.notFound();
@@ -248,12 +262,14 @@ export class CommerceService {
     }
   }
 
+  /** Chuyển thông báo ngân hàng vào luồng xác thực và ghi nhận thanh toán. */
   async ingestBankWebhook(payload: unknown, signature?: string) {
     if (!this.vietQr) this.notFound();
     await this.ingestIpn(payload, signature, true);
     return { success: true };
   }
 
+  /** Xác thực sự kiện qua gateway trước khi chuyển cho repository. */
   async ingestIpn(payload: unknown, signature?: string, bankWebhook = false) {
     let event;
     try {
@@ -284,6 +300,7 @@ export class CommerceService {
 
   // Operator-only recovery of already-authenticated, durable sandbox evidence.
   // This is deliberately not exposed through the unauthenticated IPN endpoint.
+  /** Đối soát giao dịch sandbox dựa trên bằng chứng gắn với lượt thanh toán. */
   async reconcileSandboxPayment(actor: AuthPrincipal, id: string, reason: string) {
     if (actor.role !== 'SYSTEM_ADMIN') this.forbidden();
     if (this.payment.sandboxReceiptTiming !== true) {
@@ -333,11 +350,13 @@ export class CommerceService {
     return result;
   }
 
+  /** Phân trang lịch sử thanh toán của khách hàng. */
   listPaymentHistory(actor: AuthPrincipal, pagination: Pagination, orderId?: string) {
     this.requirePaymentEvidenceRole(actor);
     return this.repository.listPaymentHistory(actor, pagination, orderId);
   }
 
+  /** Đọc biên nhận thuộc quyền truy cập của khách hàng. */
   async getPaymentReceipt(actor: AuthPrincipal, id: string) {
     this.requirePaymentEvidenceRole(actor);
     const receipt = await this.repository.getPaymentReceipt(actor, id);
@@ -350,6 +369,7 @@ export class CommerceService {
     return receipt;
   }
 
+  /** Đọc danh sách giao dịch cần xử lý theo quyền vận hành. */
   async listPaymentReview(actor: AuthPrincipal, pagination: Pagination) {
     this.requireReviewRole(actor);
     // Resolved/closed outcomes are evidence too; they stay visible so the queue
@@ -357,6 +377,7 @@ export class CommerceService {
     return this.repository.listPaymentReview(pagination);
   }
 
+  /** Ghi kết quả xử lý và lý do cho giao dịch cần rà soát. */
   async reviewPayment(actor: AuthPrincipal, id: string, input: ReviewPaymentDto) {
     this.requireReviewRole(actor);
     if (!input || !['NO_ACTION','REFUND_CONFIRMED','REMATCHED','ACCEPT_AND_FULFILL'].includes(input.resolution) ||

@@ -1,3 +1,4 @@
+// Nhận lượt gửi đã claim và điều phối gửi qua email hoặc push.
 import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { Inject, Logger } from '@nestjs/common';
 import type { Job } from 'bullmq';
@@ -11,6 +12,7 @@ import { Redis } from 'ioredis';
 
 export const NOTIFICATION_QUEUE = 'notification-delivery';
 
+/** Nhận lượt gửi đã claim và điều phối gửi qua email hoặc push. */
 @Processor(NOTIFICATION_QUEUE, { concurrency: 1 })
 export class NotificationProcessor extends WorkerHost {
   private readonly logger = new Logger(NotificationProcessor.name);
@@ -22,6 +24,7 @@ export class NotificationProcessor extends WorkerHost {
     private readonly redis: Redis,
   ) { super(); }
 
+  /** Xử lý một lượt gửi và ghi nhận kết quả theo lease của worker. */
   async process(job: Job): Promise<void> {
     const workerId = `bullmq:${job.id ?? 'scheduled'}`;
     const notification = await this.repository.claimNext(workerId, this.config.get<number>('NOTIFICATION_LEASE_SECONDS') ?? 300);
@@ -51,6 +54,7 @@ export class NotificationProcessor extends WorkerHost {
         deliveryId: notification.id, attempt: notification.attemptCount, code, providerAcknowledged, deadLetter });
       if (invalidToken && notification.pushToken) await this.repository.invalidatePushToken(notification.pushToken, notification.tokenGeneration);
       const retryBase = this.config.get<number>('NOTIFICATION_RETRY_BASE_SECONDS') ?? 30;
+      // Chỉ dùng thời gian chờ từ Brevo nếu nhà cung cấp chưa xác nhận lượt gửi.
       const retryAfter = !providerAcknowledged && notification.channel === 'EMAIL' &&
         error instanceof Error && 'retryAfterSeconds' in error && typeof error.retryAfterSeconds === 'number'
         ? error.retryAfterSeconds : undefined;

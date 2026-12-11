@@ -1,8 +1,10 @@
+// Khai báo dữ liệu HTTP cho theo dõi lệnh và đối soát projection.
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import { IsIn, IsInt, IsObject, IsOptional, IsString, IsUUID, Length, Max, Min } from 'class-validator';
 import { OPEN_CHAIN_COMMAND_STATUSES, type ChainCommandStatus } from '../infrastructure/chain-command.repository.js';
 
+/** Mô tả số liệu trạng thái phục vụ giám sát blockchain. */
 export class BlockchainHealthDto {
   @ApiProperty() active_without_finality!: number;
   @ApiProperty() pending_events!: number;
@@ -10,6 +12,7 @@ export class BlockchainHealthDto {
   @ApiProperty() unknown_commands!: number;
 }
 
+/** Mô tả kết quả kiểm tra và phục hồi projection. */
 export class BlockchainProjectionRepairDto {
   @ApiProperty() commandRepairs!: number;
   @ApiProperty({ isArray: true, type: String }) licenseIds!: string[];
@@ -18,6 +21,7 @@ export class BlockchainProjectionRepairDto {
   @ApiProperty() remainingMismatches!: number;
 }
 
+/** Gom kết quả đối soát và thông tin sức khỏe blockchain. */
 export class BlockchainReconciliationDto {
   @ApiProperty({ type: BlockchainHealthDto }) health!: BlockchainHealthDto;
   @ApiProperty({ type: String, format: 'date-time' }) canonicalTime!: string;
@@ -29,6 +33,7 @@ export class BlockchainReconciliationDto {
   @ApiProperty({ isArray: true, type: String }) reconciledCommandIds!: string[];
 }
 
+/** Ràng buộc bộ lọc và phân trang cho danh sách lệnh vận hành. */
 export class ChainCommandListQueryDto {
   @ApiPropertyOptional({ default: 1, minimum: 1, maximum: 1_000_000 })
   @Type(() => Number)
@@ -50,6 +55,7 @@ export class ChainCommandListQueryDto {
   licenseId?: string;
 }
 
+/** Mô tả các trường lệnh cần để người vận hành theo dõi. */
 export class OperationsChainCommandDto {
   @ApiProperty({ format: 'uuid' }) commandId!: string;
   @ApiProperty({ format: 'uuid' }) licenseId!: string;
@@ -63,6 +69,7 @@ export class OperationsChainCommandDto {
   @ApiProperty({ type: String, format: 'date-time' }) updatedAt!: Date;
 }
 
+/** Mô tả trang lệnh và dữ liệu phân trang. */
 export class OperationsChainCommandPageDto {
   @ApiProperty({ type: [OperationsChainCommandDto] }) items!: OperationsChainCommandDto[];
   @ApiProperty() page!: number;
@@ -70,6 +77,7 @@ export class OperationsChainCommandPageDto {
   @ApiProperty() hasNextPage!: boolean;
 }
 
+/** Biểu diễn license sau khi đã kiểm tra dữ liệu canonical. */
 export class OperationsReconciledLicenseDto {
   @ApiProperty({ format: 'uuid' }) licenseId!: string;
   @ApiProperty() publicLicenseId!: string;
@@ -78,16 +86,19 @@ export class OperationsReconciledLicenseDto {
   @ApiProperty({ type: String, format: 'uuid', nullable: true }) lastAppliedChainEventId!: string | null;
 }
 
+/** Trả thông tin lệnh từ một lần đối soát theo ID. */
 export class ChainCommandReconciliationDto {
   @ApiProperty({ type: OperationsChainCommandDto }) command!: OperationsChainCommandDto;
   @ApiProperty({ type: OperationsReconciledLicenseDto }) license!: OperationsReconciledLicenseDto;
 }
 
+/** Trả kết quả đối soát ở phạm vi license. */
 export class LicenseReconciliationDto {
   @ApiProperty({ type: OperationsReconciledLicenseDto }) license!: OperationsReconciledLicenseDto;
   @ApiProperty({ isArray: true, type: String, format: 'uuid' }) reconciledCommandIds!: string[];
 }
 
+/** Nhận dữ liệu truy vết cho yêu cầu phục hồi dead letter. */
 export class DeadLetterRecoveryDto {
   @ApiPropertyOptional({ type: 'object', additionalProperties: true })
   @IsOptional()

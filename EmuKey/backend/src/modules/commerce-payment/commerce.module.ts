@@ -1,3 +1,4 @@
+// Cấu hình gateway thanh toán và ghép các dependency của module thương mại.
 import { Module } from '@nestjs/common';
 import { ProviderHandoffModule } from '../licensing/provider-handoff.module.js';
 import { ProviderHandoffService } from '../licensing/application/provider-handoff.service.js';
@@ -34,6 +35,7 @@ import {
 
 const CHAIN_CONFIGURATION = Symbol('CHAIN_CONFIGURATION');
 
+/** Đăng ký controller, repository và adapter thanh toán theo cấu hình ứng dụng. */
 @Module({
   imports: [IdentityModule, BlockchainModule, OperationsModule, ProviderHandoffModule],
   controllers: [CommerceController, PaymentController],

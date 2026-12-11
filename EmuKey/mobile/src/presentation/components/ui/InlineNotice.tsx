@@ -1,3 +1,4 @@
+// UI primitive hộp thông báo nội tuyến theo ngữ nghĩa (SemanticTone) trong tầng presentation.
 import { StyleSheet, View } from 'react-native';
 
 import { radius, sizes, spacing, toneColors, type SemanticTone } from '../../theme/tokens';
@@ -30,6 +31,10 @@ export interface InlineNoticeProps {
   readonly actionLoading?: boolean;
 }
 
+/**
+ * Hiển thị hộp thông báo nội tuyến với icon và bảng màu tự ánh xạ theo `tone`;
+ * gắn `accessibilityLiveRegion="polite"` và role `alert` riêng cho thông báo lỗi.
+ */
 export function InlineNotice({
   tone = 'info',
   title,

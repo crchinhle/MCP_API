@@ -1,3 +1,7 @@
+/**
+ * Tầng presentation: React Error Boundary cấp ứng dụng.
+ * Bắt lỗi render ngoài ý muốn từ cây component con và hiển thị màn hình dự phòng thân thiện.
+ */
 import { WarningOutlined } from '@ant-design/icons';
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { Button, Result } from 'antd';
@@ -10,9 +14,14 @@ interface AppErrorBoundaryState {
   readonly hasError: boolean;
 }
 
+/**
+ * Cô lập lỗi runtime trong quá trình render React để tránh trắng trang toàn bộ,
+ * đồng thời cung cấp tùy chọn tải lại trang, thử render lại (reset state) hoặc quay về trang chủ.
+ */
 export class AppErrorBoundary extends Component<AppErrorBoundaryProps, AppErrorBoundaryState> {
   state: AppErrorBoundaryState = { hasError: false };
 
+  // Cập nhật state sang chế độ lỗi ngay trước khi render fallback UI.
   static getDerivedStateFromError(): AppErrorBoundaryState {
     return { hasError: true };
   }
@@ -22,6 +31,7 @@ export class AppErrorBoundary extends Component<AppErrorBoundaryProps, AppErrorB
     console.error('EmuKey render failure', error, info.componentStack);
   }
 
+  // Đặt lại cờ lỗi để thử render lại cây component con mà không cần tải lại toàn bộ trình duyệt.
   private reset = (): void => {
     this.setState({ hasError: false });
   };

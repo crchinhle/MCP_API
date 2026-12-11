@@ -1,3 +1,6 @@
+/**
+ * Tầng presentation: thẻ hiển thị tóm tắt sản phẩm (ảnh minh họa, số gói bản quyền, giá khởi điểm và liên kết chi tiết/mua gói).
+ */
 import { ArrowRightOutlined } from '@ant-design/icons';
 import { Button, Card } from 'antd';
 import { Link } from 'react-router-dom';
@@ -13,7 +16,9 @@ interface ProductCardProps {
   readonly onPurchase?: (() => void) | undefined;
 }
 
+/** Hiển thị thẻ sản phẩm trong danh sách công khai hoặc mục nổi bật, kèm nút mua nhanh khi có callback `onPurchase`. */
 export function ProductCard({ product, to, featured = false, onPurchase }: ProductCardProps) {
+  // Dùng h3 trong khối sản phẩm nổi bật (nằm dưới h2 tiêu đề mục) và h2 ở danh sách chính để giữ đúng thứ bậc heading.
   const Heading = featured ? 'h3' : 'h2';
   const price = product.plans.length
     ? `Từ ${formatVnd(Math.min(...product.plans.map((plan) => plan.priceVnd)))}`

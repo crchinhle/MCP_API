@@ -1,3 +1,4 @@
+// Điều phối vòng đời tài khoản, xác minh qua email và quản lý phiên xác thực.
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 
 import {
@@ -29,10 +30,13 @@ import type {
   ProviderOnboardingInput,
 } from './identity.types.js';
 
+/** Định nghĩa các thao tác lưu trữ tài khoản mà dịch vụ danh tính cần. */
 export interface PasswordRepository {
   createProviderInvitation(actor: AuthPrincipal, input: ProviderInvitationInput, tokenHash: string): Promise<ProviderInvitation>;
+  /** Đọc danh sách lời mời đã phân trang từ kho dữ liệu. */
   listProviderInvitations(pagination: Pagination): Promise<{ items: ProviderInvitation[]; nextCursor: string | null }>;
   markProviderInvitationSent(id: string, tokenHash: string): Promise<boolean>;
+  /** Kiểm tra lời mời và băm mật khẩu trước khi tạo tài khoản nhà cung cấp. */
   acceptProviderInvitation(tokenHash: string, passwordHash: string, profile: ProviderOnboardingInput & { providerChainNamespace: string }): Promise<PublicIdentityUser | null>;
   findPendingProviderInvitation(tokenHash: string): Promise<ProviderInvitationPreview | null>;
   activateCustomer(id: string): Promise<PublicIdentityUser | null>;
@@ -52,6 +56,7 @@ export interface PasswordRepository {
   findByEmailForLogin(email: string): Promise<IdentityUser | null>;
   findPasswordHash(id: string): Promise<string | null>;
   findPrincipal(id: string): Promise<PrincipalState | null>;
+  /** Phân trang kết quả tài khoản và chuẩn hóa dữ liệu công khai. */
   listUsers(query: string | undefined, pagination: Pagination): Promise<{ items: PublicIdentityUser[]; nextCursor: string | null }>;
   recordFailedLogin(
     email: string,
@@ -61,18 +66,21 @@ export interface PasswordRepository {
   touchLogin(id: string): Promise<void>;
   unlockExpired(id: string): Promise<IdentityUser | null>;
   updatePassword(id: string, passwordHash: string): Promise<void>;
+  /** Kiểm tra dữ liệu hồ sơ trước khi cập nhật tài khoản. */
   updateProfile(
     id: string,
     fields: Record<string, string | null>,
   ): Promise<PublicIdentityUser | null>;
 }
 
+/** Giới hạn các thao tác Redis dùng cho token và phiên. */
 export interface IdentityRedis extends Pick<Redis, 'eval'> {
   del(key: string): Promise<number>;
   get(key: string): Promise<string | null>;
   set(key: string, value: string, mode: 'EX', ttl: number): Promise<unknown>;
 }
 
+/** Tách việc phát hành token khỏi kênh gửi email. */
 export interface IdentityTokenDelivery {
   sendProviderInvitation?(email: string, token: string): Promise<void>;
   sendLicensingActionVerification?(email: string, token: string, action: string): Promise<void>;
@@ -97,6 +105,7 @@ const LOGIN_RATE_WINDOW = 60;
 const LOGIN_LOCK_THRESHOLD = 5;
 const LOGIN_LOCK_MILLISECONDS = 15 * 60 * 1_000;
 
+/** Kết hợp kho tài khoản, Redis, email và JWT để thực thi các luồng danh tính. */
 @Injectable()
 export class IdentityService {
   constructor(
@@ -130,6 +139,7 @@ export class IdentityService {
   ): Promise<string | null> {
     if (!token) return null;
     const key = `${namespace}:${this.digest(token)}`;
+    // Đọc và xóa trong cùng script Redis để hai request song song không dùng lại cùng token.
     const value = await this.redis.eval(
       "local v=redis.call('GET',KEYS[1]); if v then redis.call('DEL',KEYS[1]); end; return v",
       1,
@@ -143,6 +153,7 @@ export class IdentityService {
     await enforceFixedWindowRateLimit(this.redis, key, limit, LOGIN_RATE_WINDOW);
   }
 
+  /** Phát hành lời mời nhà cung cấp và gửi đường dẫn chứa token qua email. */
   async inviteProvider(actor: AuthPrincipal, input: ProviderInvitationInput) {
     this.requireSystemAdmin(actor);
     if (!this.delivery.sendProviderInvitation) throw new ServiceUnavailableException({ code: 'INVITATION_DELIVERY_UNAVAILABLE' });
@@ -165,11 +176,13 @@ export class IdentityService {
     return { ...invitation, sentAt: new Date().toISOString() };
   }
 
+  /** Đọc danh sách lời mời đã phân trang từ kho dữ liệu. */
   listProviderInvitations(actor: AuthPrincipal, pagination: Pagination) {
     this.requireSystemAdmin(actor);
     return this.repo.listProviderInvitations(pagination);
   }
 
+  /** Tra cứu lời mời bằng token trước khi người nhận tạo tài khoản. */
   async inspectProviderInvitation(token: string, requester = 'internal') {
     await this.rateLimit('provider-invitation-inspect', requester, LOGIN_LIMIT);
     const preview = await this.repo.findPendingProviderInvitation(this.digest(token));
@@ -181,6 +194,7 @@ export class IdentityService {
     return new BadRequestException({ code: 'INVALID_OR_EXPIRED_INVITATION', message: 'Lời mời không hợp lệ, đã hết hạn hoặc đã được sử dụng.' });
   }
 
+  /** Kiểm tra lời mời và băm mật khẩu trước khi tạo tài khoản nhà cung cấp. */
   async acceptProviderInvitation(token: string, password: string, profile: ProviderOnboardingInput, requester = 'internal') {
     await this.rateLimit('provider-invitation-accept', requester, LOGIN_LIMIT);
     const tokenHash = this.digest(token);
@@ -213,6 +227,7 @@ export class IdentityService {
     }
   }
 
+  /** Tạo tài khoản chờ xác minh và gửi email kích hoạt. */
   async register(input: {
     customerType: 'BUSINESS' | 'INDIVIDUAL' | 'STUDENT';
     displayName: string;
@@ -238,6 +253,7 @@ export class IdentityService {
     return { accepted: true };
   }
 
+  /** Cấp token xác minh mới cho tài khoản đủ điều kiện. */
   async resendVerification(emailValue: string): Promise<void> {
     const email = emailValue.trim().toLowerCase();
     await this.rateLimit('verify-resend', email, 3);
@@ -248,6 +264,7 @@ export class IdentityService {
     }
   }
 
+  /** Tiêu thụ token một lần để kích hoạt tài khoản. */
   async verifyEmail(token: string): Promise<void> {
     const id = await this.consume('verify-email', token);
     if (!id || !(await this.repo.activateCustomer(id))) {
@@ -258,6 +275,7 @@ export class IdentityService {
     }
   }
 
+  /** Gửi mã xác minh email gắn với yêu cầu thao tác license. */
   async issueLicensingActionVerification(userId: string, licenseId: string, action: string, deviceId?: string): Promise<void> {
     const user = await this.repo.findById(userId);
     if (!user || user.role !== 'CUSTOMER' || !user.emailVerifiedAt) {
@@ -269,6 +287,7 @@ export class IdentityService {
     await this.delivery.sendLicensingActionVerification(user.email, token, action);
   }
 
+  /** Xác nhận bằng chứng email để cấp token thao tác license. */
   async resolveLicensingActionVerification(token: string | undefined, userId: string): Promise<{ action: string; deviceId: string | null; licenseId: string; expiresAt: string }> {
     if (!token) throw new UnauthorizedException({ code: 'INVALID_OR_EXPIRED_ACTION_TOKEN', message: 'The email verification token is invalid or expired.' });
     const key = `licensing-action:${this.digest(token)}`;
@@ -289,6 +308,7 @@ export class IdentityService {
     }
   }
 
+  /** Chỉ tiêu thụ token khi đúng người dùng, license, thao tác và thiết bị. */
   async consumeLicensingActionVerification(token: string | undefined, userId: string, licenseId: string, action: string, deviceId?: string): Promise<void> {
     if (!token) throw new UnauthorizedException({ code: 'INVALID_OR_EXPIRED_ACTION_TOKEN', message: 'The email verification token is invalid or expired.' });
     const key = `licensing-action:${this.digest(token)}`;
@@ -300,6 +320,7 @@ export class IdentityService {
     } catch {
       throw new UnauthorizedException({ code: 'INVALID_OR_EXPIRED_ACTION_TOKEN', message: 'The email verification token is invalid or expired.' });
     }
+    // Kiểm tra dữ liệu ràng buộc và xóa token nguyên tử để token không bị dùng lại hoặc dùng sai thao tác.
     const consumed = await this.redis.eval(
       "if redis.call('GET',KEYS[1]) == ARGV[1] then redis.call('DEL',KEYS[1]); return 1; end; return 0",
       1,
@@ -309,6 +330,7 @@ export class IdentityService {
     if (Number(consumed) !== 1) throw new UnauthorizedException({ code: 'INVALID_OR_EXPIRED_ACTION_TOKEN', message: 'The email verification token is invalid or expired.' });
   }
 
+  /** Gửi email đặt lại mật khẩu khi tài khoản phù hợp. */
   async forgotPassword(email: string): Promise<void> {
     await this.rateLimit('password-forgot', email, 3);
     const user = await this.repo.findByEmail(email);
@@ -318,6 +340,7 @@ export class IdentityService {
     }
   }
 
+  /** Đổi mật khẩu bằng token một lần và cập nhật hiệu lực phiên. */
   async resetPassword(token: string, password: string): Promise<void> {
     await this.rateLimit('password-reset', token, RESET_LIMIT);
     const id = await this.redis.get(`reset:${this.digest(token)}`);
@@ -336,6 +359,7 @@ export class IdentityService {
     await this.repo.updatePassword(user.id, passwordHash);
   }
 
+  /** Kiểm tra mật khẩu hiện tại trước khi ghi hash mới. */
   async changePassword(
     userId: string,
     currentPassword: string,
@@ -350,11 +374,13 @@ export class IdentityService {
     await this.repo.updatePassword(userId, await this.argon2Admission.run(() => argon2.hash(password)));
   }
 
+  /** Đối chiếu mật khẩu cung cấp với hash đã lưu của tài khoản. */
   async verifyCurrentPassword(userId: string, password: string): Promise<boolean> {
     const passwordHash = await this.repo.findPasswordHash(userId);
     return passwordHash !== null && this.argon2Admission.run(() => argon2.verify(passwordHash, password));
   }
 
+  /** Kiểm tra trạng thái tài khoản và mật khẩu trước khi cấp phiên. */
   async login(email: string, password: string) {
     const normalizedEmail = email.trim().toLowerCase();
     await this.rateLimit('login', normalizedEmail, LOGIN_LIMIT);
@@ -404,6 +430,7 @@ export class IdentityService {
     return { session, credentials: { accessToken, refreshToken, user: this.publicUser(user) } };
   }
 
+  /** Phát hành access token và ghi refresh token có thời hạn vào Redis. */
   async issue(user: PublicIdentityUser, familyId: string = randomUUID()) {
     const { session, credentials } = await this.prepareSession(user, familyId);
     await this.redis.set(
@@ -418,6 +445,7 @@ export class IdentityService {
   private async consumeRefresh(raw: string | undefined): Promise<RefreshSession | null> {
     if (!raw) return null;
     const digest = this.digest(raw);
+    // Ghi dấu token đã sử dụng cùng lúc với lúc xóa để có thể phát hiện replay.
     const value = await this.redis.eval(
       "local v=redis.call('GET',KEYS[1]); if v then redis.call('DEL',KEYS[1]); redis.call('SET',KEYS[2],v,'EX',ARGV[1]); end; return v",
       2,
@@ -434,6 +462,7 @@ export class IdentityService {
     const replay = await this.redis.get(`refresh-used:${digest}`);
     if (replay) {
       const session = JSON.parse(replay) as RefreshSession;
+      // Tăng phiên bản khi phát hiện replay để vô hiệu các phiên có thể đã bị lộ.
       await this.repo.bumpSessionVersion(session.id);
       throw new UnauthorizedException({
         code: 'REFRESH_REUSE_DETECTED',
@@ -458,6 +487,7 @@ export class IdentityService {
     throw this.invalidSession();
   }
 
+  /** Kiểm tra phiên và thay refresh token bằng thao tác nguyên tử. */
   async refresh(raw: string | undefined, requestId?: string) {
     if (!raw) throw this.invalidSession();
     const id = typeof requestId === 'string' && REFRESH_REQUEST_ID.test(requestId)
@@ -486,6 +516,7 @@ export class IdentityService {
 
     // Finish database validation and signing before atomically swapping the refresh credential.
     const { session, credentials } = await this.prepareSession(user, data.familyId, nextToken);
+    // Chỉ xoay token nếu giá trị cũ vẫn khớp để hai request đồng thời không tạo hai phiên kế tiếp.
     const rotated = await this.redis.eval(
       "local v=redis.call('GET',KEYS[1]); if not v or v ~= ARGV[1] then return 0 end; " +
       "redis.call('SET',KEYS[3],ARGV[2],'EX',ARGV[3]); redis.call('SET',KEYS[2],v,'EX',ARGV[3]); " +
@@ -506,6 +537,7 @@ export class IdentityService {
     return credentials;
   }
 
+  /** Tiêu thụ refresh token và thu hồi phiên theo phiên bản tài khoản. */
   async logout(raw: string | undefined): Promise<void> {
     try {
       const session = await this.consumeRefresh(raw);
@@ -516,10 +548,12 @@ export class IdentityService {
     }
   }
 
+  /** Làm mất hiệu lực phiên đã phát hành bằng cách tăng phiên bản. */
   async revokeUserSessions(userId: string): Promise<void> {
     await this.repo.bumpSessionVersion(userId);
   }
 
+  /** Xác thực JWT và đối chiếu phiên bản hiện tại của tài khoản. */
   async authenticate(token: string): Promise<AuthPrincipal> {
     const unauthorized = () => new UnauthorizedException({
       code: 'UNAUTHORIZED', message: 'Authentication is required.',
@@ -543,6 +577,7 @@ export class IdentityService {
     return { role: user.role, sessionVersion: user.sessionVersion, sub: user.id };
   }
 
+  /** Đọc hồ sơ theo ID với thông tin được phép trả về. */
   async profile(id: string) {
     const user = await this.repo.findById(id);
     if (!user) {
@@ -554,11 +589,13 @@ export class IdentityService {
     return this.publicUser(user);
   }
 
+  /** Phân trang kết quả tài khoản và chuẩn hóa dữ liệu công khai. */
   async listUsers(query: string | undefined, pagination: Pagination) {
     const { items, nextCursor } = await this.repo.listUsers(query, pagination);
     return { items: items.map((user) => this.publicUser(user)), nextCursor };
   }
 
+  /** Kiểm tra dữ liệu hồ sơ trước khi cập nhật tài khoản. */
   async updateProfile(
     actor: AuthPrincipal,
     fields: Record<string, string | null>,
@@ -578,6 +615,7 @@ export class IdentityService {
     return this.publicUser(user);
   }
 
+  /** Thực thi thay đổi trạng thái do quản trị viên yêu cầu. */
   async changeAccountState(
     targetId: string,
     status: UserState,
@@ -621,6 +659,7 @@ export class IdentityService {
     }
   }
 
+  /** Chọn các trường danh tính được phép đưa vào phản hồi. */
   publicUser(user: PublicIdentityUser) {
     return {
       address: user.address,

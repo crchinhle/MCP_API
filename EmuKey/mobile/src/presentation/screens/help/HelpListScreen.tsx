@@ -1,3 +1,7 @@
+/**
+ * Màn hình danh sách và tìm kiếm tài liệu hướng dẫn công khai trong tầng presentation.
+ * Cho phép lọc theo chủ đề, sản phẩm, từ khóa và phân trang trên danh sách tài liệu.
+ */
 import { memo, useCallback, useMemo, useState } from 'react';
 import {
   FlatList,
@@ -22,6 +26,9 @@ import { StatusBadge } from '../../components/ui/StatusBadge';
 import { SurfaceCard } from '../../components/ui/SurfaceCard';
 import { colors, radius, sizes, spacing, typography } from '../../theme/tokens';
 
+/**
+ * Thẻ tóm tắt một tài liệu hướng dẫn, được memo hóa để tránh re-render không cần thiết khi cuộn FlatList.
+ */
 const HelpDocumentCard = memo(function HelpDocumentCard({
   item,
   onOpenDocument,
@@ -61,11 +68,16 @@ export interface HelpListScreenProps {
   readonly onOpenDocument: (documentId: string) => void;
 }
 
+/**
+ * Hiển thị trung tâm hướng dẫn với thanh tìm kiếm, chip chủ đề, bộ lọc sản phẩm và danh sách phân trang.
+ * Gọi hook `usePublicKnowledgeList` mỗi khi bộ lọc hoặc trang thay đổi và hỗ trợ kéo để làm mới.
+ */
 export function HelpListScreen({
   initialProductId = '',
   onBack,
   onOpenDocument,
 }: HelpListScreenProps) {
+  // Tách searchInput và submittedSearch để chỉ gọi API khi người dùng nhấn tìm hoặc xóa trắng ô nhập.
   const [searchInput, setSearchInput] = useState('');
   const [submittedSearch, setSubmittedSearch] = useState('');
   const [selectedTag, setSelectedTag] = useState('Tất cả');

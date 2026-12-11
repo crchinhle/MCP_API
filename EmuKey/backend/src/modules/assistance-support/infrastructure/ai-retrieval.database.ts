@@ -1,8 +1,10 @@
+// Cấp kết nối PostgreSQL chuyên dùng cho truy vấn đọc của AI.
 import { Injectable, Logger, type OnApplicationShutdown } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Pool, type QueryResult, type QueryResultRow } from 'pg';
 import { withTransaction } from '../../../platform/database/with-transaction.js';
 
+/** Cấp kết nối PostgreSQL chuyên dùng cho truy vấn đọc của AI. */
 export interface AiReadQueryPort {
   query<R extends QueryResultRow = QueryResultRow>(
     text: string,
@@ -11,6 +13,7 @@ export interface AiReadQueryPort {
 }
 
 /** Separate inference connection. Credentials and SQL are never exposed to the model. */
+/** Cấp kết nối PostgreSQL chuyên dùng cho truy vấn đọc của AI. */
 @Injectable()
 export class AiRetrievalDatabase
   implements AiReadQueryPort, OnApplicationShutdown
@@ -29,6 +32,7 @@ export class AiRetrievalDatabase
       logger.warn({ event: 'ai.retrieval.connection_error' }),
     );
   }
+  /** Chạy truy vấn AI qua pool riêng với giới hạn của transaction đọc. */
   async query<R extends QueryResultRow = QueryResultRow>(
     text: string,
     values?: unknown[],
@@ -41,6 +45,7 @@ export class AiRetrievalDatabase
       return client.query<R>(text, values);
     });
   }
+  /** Đóng pool truy vấn riêng khi ứng dụng dừng. */
   async onApplicationShutdown() {
     await this.pool.end();
   }

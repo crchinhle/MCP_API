@@ -1,3 +1,7 @@
+/**
+ * Màn hình chi tiết sản phẩm (tầng presentation), dùng chung cho trang công khai và workspace khách hàng đã đăng nhập.
+ * Hiển thị thông tin gói bản quyền, mã khuyến mãi áp dụng, quyền lợi đi kèm và điều hướng sang luồng mua/so sánh gói.
+ */
 import {
   CheckCircleOutlined,
   InboxOutlined,
@@ -29,6 +33,10 @@ import {
 } from '../components/WorkspacePrimitives';
 import { entitlementDisplayLabel } from './planEntitlements';
 
+/**
+ * Tải chi tiết sản phẩm (`useProduct`) và danh sách khuyến mãi (`useProductPromotions`), cho phép chọn gói bản quyền để xem thông số và đặt mua.
+ * Tác dụng phụ: điều hướng sang `/auth?mode=login&redirect=...` nếu khách chưa đăng nhập khi nhấn "Mua ngay", hoặc mở `PurchaseFlowModal`.
+ */
 export function ProductDetailScreen({ authenticated = false }: { readonly authenticated?: boolean }) {
   const { slug = '', productId } = useParams();
   const navigate = useNavigate();
@@ -260,6 +268,7 @@ export function ProductDetailScreen({ authenticated = false }: { readonly authen
                   size="large"
                   type="primary"
                   onClick={() => {
+                    // Khách chưa đăng nhập được chuyển qua trang auth kèm `redirect` quay lại đúng sản phẩm và gói đang chọn ở trang checkout.
                     if (!authenticated && !auth?.user) {
                       const checkout = `/buyer/checkout?product=${encodeURIComponent(product.slug)}&planId=${encodeURIComponent(selectedPlan.id)}`;
                       void navigate(`/auth?mode=login&redirect=${encodeURIComponent(checkout)}`);

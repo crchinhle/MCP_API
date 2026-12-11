@@ -1,6 +1,8 @@
+// Khai báo dữ liệu hội thoại, tin nhắn và câu trả lời AI cho API.
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { IsIn, IsOptional, IsString, IsUUID, Length, MaxLength, IsInt, Min } from 'class-validator';
 
+/** Khai báo dữ liệu hội thoại, tin nhắn và câu trả lời AI cho API. */
 export class PublicCatalogSearchDto {
   @ApiProperty({ minLength: 3, maxLength: 160, example: 'Phần mềm quản lý phòng khám' })
   @IsString()

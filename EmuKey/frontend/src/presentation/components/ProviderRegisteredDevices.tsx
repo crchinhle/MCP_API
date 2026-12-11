@@ -1,9 +1,17 @@
+/**
+ * Thành phần hiển thị danh sách thiết bị đã đăng ký kích hoạt bản quyền trong tầng presentation.
+ * Dùng chung cho cả góc nhìn nhà cung cấp (provider) và khách hàng (customer).
+ */
 import { Button, Popconfirm } from 'antd';
 import { CodeValue, EmptyState, ErrorState } from './WorkspacePrimitives';
 import { LaptopOutlined } from '@ant-design/icons';
 import { useRemoveProviderDevice } from '../../application/licenses/licenseQueries';
 import type { LicenseProjectionDto, ProviderKeyActivationDto } from '../../infrastructure/api/generated';
 
+/**
+ * Hiển thị số suất thiết bị đang hoạt động và cho phép gỡ thiết bị khỏi bản quyền.
+ * Tác dụng phụ: gọi mutation gỡ thiết bị theo `scope` để giải phóng suất ở lần kiểm tra kế tiếp.
+ */
 export function ProviderRegisteredDevices({
   license, activation, scope,
 }: {

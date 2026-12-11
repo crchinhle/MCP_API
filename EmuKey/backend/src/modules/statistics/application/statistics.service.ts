@@ -1,3 +1,4 @@
+// Chuẩn hóa khoảng ngày và điều phối cache Redis cho báo cáo thống kê.
 import { BadRequestException, Inject, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Redis } from 'ioredis';
@@ -36,6 +37,7 @@ function calendarDay(value: unknown): number {
   return timestamp;
 }
 
+/** Kiểm tra và chuẩn hóa khoảng ngày dùng chung cho truy vấn báo cáo. */
 export function parseStatisticsRange(from: unknown, to: unknown, now = new Date()): StatisticsRange {
   const lastDay = calendarDay(to === undefined ? vietnamDate.format(now) : to);
   const firstDay = from === undefined ? lastDay - 29 * DAY_MS : calendarDay(from);
@@ -56,6 +58,7 @@ function withAverage<T extends { summary: { revenueVnd: number; paidOrders: numb
   };
 }
 
+/** Chuẩn hóa khoảng ngày và điều phối cache Redis cho báo cáo thống kê. */
 @Injectable()
 export class StatisticsService {
   private readonly logger = new Logger(StatisticsService.name);
@@ -69,12 +72,15 @@ export class StatisticsService {
     this.cacheTtlSeconds = config.getOrThrow<number>('STATISTICS_CACHE_TTL_SECONDS');
   }
 
+  /** Lấy báo cáo bán hàng giới hạn theo nhà cung cấp và khoảng ngày. */
   async provider(providerUserId: string, from: unknown, to: unknown) {
     const range = parseStatisticsRange(from, to);
+    // Đưa ID nhà cung cấp vào cache key để các tài khoản không dùng chung báo cáo.
     return this.cached(`stats:v1:provider:${providerUserId}:${range.from}:${range.to}`,
       async () => withAverage(await this.repository.provider(providerUserId, range)));
   }
 
+  /** Lấy báo cáo toàn hệ thống trong khoảng ngày được yêu cầu. */
   async admin(from: unknown, to: unknown) {
     const range = parseStatisticsRange(from, to);
     return this.cached(`stats:v1:admin:${range.from}:${range.to}`,
@@ -85,12 +91,14 @@ export class StatisticsService {
     if (this.cacheTtlSeconds === 0) return load();
 
     try {
+      // Đọc Redis trước để tránh chạy lại truy vấn tổng hợp cho cùng phạm vi.
       const cached = await this.redis.get(key);
       if (cached !== null) return JSON.parse(cached) as T;
     } catch {
       this.logger.warn({ event: 'statistics.cache.read_failed' });
     }
 
+    // Vẫn truy vấn dữ liệu gốc khi cache miss hoặc Redis gặp lỗi.
     const report = await load();
     try {
       await this.redis.set(key, JSON.stringify(report), 'EX', this.cacheTtlSeconds);

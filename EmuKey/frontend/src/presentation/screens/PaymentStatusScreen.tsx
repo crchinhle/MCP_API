@@ -1,3 +1,8 @@
+/**
+ * Màn hình chi tiết đơn hàng và theo dõi thanh toán SePay (tầng presentation).
+ * Dùng chung cho cả route chi tiết `/buyer/orders/:id` và route thanh toán `/buyer/orders/:id/payment`,
+ * xử lý hiển thị VietQR/form SePay, polling trạng thái đơn & blockchain, chống thanh toán trùng và cấp mã bản quyền một lần.
+ */
 import {
   ArrowRightOutlined,
   CheckCircleFilled,
@@ -52,6 +57,7 @@ import {
   StatusChip,
 } from '../components/WorkspacePrimitives';
 
+/** Trả về biểu tượng tương ứng với mức độ trạng thái của từng mốc trong tiến trình đơn hàng. */
 function timelineDotIcon(tone: StatusTone) {
   if (tone === 'success') return <CheckCircleFilled aria-hidden="true" />;
   if (tone === 'error') return <CloseCircleFilled aria-hidden="true" />;
@@ -60,6 +66,7 @@ function timelineDotIcon(tone: StatusTone) {
   return <ClockCircleOutlined aria-hidden="true" />;
 }
 
+/** Tính chuỗi thời gian đã chờ xác nhận blockchain kể từ thời điểm thanh toán được ghi nhận. */
 function formatElapsedWait(sinceIso: string | null | undefined, nowMs: number): string | null {
   if (!sinceIso) return null;
   const startedAt = Date.parse(sinceIso);
@@ -74,6 +81,13 @@ function formatElapsedWait(sinceIso: string | null | undefined, nowMs: number): 
   return minutes > 0 ? `Đang chờ ${hours} giờ ${minutes} phút` : `Đang chờ ${hours} giờ`;
 }
 
+/**
+ * Điều phối toàn bộ vòng đời sau khi tạo đơn:
+ * - Khởi tạo/tiếp tục phiên thanh toán SePay (VietQR hoặc redirect POST có chữ ký) và đặt timer hết hạn mã QR.
+ * - Tự động polling trạng thái đơn (`useOrder`), lịch sử đối soát SePay (`usePaymentHistory`) và tiến trình cấp/gia hạn bản quyền (`useOrderLicense`).
+ * - Kiểm tra `usePaymentRetryDecision` trước mọi thao tác thanh toán lại để ngăn thanh toán trùng khi webhook về chậm.
+ * - Hỗ trợ nhận mã bản quyền một lần (`useRetrieveActivationKey`) và xác nhận đã lưu mã (`useAcknowledgeActivationKey`).
+ */
 export function PaymentStatusScreen() {
   const { id = '' } = useParams();
   const { user } = useAuth();
@@ -86,6 +100,7 @@ export function PaymentStatusScreen() {
   const createConversation = useCreateConversation();
   const [cancelModalOpen, setCancelModalOpen] = useState(false);
   const navigationCheckout = location.state as { orderId?: string; payment?: PaymentAttempt } | null;
+  // Ưu tiên phiên thanh toán vừa tạo từ mutation `checkout`; fallback về `location.state` khi chuyển từ `PurchaseFlowModal`.
   const payment =
     checkout.variables === id && checkout.data
       ? checkout.data
@@ -94,6 +109,7 @@ export function PaymentStatusScreen() {
         : undefined;
   const vietQr = payment?.checkoutMethod === 'VIETQR' ? payment.vietQr : undefined;
   const [expiredAttemptId, setExpiredAttemptId] = useState<string>();
+  // Đặt bộ hẹn giờ đúng tới `payment.expiresAt` để tự động khóa mã VietQR khi phiên thanh toán hết hạn.
   useEffect(() => {
     if (!vietQr || !payment || Date.parse(payment.expiresAt) <= Date.now()) return;
     const timer = window.setTimeout(
@@ -104,6 +120,7 @@ export function PaymentStatusScreen() {
   }, [payment, vietQr]);
   const waitingPayment = order.data?.orderStatus === 'WAITING_PAYMENT';
   const paidOrder = order.data?.orderStatus === 'PAYMENT_ACCEPTED';
+  // Bật polling lịch sử đối soát SePay khi đơn đang `WAITING_PAYMENT` và hỏi server quyết định có an toàn để tạo phiên/thanh toán lại hay không.
   const history = usePaymentHistory(waitingPayment || paidOrder, waitingPayment);
   const retryDecision = usePaymentRetryDecision(id, waitingPayment);
   const paymentNeedsReview =
@@ -129,6 +146,7 @@ export function PaymentStatusScreen() {
     isRenewal &&
     ['DEAD_LETTER', 'ABANDONED', 'SUPERSEDED'].includes(order.data?.renewalStatus ?? '');
   const renewalTerminal = renewalConfirmed || renewalTerminalFailure;
+  // Polling thông tin bản quyền sau khi thanh toán được chấp nhận cho đến khi cấp mới/gia hạn hoàn tất trên blockchain và đồng bộ projection.
   const license = useOrderLicense(
     id,
     order.data?.orderStatus === 'PAYMENT_ACCEPTED',
@@ -143,6 +161,7 @@ export function PaymentStatusScreen() {
     deliveredKey.keyVersion === license.data.keyVersion
       ? deliveredKey.value
       : null;
+  // So sánh mốc hết hạn theo giây để tránh sai lệch mili-giây khi kiểm tra projection bản quyền đã cập nhật hạn gia hạn mới hay chưa.
   const renewalProjectionUpdated = Boolean(
     order.data?.renewalExpiresAt &&
       license.data &&
@@ -186,6 +205,7 @@ export function PaymentStatusScreen() {
   const [checking, setChecking] = useState(false);
   const awaitingBlockchain = Boolean(paidOrder && !chainConfirmed && !licenseNeedsReview);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  // Cập nhật đồng hồ mỗi 30 giây để hiển thị thời gian đã chờ xác nhận blockchain.
   useEffect(() => {
     if (!awaitingBlockchain) return;
     setNowMs(Date.now());
@@ -193,6 +213,7 @@ export function PaymentStatusScreen() {
     return () => window.clearInterval(timer);
   }, [awaitingBlockchain]);
   const currentStatus = order.data?.orderStatus;
+  // Xóa `checkoutIntent` lưu tạm ngay khi đơn đã được xác nhận thanh toán để tránh khôi phục lại đơn cũ.
   useEffect(() => {
     if (currentStatus === 'PAYMENT_ACCEPTED') clearCheckoutIntent(user?.id, id);
   }, [currentStatus, user?.id, id]);
@@ -214,6 +235,7 @@ export function PaymentStatusScreen() {
             !(providerPurchase && handoff?.stage === 'handoff')
           ? 'license'
           : null;
+  // Nếu quá 30 giây vẫn đang chờ xác nhận thanh toán hoặc cấp bản quyền thì bật cờ `confirmationDelayed` để hiển thị hướng dẫn và nút kiểm tra lại.
   useEffect(() => {
     setConfirmationDelayed(false);
     if (!processingStage) return;
@@ -221,6 +243,7 @@ export function PaymentStatusScreen() {
     return () => window.clearTimeout(timer);
   }, [id, processingStage]);
 
+  /** Làm mới đồng thời trạng thái đơn hàng, lịch sử giao dịch/quyết định thanh toán lại và trạng thái bản quyền. */
   const checkStatus = async () => {
     setDismissedOrder(undefined);
     setChecking(true);
@@ -700,6 +723,7 @@ export function PaymentStatusScreen() {
           ? 'Hướng dẫn thanh toán'
           : 'Trạng thái đơn hàng';
 
+  /** Tạo hội thoại hỗ trợ gắn trực tiếp với `orderId` hiện tại và chuyển hướng tới trung tâm hỗ trợ. */
   const requestSupport = () => {
     if (createConversation.isPending) return;
     createConversation.mutate(
@@ -727,6 +751,10 @@ export function PaymentStatusScreen() {
     }
   };
 
+  /**
+   * Bắt đầu hoặc tiếp tục phiên thanh toán SePay.
+   * Luôn refetch `retryDecision` từ backend trước để chặn thanh toán trùng; nếu phương thức là `POST` sẽ tự động submit form có chữ ký sang SePay.
+   */
   const startCheckout = async () => {
     const latest = await retryDecision.refetch();
     if ((!latest.data?.allowed && !latest.data?.canResume) || latest.isError) {
@@ -741,6 +769,7 @@ export function PaymentStatusScreen() {
     });
   };
 
+  /** Kiểm tra lại quyền thanh toán lại từ backend trước khi xóa tham số quay về từ SePay (`?sepay=...`) để mở lại nút thanh toán. */
   const prepareRetry = async () => {
     const latest = await retryDecision.refetch();
     if (!latest.data?.allowed || latest.isError) {

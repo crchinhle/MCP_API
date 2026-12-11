@@ -1,3 +1,4 @@
+// Lưu khóa mã hóa, snapshot bàn giao và lease worker trong PostgreSQL.
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { withTransaction } from '../../../platform/database/with-transaction.js';
@@ -44,9 +45,11 @@ interface CustomerHandoffBasis {
   accepted_revision: string | null;
 }
 
+/** Quản lý trạng thái giao khóa theo revision license và phiên bản cấu hình. */
 export class ProviderDeliveryRepository {
   constructor(private readonly pool: Pool) {}
 
+  /** Đọc dữ liệu khóa của các license do nhà cung cấp quản lý. */
   async managedKeys(providerId: string, licenseIds: string[]) {
     const result = await this.pool.query<{ licenseId: string; keyVersion: number }>(
       `SELECT l.id AS "licenseId", l.activation_key_version AS "keyVersion"
@@ -62,6 +65,7 @@ export class ProviderDeliveryRepository {
     return result.rows;
   }
 
+  /** Giữ khóa chia sẻ trên cấu hình đã xác minh khi caller cần dùng trong transaction. */
   async requireReady(client: PoolClient, providerId: string) {
     const result = await client.query<ProviderIntegrationRow>(
       `SELECT * FROM provider_integrations WHERE provider_user_id=$1
@@ -72,6 +76,7 @@ export class ProviderDeliveryRepository {
     return result.rows[0];
   }
 
+  /** Lưu khóa mã hóa gắn với lệnh và phiên bản để dùng sau finality. */
   async storeKey(
     client: PoolClient,
     input: {
@@ -99,8 +104,10 @@ export class ProviderDeliveryRepository {
     );
   }
 
+  /** Khóa license và đọc cấu hình làm cơ sở tạo snapshot giao khóa. */
   async snapshotBasis(client: PoolClient, licenseId: string): Promise<Record<string, unknown> | null> {
     const { rows: [license] } = await client.query<Record<string, unknown>>(
+      // Khóa license khi tạo snapshot để revision không đổi giữa lúc đọc khóa và tạo lần giao.
       `SELECT l.*,o.plan_version_snapshot,o.plan_name_snapshot,o.entitlements_snapshot
        FROM licenses l JOIN orders o ON o.id=l.origin_order_id
        WHERE l.id=$1 AND l.fulfillment_mode='PROVIDER_HANDOFF' FOR UPDATE OF l`,
@@ -116,6 +123,7 @@ export class ProviderDeliveryRepository {
       : null;
   }
 
+  /** Ghi revision bàn giao và thay thế các lần giao thuộc revision cũ. */
   async recordSnapshot(
     client: PoolClient,
     licenseId: string,
@@ -151,6 +159,7 @@ export class ProviderDeliveryRepository {
     );
   }
 
+  /** Truy xuất dữ liệu khóa mã hóa cho phiên bản được yêu cầu. */
   async keyMaterial(
     licenseId: string,
     keyVersion: number,
@@ -166,6 +175,7 @@ export class ProviderDeliveryRepository {
     );
   }
 
+  /** Đọc chế độ hoàn tất license để chọn luồng phù hợp. */
   async mode(
     licenseId: string,
     client: Pool | PoolClient = this.pool,
@@ -180,6 +190,7 @@ export class ProviderDeliveryRepository {
     );
   }
 
+  /** Đọc dữ liệu bàn giao hiện tại giới hạn theo chủ license. */
   async customerBasis(customerId: string, licenseId: string) {
     return (
       (
@@ -195,6 +206,7 @@ export class ProviderDeliveryRepository {
     );
   }
 
+  /** Chốt lần giao dưới lease hợp lệ và thực hiện tác vụ liên quan trong transaction. */
   async complete(
     row: ProviderDeliveryRow,
     receiptId: string,
@@ -217,6 +229,7 @@ export class ProviderDeliveryRepository {
     });
   }
 
+  /** Tìm khách hàng nhận thông báo khi lần giao còn thuộc revision hiện tại. */
   async customerForCurrentRevision(
     client: PoolClient,
     licenseId: string,
@@ -232,6 +245,7 @@ export class ProviderDeliveryRepository {
     );
   }
 
+  /** Lưu lỗi lần giao và thời điểm retry nếu còn được phép. */
   async fail(row: ProviderDeliveryRow, code: string, delay: number | null) {
     await this.pool.query(
       `UPDATE provider_license_deliveries SET status=$3,last_error_code=$4,
@@ -247,6 +261,7 @@ export class ProviderDeliveryRepository {
     );
   }
 
+  /** Đưa lần giao đủ điều kiện trở lại hàng đợi với cấu hình hiện tại. */
   async retry(
     id: string,
     providerId: string | null,
@@ -268,12 +283,15 @@ export class ProviderDeliveryRepository {
     );
   }
 
+  /** Chạy các thao tác repository trên cùng transaction PostgreSQL. */
   transaction<T>(work: (client: PoolClient) => Promise<T>): Promise<T> {
     return withTransaction(this.pool, work);
   }
 
+  /** Thu hồi lease quá hạn và xử lý lần giao lệch phiên bản tích hợp. */
   async reconcileQueue(): Promise<void> {
     await this.pool.query(
+      // Đánh dấu lần giao hết ngân sách retry hoặc lệch cấu hình để worker không gửi snapshot cũ.
       `WITH exhausted_leases AS (
          SELECT id FROM provider_license_deliveries
          WHERE status='SENDING' AND lease_expires_at<=now() AND attempt_count>=8
@@ -294,8 +312,10 @@ export class ProviderDeliveryRepository {
     );
   }
 
+  /** Giữ lease cho một lần giao đến hạn để các worker xử lý song song. */
   async claim(): Promise<ProviderDeliveryRow | null> {
     const result = await this.pool.query<ProviderDeliveryRow>(
+      // Chọn một lần giao đến hạn hoặc có lease đã hết bằng khóa bỏ qua dòng worker khác đang giữ.
       `WITH due AS (
          SELECT d.id,d.created_at FROM provider_license_deliveries d
          JOIN provider_integrations i ON i.id=d.integration_id AND i.config_version=d.config_version AND i.status='ENABLED'
@@ -320,6 +340,7 @@ export class ProviderDeliveryRepository {
     return result.rows[0] ?? null;
   }
 
+  /** Đọc các lần giao trong phạm vi nhà cung cấp hoặc vận hành. */
   async list(providerId?: string, status?: string, offset = 0) {
     const result = await this.pool.query<Record<string, unknown>>(
       `SELECT ${DELIVERY_COLUMNS} FROM provider_license_deliveries
@@ -330,6 +351,7 @@ export class ProviderDeliveryRepository {
     return result.rows;
   }
 
+  /** Phân trang các lần giao theo phạm vi truy cập. */
   async listPage(providerId: string | undefined, status: string | undefined, page: Pagination) {
     const { limit, cursor } = page;
     const values: unknown[] = [limit + 1];

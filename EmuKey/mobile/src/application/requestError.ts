@@ -1,3 +1,4 @@
+// Chuẩn hóa lỗi HTTP/mạng/timeout từ các yêu cầu API thành thông điệp tiếng Việt thân thiện ở tầng application.
 export interface RequestErrorMessages {
   readonly notFound?: string;
   readonly forbidden?: string;
@@ -8,6 +9,10 @@ export interface RequestErrorMessages {
   readonly rateLimited?: string | ((retryAfterSeconds: number) => string);
 }
 
+/**
+ * Diễn giải lỗi gọi API (theo HTTP status 401/403/404/429/5xx, timeout hoặc lỗi mạng)
+ * sang thông điệp hiển thị cho người dùng, dùng `fallback` nếu không khớp loại lỗi nào.
+ */
 export function describeRequestError(
   error: unknown,
   fallback: string,

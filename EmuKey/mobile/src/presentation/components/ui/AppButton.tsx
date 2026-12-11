@@ -1,3 +1,5 @@
+// UI primitive nút bấm chuẩn của hệ thống thiết kế trong tầng presentation,
+// hỗ trợ 4 biến thể, trạng thái loading và thuộc tính accessibility.
 import { ActivityIndicator, Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 
 import { colors, radius, sizes, spacing } from '../../theme/tokens';
@@ -20,6 +22,10 @@ export interface AppButtonProps {
   readonly testID?: string;
 }
 
+/**
+ * Render nút `Pressable` theo biến thể (`primary`, `secondary`, `tertiary`, `danger`);
+ * khi `loading` bật sẽ khóa bấm nhưng vẫn ẩn nội dung bằng `opacity: 0` để giữ nguyên kích thước nút.
+ */
 export function AppButton({
   label,
   onPress,
@@ -33,6 +39,7 @@ export function AppButton({
   accessibilityLabel,
   testID,
 }: AppButtonProps) {
+  // Tách khóa tương tác khỏi style disabled để nút đang loading giữ nguyên màu thương hiệu thay vì chuyển xám.
   const isLocked = disabled || loading;
   const isVisuallyDisabled = disabled && !loading;
 

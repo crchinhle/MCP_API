@@ -1,3 +1,7 @@
+/**
+ * Màn hình xác minh email trong tầng presentation: tự động xác nhận token từ liên kết
+ * email và cung cấp chức năng gửi lại thư xác minh cho người dùng.
+ */
 import { useEffect, useState } from 'react';
 import { Platform, StyleSheet, View } from 'react-native';
 
@@ -20,6 +24,10 @@ export interface EmailVerificationScreenProps {
   readonly onBackToLogin: () => void;
 }
 
+/**
+ * Xử lý trạng thái xác minh email theo `token` (nếu mở từ deep link),
+ * cho phép yêu cầu gửi lại email xác minh kèm xử lý giới hạn tần suất (HTTP 429).
+ */
 export function EmailVerificationScreen({
   email,
   token,
@@ -35,6 +43,7 @@ export function EmailVerificationScreen({
   } | null>(null);
 
   useEffect(() => {
+    // Tự động gọi API xác minh ngay khi nhận được token từ liên kết mở ứng dụng.
     if (!token) return;
     let active = true;
     setVerificationState('pending');
@@ -61,6 +70,7 @@ export function EmailVerificationScreen({
         text: 'Đã gửi yêu cầu xác minh. Vui lòng kiểm tra hộp thư đến và thư rác.',
       });
     } catch (cause) {
+      // Hiển thị thời gian chờ cụ thể khi server giới hạn tần suất gửi lại email.
       if (cause instanceof MobileApiError && cause.status === 429) {
         setResendMessage({
           tone: 'error',

@@ -1,3 +1,4 @@
+// Khởi tạo schema cơ sở dữ liệu dành cho môi trường phát triển.
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 
@@ -12,6 +13,7 @@ import { enqueueFreshDemoIssues } from '../../platform/database/seed-license-iss
 
 const schemaPath = resolve(process.cwd(), 'database', 'schema.sql');
 const { values } = parseArgs({ options: { demo: { type: 'boolean', default: false }, 'allow-destructive': { type: 'boolean', default: false } } });
+// Giới hạn lệnh khởi tạo schema ở môi trường phát triển để bảo vệ cơ sở dữ liệu production.
 if (process.env.NODE_ENV === 'production') throw new Error('Database initialization is disabled in production; recreate a dedicated database in development mode.');
 if (values.demo && process.env.NODE_ENV !== 'development') {
   throw new Error('Demo initialization requires development mode');

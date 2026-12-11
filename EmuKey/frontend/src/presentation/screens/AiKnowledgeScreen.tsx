@@ -1,3 +1,7 @@
+/**
+ * Màn hình quản lý và phê duyệt tài liệu kiến thức AI (tầng presentation).
+ * Phục vụ 2 vai trò: Provider tải tài liệu sản phẩm lên và System Admin duyệt/công bố cho khách hàng và trợ lý AI.
+ */
 import { paginationTextControls } from '../theme';
 import { LoadingOverlay } from '../components/WorkspacePrimitives';
 import { Alert, Button, Drawer, Input, Modal, Pagination, Select, Table, Tag, Upload, message } from 'antd';
@@ -13,9 +17,16 @@ import { ApiRequestError, describeApiError, useAuth } from '../../application/au
 import { useCompactViewport } from '../components/ProviderLicenseSummary';
 
 const documentPageSize = 10;
+/** Ghép danh sách các bước còn thiếu thành cụm từ tiếng Việt tự nhiên để hiển thị gợi ý cho người dùng. */
 const joinSteps = (steps: readonly string[]) =>
   steps.length > 1 ? `${steps.slice(0, -1).join(', ')} và ${steps.at(-1)}` : steps[0] ?? '';
 
+/**
+ * Hiển thị danh sách tài liệu kiến thức theo quyền hạn:
+ * - `SYSTEM_ADMIN` (`canApprove`): lọc hàng đợi chờ duyệt, xem nội dung và công bố phiên bản mới.
+ * - `PROVIDER_ADMIN`: tải tệp PDF/TXT theo sản phẩm/gói và theo dõi trạng thái duyệt.
+ * Tác dụng phụ: gọi mutation tạo tài liệu và mutation công bố tài liệu.
+ */
 export function AiKnowledgeScreen() {
   const { user } = useAuth();
   const canApprove = user?.role === 'SYSTEM_ADMIN';
@@ -41,6 +52,7 @@ export function AiKnowledgeScreen() {
   const [messageApi, contextHolder] = message.useMessage();
   const compact = useCompactViewport();
   const [documentPage, setDocumentPage] = useState(1);
+  // Chỉ tải danh sách sản phẩm/gói và giới hạn tải tệp khi ở chế độ Provider (không phải System Admin duyệt).
   const products = useAdminProducts(!canApprove);
   const plans = useAdminPlans(productId, !canApprove && Boolean(productId));
   const documents = useKnowledgeDocuments();
@@ -54,6 +66,7 @@ export function AiKnowledgeScreen() {
   const uploadErrorMessage = uploadError instanceof ApiRequestError && uploadError.code === 'BAD_REQUEST'
     ? 'Thông tin tải lên chưa hợp lệ. Kiểm tra sản phẩm, gói và tệp đã chọn.'
     : describeApiError(uploadError, 'Không thể tải tài liệu. Vui lòng thử lại.');
+  // Kiểm tra định dạng, dung lượng và MIME type theo cấu hình `capabilities` từ server; trả về `false` để chặn AntD tự upload.
   const beforeUpload: UploadProps['beforeUpload'] = (file) => {
     if (!maxFileBytes || !/\.(pdf|txt)$/i.test(file.name) || file.size > maxFileBytes || !capabilities.data?.allowedMimeTypes.includes(file.type)) {
       void messageApi.error(`Vui lòng chọn tệp PDF hoặc TXT không quá ${maxFileLabel}.`);
@@ -63,6 +76,7 @@ export function AiKnowledgeScreen() {
     return false;
   };
   const documentState = (document: KnowledgeDocumentDto) => knowledgeDocumentState(document, documents.data ?? []);
+  // Lưu lại phiên bản đang công bố hiện tại (`observedVersion`) để backend kiểm tra xung đột đồng thời khi công bố.
   const confirmPublication = (document: KnowledgeDocumentDto) => {
     publish.reset();
     setObservedVersion(documents.data?.find((other) => other.providerUserId === document.providerUserId && other.logicalDocumentKey === document.logicalDocumentKey && other.isCurrent)?.version ?? 0);
@@ -98,6 +112,7 @@ export function AiKnowledgeScreen() {
   );
   const reviewActions = (document: KnowledgeDocumentDto) => <div className="table-actions"><Button aria-label={`Xem chi tiết tài liệu ${document.title}`} onClick={() => setSelected(document)}>Xem chi tiết</Button>{documentState(document) === 'READY' ? <Button disabled={publish.isPending} onClick={() => confirmPublication(document)}>Công bố</Button> : null}</div>;
   const visibleDocuments = (documents.data ?? []).filter((document) => (!productFilter || document.productId === productFilter) && (!statusFilter || documentState(document) === statusFilter) && `${document.title} ${document.logicalDocumentKey} ${(document.tags ?? []).join(' ')}`.toLocaleLowerCase('vi').includes(query.trim().toLocaleLowerCase('vi')));
+  /** Chuẩn hóa `logicalDocumentKey` (bỏ dấu, ký tự đặc biệt) để gom các lần tải cùng tên thành phiên bản mới rồi gửi mutation tải lên. */
   const upload = () => {
     if (!file || !productId) return;
     const title = file.name.replace(/\.[^.]+$/, '');

@@ -1,3 +1,4 @@
+// Quản lý việc áp dụng và gỡ index PostgreSQL trong phiên bảo trì.
 import { setTimeout as delay } from 'node:timers/promises';
 import type { Client } from 'pg';
 import {
@@ -19,6 +20,7 @@ const maintenanceKey = "hashtext('emukey-schema-maintenance')";
 const lockAttempts = 30;
 const log = databaseCliLogger.child({ event: 'database.indexes' });
 
+/** Chờ lấy khóa bảo trì cấp phiên trong số lần thử giới hạn. */
 async function acquireMaintenanceLock(database: Client) {
   for (let attempt = 1; attempt <= lockAttempts; attempt++) {
     const { rows } = await database.query<{ acquired: boolean }>(
@@ -33,6 +35,7 @@ async function acquireMaintenanceLock(database: Client) {
   throw new Error(`Could not acquire the schema maintenance lock after ${lockAttempts} attempts. Retry after the other maintenance session finishes.`);
 }
 
+/** Xác minh schema đáp ứng điều kiện trước khi thay đổi index. */
 async function checkPrerequisites(database: Client) {
   const { missingTables } = await inspectBaselineTables(database);
   if (missingTables.length > 0) {
@@ -44,6 +47,7 @@ async function checkPrerequisites(database: Client) {
   }
 }
 
+/** Áp dụng các index được quản lý sau khi kiểm tra trạng thái hiện tại. */
 async function applyIndexes(database: Client) {
   const managed = await readManagedIndexes();
   const existing = await readPublicIndexes(database);
@@ -78,6 +82,7 @@ async function applyIndexes(database: Client) {
   }
 }
 
+/** Gỡ index cũ sau khi xác minh các index thay thế. */
 async function retireIndexes(database: Client) {
   await verifyBeforeIndexRetirement(database);
   const existing = await readPublicIndexes(database);
@@ -100,6 +105,7 @@ async function retireIndexes(database: Client) {
 
 const args = process.argv.slice(2);
 const retire = args.length === 1 && args[0] === '--retire';
+// Khóa bảo trì gắn với phiên PostgreSQL nên cần giữ cùng kết nối qua các câu lệnh.
 const sessionRequirement = 'DATABASE_URL must point to a direct PostgreSQL session connection. Transaction and statement pooling are unsupported.';
 if (args.length && !retire) {
   throw new Error(`Usage: apply-indexes [--retire]. ${sessionRequirement}`);

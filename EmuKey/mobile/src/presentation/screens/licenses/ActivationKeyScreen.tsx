@@ -1,3 +1,7 @@
+/**
+ * Màn hình nhận, hiển thị, sao chép mã kích hoạt bí mật và thao tác khôi phục/đổi mã qua email trong tầng presentation.
+ * Bảo vệ mã bản quyền bằng cơ chế che mặc định và tách biệt rõ với mã tra cứu công khai.
+ */
 import * as Clipboard from 'expo-clipboard';
 import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
@@ -24,11 +28,18 @@ export interface ActivationKeyScreenProps {
   readonly onBack: () => void;
 }
 
+/**
+ * Che phần đầu mã kích hoạt và chỉ giữ lại 4 ký tự cuối để hạn chế lộ bí mật trên màn hình.
+ */
 function maskActivationKey(key: string): string {
   if (key.length <= 6) return '••••••';
   return `${'•'.repeat(Math.min(16, key.length - 4))}${key.slice(-4)}`;
 }
 
+/**
+ * Quản lý truy cập mã bản quyền bí mật cho một `licenseId`: lấy mã lần đầu, mở lại mã đã lưu và gửi email khôi phục/đổi mã.
+ * Đồng bộ trạng thái bản quyền từ `useLicenseDetail` và lưu/đọc mã an toàn thông qua `useActivationKeyAccess`.
+ */
 export function ActivationKeyScreen({
   licenseId,
   onBack,
@@ -55,6 +66,7 @@ export function ActivationKeyScreen({
   } = useActivationKeyAccess(license);
 
   const [copied, setCopied] = useState(false);
+  // Lưu riêng loại yêu cầu email đang xử lý để chỉ hiển thị trạng thái loading trên đúng nút vừa bấm.
   const [pendingEmailAction, setPendingEmailAction] = useState<'KEY_RECOVERY' | 'ROTATE_KEY' | null>(null);
 
   if (loading && !license) {
@@ -81,6 +93,7 @@ export function ActivationKeyScreen({
   const eligibleToRetrieve = canRetrieveActivationKey(license);
   const handoff = providerHandoffStatus(license);
 
+  // Sao chép mã kích hoạt đầy đủ vào clipboard ngay cả khi giao diện đang ở chế độ ẩn mã.
   const copyKey = async () => {
     if (!activationKey) return;
     await Clipboard.setStringAsync(activationKey);

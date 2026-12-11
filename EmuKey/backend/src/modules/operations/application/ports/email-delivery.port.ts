@@ -1,3 +1,4 @@
+// Định nghĩa dữ liệu gửi email và biên nhận từ adapter.
 export const EMAIL_DELIVERY = Symbol('EMAIL_DELIVERY');
 
 export interface EmailDeliveryInput {
@@ -11,6 +12,7 @@ export interface DeliveryReceipt {
   providerMessageId: string;
 }
 
+/** Định nghĩa dữ liệu gửi email và biên nhận từ adapter. */
 export interface EmailDeliveryPort {
   deliver(input: EmailDeliveryInput): Promise<DeliveryReceipt>;
 }

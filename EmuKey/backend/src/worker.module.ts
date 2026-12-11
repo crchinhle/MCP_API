@@ -1,3 +1,4 @@
+// Lắp ráp các module nghiệp vụ và hạ tầng của tiến trình worker.
 import { Module } from '@nestjs/common';
 import { LicensingWorkerModule } from './modules/licensing/licensing-worker.module.js';
 import { BullModule } from '@nestjs/bullmq';
@@ -15,6 +16,7 @@ const workerImports =
     ? [BlockchainModule]
     : [BlockchainWorkerModule, CommerceModule, OperationsWorkerModule, LicensingWorkerModule, AssistanceWorkerModule, BullModule.registerQueue({ name: ORDER_TIMEOUT_QUEUE })];
 
+/** Đăng ký các thành phần cần thiết cho các tác vụ nền. */
 @Module({
   imports: [PlatformCoreModule, ...workerImports],
   providers: process.env.NODE_ENV === 'test' ? [] : [OrderTimeoutProcessor],

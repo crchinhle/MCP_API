@@ -1,3 +1,4 @@
+// Cung cấp chỉ số vận hành của hàng đợi hỗ trợ và thông báo.
 import { Controller, Get, UseGuards } from '@nestjs/common';
 import {
   ApiBearerAuth,
@@ -36,6 +37,7 @@ export class OperationsHealthDto {
   notifications!: NotificationBacklogDto;
 }
 
+/** Cung cấp chỉ số vận hành của hàng đợi hỗ trợ và thông báo. */
 @ApiTags('operations')
 @Controller('operations/health')
 @SkipGlobalRateLimit()
@@ -48,6 +50,7 @@ export class OperationsHealthController {
     private readonly redis: Redis,
   ) {}
 
+  /** Trả chỉ số vận hành của hỗ trợ và thông báo. */
   @Get('assistance')
   @ApiOkResponse({ type: OperationsHealthDto })
   async assistance() {

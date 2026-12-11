@@ -1,8 +1,10 @@
+// Triển khai signer blockchain dùng khóa riêng cấu hình cục bộ.
 import { privateKeyToAccount } from 'viem/accounts';
 import type { Address, Hex } from 'viem';
 
 import type { ChainDigestSigner } from './viem-chain-relayer.js';
 
+/** Đóng gói việc ký digest qua tài khoản được tạo từ khóa riêng. */
 export class LocalPrivateKeyChainSigner implements ChainDigestSigner {
   private readonly account;
 
@@ -17,6 +19,7 @@ export class LocalPrivateKeyChainSigner implements ChainDigestSigner {
     return Promise.resolve(this.account.address);
   }
 
+  /** Ký digest transaction bằng tài khoản relayer đã cấu hình. */
   sign(digest: Hex): Promise<Hex> {
     return this.account.sign({ hash: digest });
   }

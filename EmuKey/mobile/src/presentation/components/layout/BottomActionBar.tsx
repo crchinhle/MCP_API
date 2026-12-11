@@ -1,3 +1,5 @@
+// Component layout thanh hành động cố định ở đáy màn hình trong tầng presentation,
+// dùng cho các luồng chốt đơn, giỏ hàng và CTA chính/phụ.
 import type { ReactNode } from 'react';
 import { StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -13,6 +15,10 @@ export interface BottomActionBarProps {
   readonly includeBottomInset?: boolean;
 }
 
+/**
+ * Hiển thị thanh đáy gồm dòng tóm tắt tuỳ chọn và tối đa hai nút hành động,
+ * tự động xếp chồng dọc khi màn hình hẹp hoặc người dùng tăng cỡ chữ hệ thống.
+ */
 export function BottomActionBar({
   summaryLabel,
   summaryValue,
@@ -22,7 +28,9 @@ export function BottomActionBar({
 }: BottomActionBarProps) {
   const insets = useSafeAreaInsets();
   const { width, fontScale } = useWindowDimensions();
+  // Xếp dọc (column-reverse) trên màn hình < 360px hoặc fontScale >= 1.5 để tránh cắt chữ và giữ nút chính ở trên.
   const stacked = Boolean(secondary) && (width < 360 || fontScale >= 1.5);
+  // Cộng safe-area đáy cho thanh điều hướng cử chỉ, trừ khi màn hình cha đã chừa khoảng trống.
   const paddingBottom = spacing.sm + (includeBottomInset ? insets.bottom : 0);
 
   return (

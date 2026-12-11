@@ -1,3 +1,7 @@
+/**
+ * Màn hình quản lý danh sách bản quyền của nhà cung cấp (tầng presentation).
+ * Hỗ trợ lọc theo trạng thái/blockchain/khách hàng/sản phẩm, xem chi tiết, theo dõi kích hoạt và gửi lệnh vòng đời on-chain.
+ */
 import {
   Alert,
   Button,
@@ -47,6 +51,7 @@ import { useMediaQuery } from '../hooks/useMediaQuery';
 import { paginationTextControls } from '../theme';
 
 const mobileQuery = '(max-width: 767px)';
+// Ánh xạ trạng thái lệnh vòng đời on-chain sang tiêu đề và mô tả hiển thị trên thông báo.
 const commandMessages: Record<string, [string, string]> = {
   PENDING: ['Đang chờ xử lý', 'Hệ thống đang xử lý và chờ xác nhận.'],
   SUBMITTED: [
@@ -78,12 +83,16 @@ const commandMessages: Record<string, [string, string]> = {
     'Vui lòng kiểm tra trạng thái bản quyền mới nhất.',
   ],
 };
+// Trạng thái bản quyền kỳ vọng sau khi lệnh vòng đời tương ứng được xác nhận và đồng bộ projection.
 const targetStatuses = {
   SUSPEND_LICENSE: 'SUSPENDED',
   RESUME_LICENSE: 'ACTIVE',
   REVOKE_LICENSE: 'REVOKED',
 };
 
+/**
+ * Định dạng thời điểm mở hộp thoại xác nhận thao tác theo dạng HH:mm dd/MM/yyyy.
+ */
 function formatActionTimestamp(date: Date): string {
   const hh = String(date.getHours()).padStart(2, '0');
   const min = String(date.getMinutes()).padStart(2, '0');
@@ -93,6 +102,10 @@ function formatActionTimestamp(date: Date): string {
   return `${hh}:${min} ${dd}/${mm}/${yyyy}`;
 }
 
+/**
+ * Màn hình quản lý bản quyền đã phát hành cho nhà cung cấp.
+ * Đồng bộ bộ lọc và bản quyền đang xem qua URL query params, đồng thời polling trạng thái lệnh vòng đời sau khi gửi mutation.
+ */
 export function ProviderLicensesScreen() {
   const licenses = useProviderLicenses();
   const queryClient = useQueryClient();
@@ -110,6 +123,7 @@ export function ProviderLicensesScreen() {
   const finality = Object.hasOwn(providerFinalityLabels, requestedFinality)
     ? requestedFinality
     : '';
+  // Cập nhật bộ lọc lên URL; xóa page khi đổi tiêu chí lọc và dùng replace cho ô tìm kiếm để tránh làm đầy lịch sử trình duyệt.
   const setFilter = (key: string, value: string) =>
     setParams(
       (previous) => {
@@ -147,6 +161,7 @@ export function ProviderLicensesScreen() {
     () => new Map((activationRows ?? []).map((row) => [row.licenseId, row])),
     [activationRows],
   );
+  // Thống kê số khóa đã xác nhận kích hoạt và chưa xác định cho các bản quyền giao theo chế độ PROVIDER_HANDOFF.
   const { delivered, confirmed, unknown } = useMemo(() => {
     const deliveredRows = rows.filter(
       (license) => license.fulfillmentMode === 'PROVIDER_HANDOFF' && license.providerCurrentKeyDelivered,
@@ -219,6 +234,7 @@ export function ProviderLicensesScreen() {
       currentCommandStatus,
     ),
   );
+  // Khóa thao tác khi danh sách lỗi, đang gửi mutation, có lệnh chưa kết thúc hoặc projection chưa khớp trạng thái đích.
   const disabledFor = (id: string) =>
     licenses.isError ||
     lifecycle.isPending ||
@@ -228,6 +244,7 @@ export function ProviderLicensesScreen() {
       !(currentCommandStatus === 'CONFIRMED' && projectionUpdated),
     );
 
+  // Khi lệnh vòng đời đã CONFIRMED, invalidateQueries để tải lại dữ liệu và tiếp tục polling mỗi 2 giây tới khi projection cập nhật xong.
   useEffect(() => {
     if (!command || currentCommandStatus !== 'CONFIRMED') return;
     if (refreshedCommand.current !== command.commandId) {
@@ -264,6 +281,7 @@ export function ProviderLicensesScreen() {
     setSelected({ licenseId: license.id, action });
   };
   const validReason = reason.trim().length >= 3 && reason.trim().length <= 500;
+  // Gửi lệnh thay đổi vòng đời bản quyền sau khi kiểm tra lý do, xác nhận người dùng và chặn gửi trùng bằng ref.
   const run = () => {
     if (
       !selected ||

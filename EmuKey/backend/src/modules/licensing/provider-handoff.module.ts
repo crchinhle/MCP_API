@@ -1,3 +1,4 @@
+// Cấu hình luồng quản lý khóa và bàn giao license sang hệ thống nhà cung cấp.
 import { Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Pool } from 'pg';
@@ -16,6 +17,7 @@ import {
   ProviderDeliveryOperationsController,
 } from './presentation/provider-integration.controller.js';
 
+/** Lắp ghép gateway HTTP, mã hóa khóa, repository và API tích hợp. */
 @Module({
   imports: [IdentityModule, OperationsModule],
   controllers: [

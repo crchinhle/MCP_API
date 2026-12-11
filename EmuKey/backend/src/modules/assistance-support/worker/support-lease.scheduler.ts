@@ -1,3 +1,4 @@
+// Định kỳ đưa phiên hỗ trợ có lease hết hạn về hàng đợi.
 import {
   Injectable,
   Logger,
@@ -7,6 +8,7 @@ import {
 import { AssistanceSupportService } from '../assistance-support.service.js';
 import { Redis } from 'ioredis';
 
+/** Định kỳ đưa phiên hỗ trợ có lease hết hạn về hàng đợi. */
 @Injectable()
 export class SupportLeaseScheduler implements OnModuleInit, OnModuleDestroy {
   private timer?: ReturnType<typeof setInterval>;
@@ -16,6 +18,7 @@ export class SupportLeaseScheduler implements OnModuleInit, OnModuleDestroy {
     private readonly service: AssistanceSupportService,
     private readonly redis: Redis,
   ) {}
+  /** Khởi động lịch xử lý nền khi module sẵn sàng. */
   onModuleInit() {
     void this.poll();
     this.timer = setInterval(() => {
@@ -23,6 +26,7 @@ export class SupportLeaseScheduler implements OnModuleInit, OnModuleDestroy {
     }, 30_000);
     this.timer.unref();
   }
+  /** Dừng lịch xử lý nền khi module được hủy. */
   onModuleDestroy() {
     if (this.timer) clearInterval(this.timer);
   }

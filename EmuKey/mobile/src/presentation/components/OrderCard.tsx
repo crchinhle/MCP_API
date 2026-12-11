@@ -1,3 +1,4 @@
+// Domain component thẻ tóm tắt đơn hàng trong danh sách đơn thuộc tầng presentation.
 import { memo } from 'react';
 import { StyleSheet, View } from 'react-native';
 
@@ -22,6 +23,10 @@ export interface OrderCardProps {
   readonly onPrimaryAction?: (order: MobileOrderSummary, action: OrderPrimaryAction) => void;
 }
 
+/**
+ * Hiển thị snapshot sản phẩm/gói, trạng thái, giá sau giảm và nút hành động chính từ `selectOrderPrimaryAction`;
+ * fallback sang mở chi tiết đơn nếu hành động là `'detail'` hoặc không truyền `onPrimaryAction`.
+ */
 export const OrderCard = memo(function OrderCard({
   order,
   fulfillmentHint,
@@ -33,6 +38,7 @@ export const OrderCard = memo(function OrderCard({
     typeof order.discountVnd === 'number' && order.discountVnd > 0
       ? order.discountVnd
       : 0;
+  // Dự phòng cộng ngược discountVnd vào priceVndSnapshot cho các đơn cũ chưa lưu listPriceVnd.
   const listPriceVnd = order.listPriceVnd ?? order.priceVndSnapshot + discountVnd;
 
   return (

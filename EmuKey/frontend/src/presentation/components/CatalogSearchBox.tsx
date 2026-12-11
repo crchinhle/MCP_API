@@ -1,3 +1,6 @@
+/**
+ * Tầng presentation: Ô tìm kiếm danh mục sản phẩm có gợi ý tự động (AutoComplete) phía client.
+ */
 import { SearchOutlined } from '@ant-design/icons';
 import { AutoComplete, Button, Input } from 'antd';
 import { useMemo } from 'react';
@@ -16,6 +19,10 @@ interface CatalogSearchBoxProps {
   readonly onSelect: (id: string) => void;
 }
 
+/**
+ * Ô tìm kiếm sản phẩm: xếp hạng tối đa 6 gợi ý theo từ khóa bằng `rankCatalogProducts`,
+ * gọi `onSelect(productId)` khi chọn gợi ý và `onSubmit()` khi gửi biểu mẫu.
+ */
 export function CatalogSearchBox({
   className,
   label,
@@ -63,6 +70,7 @@ export function CatalogSearchBox({
         showSearch={{ filterOption: false }}
         value={value}
         virtual={false}
+        // Chỉ cập nhật text tìm kiếm khi người dùng gõ tay; bỏ qua lần onChange mang option object chứa product.id lúc click chọn gợi ý.
         onChange={(text, option) => {
           if (!option || !('value' in option)) onChange(text ?? '');
         }}

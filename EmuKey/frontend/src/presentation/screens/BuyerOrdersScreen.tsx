@@ -1,3 +1,7 @@
+/**
+ * Màn hình danh sách đơn hàng của khách hàng (tầng presentation).
+ * Hỗ trợ lọc theo trạng thái, tải thêm trang, xuất CSV, tiếp tục thanh toán SePay và hủy đơn chờ xử lý.
+ */
 import { DownloadOutlined, HistoryOutlined, SearchOutlined } from '@ant-design/icons';
 import { Button, Input, Select } from 'antd';
 import { useMemo, useState } from 'react';
@@ -41,6 +45,7 @@ function tableStatus(orderStatus: OrderSummary['orderStatus']) {
   return { label: orderStatusLabel({ orderStatus }), tone: orderStatusTone({ orderStatus }) };
 }
 
+/** Kiểm tra trạng thái đơn hàng có thuộc nhóm tab lọc nhanh trên giao diện hay không. */
 function matchesTab(status: string, tab: OrderTab): boolean {
   if (tab === 'all') return true;
   if (tab === 'sign') return status === 'WAITING_SERVICE_TERMS_ACCEPTANCE';
@@ -48,6 +53,7 @@ function matchesTab(status: string, tab: OrderTab): boolean {
   return status === 'PAYMENT_ACCEPTED';
 }
 
+/** Xuất danh sách đơn hàng hiện tại ra tệp CSV có tiền tố UTF-8 BOM (`\uFEFF`) để Excel hiển thị đúng tiếng Việt. */
 function downloadOrdersCsv(orders: readonly OrderSummary[]) {
   const rows = [
     ['Mã đơn', 'Sản phẩm / gói', 'Thành tiền', 'Trạng thái'],
@@ -71,6 +77,10 @@ function downloadOrdersCsv(orders: readonly OrderSummary[]) {
   URL.revokeObjectURL(url);
 }
 
+/**
+ * Hiển thị lịch sử đơn mua mới và gia hạn với phân trang vô hạn (`useInfiniteOrders`), đối chiếu trạng thái bàn giao bản quyền và hủy đơn.
+ * Tác dụng phụ: redirect deep-link `?orderId=...` sang trang chi tiết, mở `OrderCancelModal` để gọi mutation hủy đơn.
+ */
 export function BuyerOrdersScreen() {
   const isMobile = useMediaQuery(mobileQuery);
   const [searchParams] = useSearchParams();
@@ -102,6 +112,7 @@ export function BuyerOrdersScreen() {
       }),
     [orders, debouncedQuery, status, tab],
   );
+  // Lập bảng tra cứu 2 chiều để tìm bản quyền gắn với cả đơn mua mới (`originOrderId`) lẫn đơn gia hạn (`targetLicenseId`).
   const { licenseByOrderId, licenseById } = useMemo(() => {
     const byOrder = new Map<string, NonNullable<typeof licensesQuery.data>[number]>();
     const byId = new Map<string, NonNullable<typeof licensesQuery.data>[number]>();
@@ -114,6 +125,7 @@ export function BuyerOrdersScreen() {
     return { licenseByOrderId: byOrder, licenseById: byId };
   }, [licensesQuery.data]);
 
+  // Chuyển hướng deep-link cũ `?orderId=...` sang route chi tiết `/buyer/orders/:id`.
   if (deepLinkOrderId) {
     return <Navigate replace to={`/buyer/orders/${encodeURIComponent(deepLinkOrderId)}`} />;
   }

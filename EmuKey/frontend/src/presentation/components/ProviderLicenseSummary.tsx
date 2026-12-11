@@ -1,3 +1,7 @@
+/**
+ * Tầng presentation: tập hợp các component tóm tắt bản quyền cho nhà cung cấp
+ * (mã bản quyền sao chép nhanh, trạng thái/finality, gợi ý thao tác và nhóm nút hành động vòng đời).
+ */
 import { Button, Tooltip, message } from 'antd';
 import type { LicenseProjectionDto } from '../../infrastructure/api/generated';
 import {
@@ -13,11 +17,13 @@ import { CodeValue, StatusChip } from './WorkspacePrimitives';
 
 const compactViewportQuery = '(max-width: 767px)';
 
+/** Trả về `true` trên màn hình nhỏ (< 768px) để chuyển bảng bản quyền sang danh sách thẻ. */
 /** True below 768px: provider tables switch to card lists there (desktop and jsdom keep tables). */
 export function useCompactViewport(): boolean {
   return useMediaQuery(compactViewportQuery);
 }
 
+/** Hiển thị mã bản quyền công khai dưới dạng nút cho phép sao chép nhanh vào clipboard kèm thông báo kết quả. */
 export function ProviderLicenseId({ value }: { readonly value: string }) {
   const [messageApi, contextHolder] = message.useMessage();
   const copy = async () => {
@@ -47,6 +53,7 @@ export function ProviderLicenseId({ value }: { readonly value: string }) {
   );
 }
 
+/** Hiển thị ghi chú trạng thái finality blockchain và nhãn tiến độ bàn giao (nếu thuộc chế độ `PROVIDER_HANDOFF`). */
 export function ProviderLicenseStatusNote({
   license,
 }: {
@@ -64,6 +71,7 @@ export function ProviderLicenseStatusNote({
   );
 }
 
+/** Hiển thị chip trạng thái bản quyền (`ACTIVE`, `REVOKED`, `EXPIRED`...) kèm ghi chú finality tùy chọn. */
 export function ProviderLicenseStatus({
   license,
   secondary = true,
@@ -91,6 +99,7 @@ export function ProviderLicenseStatus({
   );
 }
 
+/** Trả về câu giải thích ngắn lý do bản quyền bị giới hạn hoặc không có thao tác vòng đời khả dụng; trả về `null` nếu bình thường. */
 export function providerLicenseActionHint(license: LicenseProjectionDto): string | null {
   if (license.status === 'PENDING_ONCHAIN') {
     return 'Đang chờ xác nhận blockchain';
@@ -101,6 +110,7 @@ export function providerLicenseActionHint(license: LicenseProjectionDto): string
   if (license.status === 'EXPIRED') {
     return 'Không còn thao tác: bản quyền đã hết hạn';
   }
+  // Projection có thể vẫn ghi ACTIVE dù đã quá expiresAt; khi đó nghiệp vụ chỉ còn cho phép thu hồi.
   if (license.status === 'ACTIVE' && Date.parse(license.expiresAt) <= Date.now()) {
     return 'Đã hết hạn — chỉ có thể thu hồi';
   }
@@ -110,6 +120,7 @@ export function providerLicenseActionHint(license: LicenseProjectionDto): string
   return providerLicenseActions(license).length ? null : 'Không có thao tác khả dụng';
 }
 
+/** Hiển thị các nút thao tác vòng đời bản quyền (tạm ngưng, khôi phục, thu hồi) theo dạng inline trong Drawer hoặc compact trong bảng. */
 export function ProviderLicenseActions({
   license,
   disabled,

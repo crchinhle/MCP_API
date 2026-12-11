@@ -1,3 +1,4 @@
+// Đọc và ghi dữ liệu quản trị danh mục trong PostgreSQL.
 import { randomUUID } from 'node:crypto';
 
 import { Pool, type PoolClient } from 'pg';
@@ -109,12 +110,14 @@ function mapPlan(row: Record<string, unknown>): PlanRecord {
   };
 }
 
+/** Đọc và ghi dữ liệu quản trị danh mục trong PostgreSQL. */
 export class CatalogAdminRepository {
   constructor(
     private readonly pool: Pool,
     private readonly namespaceIssuanceEnabled = false,
   ) {}
 
+  /** Liệt kê sản phẩm trong phạm vi quản trị của tác nhân. */
   async listProducts(actor: AuthPrincipal): Promise<ProductRecord[]> {
     const result = await this.pool.query<Record<string, unknown>>(
       `SELECT * FROM products
@@ -125,6 +128,7 @@ export class CatalogAdminRepository {
     return result.rows.map(mapProduct);
   }
 
+  /** Tìm sản phẩm trong phạm vi truy cập của tác nhân. */
   async findProduct(
     actor: AuthPrincipal,
     id: string,
@@ -136,6 +140,7 @@ export class CatalogAdminRepository {
     return result.rows[0] ? mapProduct(result.rows[0]) : null;
   }
 
+  /** Lưu sản phẩm mới theo dữ liệu và quyền của tác nhân. */
   async createProduct(
     actor: AuthPrincipal,
     input: Required<ProductInput>,
@@ -154,6 +159,7 @@ export class CatalogAdminRepository {
     });
   }
 
+  /** Lưu thay đổi sản phẩm sau khi áp dụng phạm vi truy cập của tác nhân. */
   async updateProduct(
     actor: AuthPrincipal,
     id: string,
@@ -180,6 +186,7 @@ export class CatalogAdminRepository {
     });
   }
 
+  /** Áp dụng chuyển trạng thái sản phẩm theo quy tắc quản trị. */
   async transitionProduct(
     actor: AuthPrincipal,
     id: string,
@@ -193,6 +200,7 @@ export class CatalogAdminRepository {
       if (status === 'ARCHIVED' && current.status !== 'PUBLISHED') {
         throw new Error('PRODUCT_NOT_PUBLISHED');
       }
+      // Chỉ cập nhật các bản ghi còn thỏa điều kiện trạng thái và phạm vi truy vấn.
       const result = await client.query<Record<string, unknown>>(
         `UPDATE products
          SET status = $1,
@@ -207,6 +215,7 @@ export class CatalogAdminRepository {
     });
   }
 
+  /** Xóa sản phẩm theo quyền và các ràng buộc dữ liệu liên quan. */
   async deleteProduct(actor: AuthPrincipal, id: string): Promise<void> {
     return withTransaction(this.pool, async (client) => {
       const current = await this.lockProduct(client, actor, id);
@@ -225,6 +234,7 @@ export class CatalogAdminRepository {
     });
   }
 
+  /** Liệt kê gói trong phạm vi quản trị, có thể lọc theo sản phẩm. */
   async listPlans(
     actor: AuthPrincipal,
     productId?: string,
@@ -241,6 +251,7 @@ export class CatalogAdminRepository {
     return result.rows.map(mapPlan);
   }
 
+  /** Tìm gói trong phạm vi truy cập của tác nhân. */
   async findPlan(actor: AuthPrincipal, id: string): Promise<PlanRecord | null> {
     const result = await this.pool.query<Record<string, unknown>>(
       `SELECT pl.*, p.provider_user_id FROM plans pl JOIN products p ON p.id = pl.product_id
@@ -250,11 +261,13 @@ export class CatalogAdminRepository {
     return result.rows[0] ? mapPlan(result.rows[0]) : null;
   }
 
+  /** Lưu gói mới cho sản phẩm thuộc phạm vi quản trị. */
   async createPlan(
     actor: AuthPrincipal,
     input: Required<PlanInput>,
   ): Promise<PlanRecord> {
     return withTransaction(this.pool, async (client) => {
+      // Khóa bản ghi được chọn để các bước kế tiếp trong transaction thấy trạng thái nhất quán.
       const productResult = await client.query<Record<string, unknown>>(
         `SELECT p.id, p.status, u.provider_chain_address, u.provider_chain_namespace
          FROM products p
@@ -283,6 +296,7 @@ export class CatalogAdminRepository {
         planVersion: version,
         productId: input.productId,
       });
+      // Ghi dữ liệu và các tham chiếu liên quan trong cùng câu lệnh.
       const result = await client.query<Record<string, unknown>>(
         `INSERT INTO plans
           (id, product_id, code, version, name,
@@ -309,6 +323,7 @@ export class CatalogAdminRepository {
     });
   }
 
+  /** Lưu thay đổi gói trong phạm vi được phép. */
   async updatePlan(
     actor: AuthPrincipal,
     id: string,
@@ -338,6 +353,7 @@ export class CatalogAdminRepository {
         planVersion: current.version,
         productId: current.productId,
       });
+      // Chỉ cập nhật các bản ghi còn thỏa điều kiện trạng thái và phạm vi truy vấn.
       const result = await client.query<Record<string, unknown>>(
         `UPDATE plans
          SET name = $1, duration_months = $2,
@@ -362,6 +378,7 @@ export class CatalogAdminRepository {
     });
   }
 
+  /** Xóa gói theo quyền và các ràng buộc dữ liệu liên quan. */
   async deletePlan(actor: AuthPrincipal, id: string): Promise<void> {
     return withTransaction(this.pool, async (client) => {
       const current = await this.lockPlan(client, actor, id);
@@ -380,12 +397,14 @@ export class CatalogAdminRepository {
     });
   }
 
+  /** Áp dụng chuyển trạng thái gói theo quy tắc quản trị. */
   async transitionPlan(
     actor: AuthPrincipal,
     id: string,
     status: 'PUBLISHED' | 'ARCHIVED',
   ): Promise<PlanRecord> {
     return withTransaction(this.pool, async (client) => {
+      // Khóa bản ghi được chọn để các bước kế tiếp trong transaction thấy trạng thái nhất quán.
       const currentResult = await client.query<Record<string, unknown>>(
         `SELECT pl.*, p.provider_user_id, p.status AS product_status, u.provider_chain_address, u.provider_chain_namespace
          FROM plans pl
@@ -409,6 +428,7 @@ export class CatalogAdminRepository {
       if (status === 'PUBLISHED' && row.product_status !== 'PUBLISHED') {
         throw new Error('PRODUCT_NOT_PUBLISHED');
       }
+      // Chỉ cập nhật các bản ghi còn thỏa điều kiện trạng thái và phạm vi truy vấn.
       const result = await client.query<Record<string, unknown>>(
         `UPDATE plans
          SET status = $1,

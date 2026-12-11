@@ -1,3 +1,4 @@
+// Liệt kê các trường nhạy cảm cần che trong log backend.
 export const REDACTED_LOG_PATHS = [
   'req.headers.authorization',
   'req.headers.cookie',

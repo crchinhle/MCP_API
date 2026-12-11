@@ -1,3 +1,4 @@
+// Truy vấn projection license và lắp ghép lịch sử phục vụ API xác minh.
 import type { LicenseProjectionReader } from '../application/license-projection-reader.js';
 import { Pool } from 'pg';
 import type { Hex } from 'viem';
@@ -65,6 +66,7 @@ function statusDisplayLabel(status: string): string {
 const CURRENT_DELIVERY_JOIN = `LEFT JOIN provider_license_deliveries delivery
   ON delivery.license_id=l.id AND delivery.revision=l.provider_revision`;
 
+// Tìm lệnh tạo phiên bản khóa hiện tại để xác định nguồn bàn giao.
 const LATEST_ACTIVATION_COMMAND = `
   SELECT cc.id FROM chain_commands cc
   JOIN chain_events ce ON ce.chain_command_id=cc.id
@@ -92,6 +94,7 @@ const PRIVATE_COLUMNS = `
   l.fulfillment_mode,l.provider_revision,
   delivery.status AS provider_delivery_status, delivery.accepted_at AS provider_accepted_at`;
 
+/** Tạo dữ liệu đọc theo vai trò, lịch sử blockchain và trạng thái giao khóa. */
 export class LicenseProjectionRepository implements LicenseProjectionReader {
   constructor(private readonly pool: Pool) {}
 
@@ -107,10 +110,12 @@ export class LicenseProjectionRepository implements LicenseProjectionReader {
     return paginate(rows, limit, (row) => ({ k: row.cursor_key, id: row.id }));
   }
 
+  /** Phân trang các license thuộc nhà cung cấp. */
   async listProvider(providerUserId: string, page: Pagination) {
     const { items, nextCursor } = await this.listPage('provider_user_id', providerUserId, page);
     if (!items.length) return { items: [], nextCursor };
     const result = await this.pool.query<Record<string, unknown>>(
+      // Ghép dữ liệu license, khách hàng và trạng thái bàn giao cho danh sách nhà cung cấp.
       `SELECT ${PRIVATE_COLUMNS}, customer.display_name AS customer_name, l.customer_user_id, l.product_id,
        EXISTS (SELECT 1 FROM provider_license_deliveries d WHERE d.license_id=l.id
          AND d.key_version=l.activation_key_version AND d.accepted_at IS NOT NULL AND d.receipt_id IS NOT NULL)
@@ -128,10 +133,12 @@ export class LicenseProjectionRepository implements LicenseProjectionReader {
     return { items: result.rows.map((row) => this.map(row)), nextCursor };
   }
 
+  /** Phân trang license của khách kèm thông tin cần cho luồng nhận khóa. */
   async listCustomer(customerUserId: string, page: Pagination) {
     const { items, nextCursor } = await this.listPage('customer_user_id', customerUserId, page);
     if (!items.length) return { items: [], nextCursor };
     const result = await this.pool.query<Record<string, unknown>>(
+      // Ghép lệnh giao khóa và receipt để khách biết khóa còn có thể nhận hay không.
       `SELECT ${PRIVATE_COLUMNS}, activation.id AS activation_command_id,
        NOT EXISTS (SELECT 1 FROM license_key_deliveries receipt
          WHERE receipt.license_id=l.id AND receipt.key_version=l.activation_key_version
@@ -160,6 +167,7 @@ export class LicenseProjectionRepository implements LicenseProjectionReader {
     };
   }
 
+  /** Đọc projection chi tiết trong phạm vi nhà cung cấp. */
   async findProvider(providerUserId: string, id: string) {
     const result = await this.pool.query<Record<string, unknown>>(
       `SELECT ${PRIVATE_COLUMNS}
@@ -173,6 +181,7 @@ export class LicenseProjectionRepository implements LicenseProjectionReader {
     return result.rows[0] ? this.map(result.rows[0]) : null;
   }
 
+  /** Đọc projection chi tiết trong phạm vi khách hàng. */
   async findCustomer(customerUserId: string, id: string) {
     const result = await this.pool.query<Record<string, unknown>>(
       `SELECT ${PRIVATE_COLUMNS}
@@ -186,6 +195,7 @@ export class LicenseProjectionRepository implements LicenseProjectionReader {
     return result.rows[0] ? this.map(result.rows[0]) : null;
   }
 
+  /** Đọc thiết bị của license thuộc khách hàng. */
   async listCustomerDevices(customerUserId: string, licenseId: string) {
     const result = await this.pool.query<Record<string, unknown>>(
        `SELECT d.id, d.device_ref, d.status, d.activated_at, d.revoked_at,
@@ -208,6 +218,7 @@ export class LicenseProjectionRepository implements LicenseProjectionReader {
     }));
   }
 
+  /** Tổng hợp projection và lịch sử công khai của mã xác minh. */
   async findPublic(publicIdOrKey: string) {
     const trimmed = publicIdOrKey.trim();
     const isHexSecret = /^0x[0-9a-fA-F]{64}$/.test(trimmed);
@@ -216,6 +227,7 @@ export class LicenseProjectionRepository implements LicenseProjectionReader {
       : null;
 
     const result = await this.pool.query<Record<string, unknown>>(
+      // Tổng hợp trạng thái bàn giao, phiên bản khóa và bằng chứng event cho xác minh công khai.
       `SELECT l.id, l.public_license_id, l.fulfillment_mode,
          (SELECT d.status FROM provider_license_deliveries d
           WHERE d.license_id=l.id AND d.revision=l.provider_revision) AS provider_delivery_status,
@@ -275,6 +287,7 @@ export class LicenseProjectionRepository implements LicenseProjectionReader {
 
     const historyQueryResult = row.id
       ? await this.pool.query<Record<string, unknown>>(
+          // Lấy lệnh liên quan đến license để dựng lịch sử hiển thị công khai.
           `SELECT
              ce.id AS event_id,
              cc.id AS command_id,
@@ -864,6 +877,7 @@ export class LicenseProjectionRepository implements LicenseProjectionReader {
     };
   }
 
+  /** Tìm lệnh liên quan đến dữ liệu giao khóa hiện hành. */
   async activationCommand(customerUserId: string, id: string, connection: Pick<Pool, 'query'> = this.pool) {
     const result = await connection.query<{
       command_id: string;
@@ -881,8 +895,10 @@ export class LicenseProjectionRepository implements LicenseProjectionReader {
     return result.rows[0] ?? null;
   }
 
+  /** Đọc trạng thái license và thiết bị cho quyết định cấp entitlement. */
   async entitlementContext(licenseId: string, deviceId: string) {
     const result = await this.pool.query<Record<string, unknown>>(
+       // Ghép trạng thái license với liên kết thiết bị để quyết định quyền sử dụng.
        `SELECT l.status, l.expires_at, l.entitlement_version, l.activation_key_version,
                 d.status AS device_status,
                 d.binding_generation,

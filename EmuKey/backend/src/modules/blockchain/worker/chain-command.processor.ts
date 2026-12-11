@@ -1,3 +1,4 @@
+// Kết nối queue blockchain với các dịch vụ gửi lệnh và đối soát.
 import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { Logger } from '@nestjs/common';
 import type { Job } from 'bullmq';
@@ -18,6 +19,7 @@ const DISPATCH_BUDGET_MS = 5_000;
 const RPC_WARNING_INTERVAL_MS = 60_000;
 const RPC_OUTAGE_MS = 5 * RPC_WARNING_INTERVAL_MS;
 
+/** Chia sẻ cơ chế điều khiển vòng chạy cho hai luồng đối soát. */
 abstract class ReconciliationProcessor extends WorkerHost {
   private readonly logger = new Logger(this.constructor.name);
   private readonly rpcWarnings = new Map<string, { nextWarningAt: number; repeatCount: number }>();
@@ -79,32 +81,38 @@ abstract class ReconciliationProcessor extends WorkerHost {
   }
 }
 
+/** Thực thi job đối soát định kỳ. */
 @Processor(CHAIN_RECONCILIATION_QUEUE, { concurrency: 1 })
 export class ChainReconciliationProcessor extends ReconciliationProcessor {
   constructor(reconciliation: BlockchainReconciliationService) { super(reconciliation); }
 
+  /** Điều phối lần đối soát tự động từ job BullMQ. */
   async process(job: Job): Promise<void> {
     if (job.name !== CHAIN_RECONCILIATION_JOB) return;
     await this.run(job, () => this.reconciliation.runAutomatic(`bullmq:reconcile:${job.id ?? 'scheduled'}`));
   }
 }
 
+/** Thực thi job xử lý receipt cần đối soát nhanh. */
 @Processor(CHAIN_FAST_QUEUE, { concurrency: 1 })
 export class ChainFastProcessor extends ReconciliationProcessor {
   constructor(reconciliation: BlockchainReconciliationService) { super(reconciliation); }
 
+  /** Kích hoạt nhánh đối soát receipt nhanh. */
   async process(job: Job): Promise<void> {
     if (job.name !== CHAIN_FAST_JOB) return;
     await this.run(job, () => this.reconciliation.runFast(`bullmq:fast:${job.id ?? 'scheduled'}`));
   }
 }
 
+/** Thực thi job lấy và dispatch lệnh blockchain. */
 @Processor(CHAIN_COMMAND_QUEUE, { concurrency: 1 })
 export class ChainCommandProcessor extends WorkerHost {
   constructor(private readonly commands: ChainCommandService) {
     super();
   }
 
+  /** Gọi dịch vụ xử lý công việc gửi lệnh theo trạng thái hàng đợi. */
   async process(job: Job): Promise<void> {
     if (job.name !== CHAIN_COMMAND_JOB) return;
     const workerId = `bullmq:dispatch:${job.id ?? 'scheduled'}`;

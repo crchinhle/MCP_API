@@ -1,3 +1,7 @@
+/**
+ * Màn hình xác minh bản quyền công khai trên Blockchain (tầng presentation).
+ * Cho phép tra cứu bằng mã công khai EMU-... hoặc khóa kích hoạt và xem dòng thời gian sự kiện vòng đời.
+ */
 import {
   CheckCircleFilled,
   CloseCircleFilled,
@@ -39,6 +43,9 @@ import {
   StatusChip,
 } from '../components/WorkspacePrimitives';
 
+/**
+ * Định dạng chuỗi ngày theo chuẩn dd/MM/yyyy tiếng Việt; trả về dấu gạch ngang nếu rỗng.
+ */
 function formatDateOnlyVi(value: string | null | undefined): string {
   if (!value) return '—';
   const parsed = new Date(value);
@@ -50,6 +57,9 @@ function formatDateOnlyVi(value: string | null | undefined): string {
   });
 }
 
+/**
+ * Định dạng chuỗi thời gian theo dạng dd/MM/yyyy · HH:mm tiếng Việt.
+ */
 function formatDateTimeDotVi(value: string | null | undefined): string {
   if (!value) return '—';
   const parsed = new Date(value);
@@ -67,6 +77,9 @@ function formatDateTimeDotVi(value: string | null | undefined): string {
   return `${datePart} · ${timePart}`;
 }
 
+/**
+ * Định dạng giá trị thay đổi trong chi tiết sự kiện; tự nhận diện trường ngày giờ ISO để hiển thị dễ đọc.
+ */
 function formatChangeValue(
   field: string,
   value: string | null | undefined,
@@ -82,6 +95,9 @@ function formatChangeValue(
   return value;
 }
 
+/**
+ * Ánh xạ loại sự kiện Blockchain sang icon và lớp màu tương ứng trên dòng thời gian.
+ */
 function eventVisualMeta(eventType: string): {
   icon: React.ReactNode;
   toneClass: string;
@@ -132,6 +148,9 @@ function eventVisualMeta(eventType: string): {
   }
 }
 
+/**
+ * Lấy tiêu đề hiển thị của sự kiện Blockchain, dùng nhãn mặc định theo loại sự kiện nếu API không trả về title.
+ */
 function getEventTitle(event: PublicLicenseHistoryEventDto): string {
   if (event.title) return event.title;
   switch (event.eventType) {
@@ -156,6 +175,9 @@ function getEventTitle(event: PublicLicenseHistoryEventDto): string {
   }
 }
 
+/**
+ * Lấy mô tả ngắn của sự kiện Blockchain, dùng mô tả mặc định theo loại sự kiện nếu API không trả về description.
+ */
 function getEventDescription(event: PublicLicenseHistoryEventDto): string {
   if (event.description) return event.description;
   switch (event.eventType) {
@@ -180,6 +202,10 @@ function getEventDescription(event: PublicLicenseHistoryEventDto): string {
   }
 }
 
+/**
+ * Dựng sự kiện kích hoạt dự phòng từ dữ liệu tóm tắt khi API chưa có mảng history chi tiết
+ * nhưng đã có transactionHash hoặc blockNumber.
+ */
 function fallbackHistoryFromSummary(
   result: PublicLicenseVerificationDto,
 ): PublicLicenseHistoryEventDto[] {
@@ -232,6 +258,10 @@ function fallbackHistoryFromSummary(
   ];
 }
 
+/**
+ * Màn hình tra cứu và xác minh bản quyền công khai.
+ * Tự động gọi API xác minh nếu URL có query param publicLicenseId đúng định dạng EMU-....
+ */
 export function PublicVerificationScreen() {
   const [params] = useSearchParams();
   const publicId = params.get('publicLicenseId') ?? '';
@@ -255,6 +285,7 @@ export function PublicVerificationScreen() {
   const found = result && result.state !== 'NOT_FOUND';
 
   const historyEvents = result ? fallbackHistoryFromSummary(result) : [];
+  // Sắp xếp sự kiện tăng dần theo thời điểm xảy ra; ưu tiên blockNumber, logIndex và commandSequence khi trùng mốc thời gian.
   const sortedEvents = [...historyEvents].sort((a, b) => {
     const timeA = new Date(a.occurredAt).getTime();
     const timeB = new Date(b.occurredAt).getTime();

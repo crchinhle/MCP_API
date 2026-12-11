@@ -1,3 +1,4 @@
+// Tổng hợp các số đếm vận hành từ PostgreSQL cho trang quản trị.
 import { Injectable } from '@nestjs/common';
 import { Pool } from 'pg';
 
@@ -12,10 +13,12 @@ interface OverviewCountsRow {
   acceptedInvitations: number;
 }
 
+/** Tổng hợp các số đếm vận hành từ PostgreSQL cho trang quản trị. */
 @Injectable()
 export class AdminOverviewRepository {
   constructor(private readonly pool: Pool) {}
 
+  /** Tổng hợp số đếm cho màn hình tổng quan quản trị. */
   async counts() {
     // Whole-table counts; semantics mirror the system console's client-side rules.
     const { rows: [row] } = await this.pool.query<OverviewCountsRow>(

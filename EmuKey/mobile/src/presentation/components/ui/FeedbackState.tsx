@@ -1,3 +1,4 @@
+// UI primitive hiển thị trạng thái phản hồi toàn vùng (loading, empty, error) trong tầng presentation.
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 
 import { colors, sizes, spacing } from '../../theme/tokens';
@@ -15,6 +16,10 @@ export interface FeedbackStateProps {
   readonly actionLoading?: boolean;
 }
 
+/**
+ * Hiển thị spinner hoặc icon theo `mode`, kèm tiêu đề, mô tả và nút hành động tuỳ chọn;
+ * ở chế độ `error` tự gắn `accessibilityRole="alert"` và nhãn mặc định "Thử lại" nếu có `onAction`.
+ */
 export function FeedbackState({
   mode,
   title,

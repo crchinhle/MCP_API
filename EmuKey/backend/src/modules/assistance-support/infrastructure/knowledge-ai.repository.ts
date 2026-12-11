@@ -1,14 +1,18 @@
+// Truy xuất các đoạn tri thức làm nguồn tham chiếu cho trợ lý AI.
 import type { AiReadQueryPort } from './ai-retrieval.database.js';
 import type { GroundingSource } from '../application/ports/ai-gateway.port.js';
 
 /** Only public approved/current Knowledge is exposed to inference, for every role. */
+/** Truy xuất các đoạn tri thức làm nguồn tham chiếu cho trợ lý AI. */
 export class KnowledgeAiRepository {
   constructor(private readonly pool: AiReadQueryPort) {}
+  /** Lấy các đoạn tri thức phù hợp để làm bằng chứng cho câu trả lời. */
   async search(input: {
     question: string;
     productIds?: string[];
     planIds?: string[];
   }): Promise<GroundingSource[]> {
+    // Lấy các đoạn tri thức phù hợp để làm bằng chứng cho câu trả lời.
     const result = await this.pool.query<GroundingSource>(
       `SELECT k.id::text AS id, k.content,
       k.document_id::text AS "documentId", k.document_title AS "documentTitle",

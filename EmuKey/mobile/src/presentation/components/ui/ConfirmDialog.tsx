@@ -1,3 +1,5 @@
+// UI primitive hộp thoại xác nhận hành động trong tầng presentation,
+// hỗ trợ thông báo cảnh báo, lỗi trả về và trạng thái đang xử lý.
 import { Modal, Pressable, StyleSheet, View } from 'react-native';
 
 import { colors, radius, sizes, spacing } from '../../theme/tokens';
@@ -19,6 +21,10 @@ export interface ConfirmDialogProps {
   readonly onCancel: () => void;
 }
 
+/**
+ * Hiển thị `Modal` xác nhận với nút hủy và xác nhận (hỗ trợ chế độ `danger`);
+ * chặn đóng hộp thoại bằng nút Back hoặc chạm nền mờ khi `pending` đang bật để tránh cắt ngang thao tác.
+ */
 export function ConfirmDialog({
   visible,
   title,

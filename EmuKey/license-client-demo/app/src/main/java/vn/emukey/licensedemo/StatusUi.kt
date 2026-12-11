@@ -1,3 +1,4 @@
+/** Chuyển trạng thái kích hoạt thành nội dung và thành phần hiển thị Compose. */
 package vn.emukey.licensedemo
 
 import androidx.compose.foundation.BorderStroke
@@ -33,6 +34,7 @@ enum class StatusTone {
     NEUTRAL,
 }
 
+/** Ánh xạ trạng thái bản quyền sang nhóm màu nhất quán. */
 fun ActivationStatus.tone(): StatusTone = when (this) {
     ActivationStatus.ACTIVE -> StatusTone.SUCCESS
     ActivationStatus.DEVICE_REMOVED,
@@ -56,6 +58,7 @@ internal data class StatusColors(
     val border: Color,
 )
 
+/** Cung cấp bảng màu tương ứng với nhóm trạng thái. */
 internal fun StatusTone.colors(): StatusColors = when (this) {
     StatusTone.SUCCESS -> StatusColors(
         text = Color(0xFF166534),
@@ -89,6 +92,7 @@ internal val CardBorderColor = Color(0xFFE5E7EB)
 internal val SecondaryTextColor = Color(0xFF4B5563)
 internal val MutedTextColor = Color(0xFF6B7280)
 
+/** Hiển thị nhãn trạng thái bản quyền ở dạng gọn. */
 @Composable
 internal fun StatusChip(
     status: ActivationStatus,
@@ -124,12 +128,14 @@ internal fun StatusChip(
     }
 }
 
+/** Chọn tiêu đề chi tiết theo trạng thái kích hoạt. */
 internal fun ActivationStatus.detailHeadline(): String = when (this) {
     ActivationStatus.INVALID -> "Không hợp lệ"
     ActivationStatus.NOT_READY -> "Chưa sẵn sàng"
     else -> message
 }
 
+/** Chọn lời giải thích phù hợp với kết quả kiểm tra bản quyền. */
 internal fun statusExplanation(
     status: ActivationStatus,
     devicePlanName: String,
@@ -155,6 +161,7 @@ internal fun statusExplanation(
     ActivationStatus.NOT_READY -> status.message
 }
 
+/** Trình bày trạng thái chính và số liệu bản quyền của thiết bị. */
 @Composable
 internal fun StatusHeroCard(
     status: ActivationStatus,

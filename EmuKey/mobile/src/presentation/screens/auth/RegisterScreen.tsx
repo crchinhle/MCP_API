@@ -1,3 +1,7 @@
+/**
+ * Màn hình đăng ký tài khoản trong tầng presentation: thu thập thông tin khách hàng,
+ * kiểm tra hợp lệ đầu vào và chuyển sang màn hình xác minh email sau khi tạo tài khoản.
+ */
 import { useState } from 'react';
 import { Platform, Pressable, StyleSheet, View } from 'react-native';
 
@@ -25,6 +29,10 @@ export interface RegisterScreenProps {
   readonly onRegistered: (email: string) => void;
 }
 
+/**
+ * Render biểu mẫu đăng ký khách hàng (cá nhân, học sinh/sinh viên, doanh nghiệp),
+ * gọi API `register` và kích hoạt `onRegistered` với email đã chuẩn hóa khi thành công.
+ */
 export function RegisterScreen({ onBack, onRegistered }: RegisterScreenProps) {
   const [displayName, setDisplayName] = useState('');
   const [customerType, setCustomerType] =
@@ -81,6 +89,7 @@ export function RegisterScreen({ onBack, onRegistered }: RegisterScreenProps) {
       });
       onRegistered(email.trim());
     } catch (cause) {
+      // Tách riêng lỗi giới hạn tần suất (429) và giữ thông báo chung cho các lỗi còn lại.
       if (cause instanceof MobileApiError && cause.status === 429) {
         setError('Bạn gửi yêu cầu quá nhiều lần. Vui lòng thử lại sau.');
       } else {

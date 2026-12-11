@@ -1,9 +1,11 @@
+// Điều phối và lưu câu trả lời AI trong hội thoại của khách hàng.
 import { createHash } from 'node:crypto';
 import { ConflictException, ServiceUnavailableException } from '@nestjs/common';
 
 import type { AiGatewayPort, GroundingSource, CitationDetail } from './application/ports/ai-gateway.port.js';
 import type { AiAdvisorService, AdvisorAnswer, AiTurn } from './application/ai-advisor.service.js';
 
+/** Điều phối và lưu câu trả lời AI trong hội thoại của khách hàng. */
 export interface KnowledgeSearchPort {
   context?(input: { conversationId: string; customerUserId: string }): Promise<{ history: AiTurn[]; productIds?: string[]; planIds?: string[] }>;
   findAnswer?(conversationId: string, clientMessageId: string): Promise<({ content: string; sources?: string[]; grounded?: boolean; citationDetails?: CitationDetail[]; aiMetadata?: Partial<AdvisorAnswer> }) | undefined>;
@@ -12,6 +14,7 @@ export interface KnowledgeSearchPort {
   appendAiMessage(input: { clientMessageId: string; conversationId: string; content: string; citedSourceIds: string[]; grounded: boolean; citationDetails?:CitationDetail[]; aiMetadata?: Partial<AdvisorAnswer> }): Promise<{ content: string; sources?: string[]; grounded?: boolean;citationDetails?:CitationDetail[]; aiMetadata?: Partial<AdvisorAnswer> }>;
 }
 
+/** Điều phối và lưu câu trả lời AI trong hội thoại của khách hàng. */
 export class AiAssistanceService {
   constructor(
     private readonly gateway: AiGatewayPort,
@@ -19,6 +22,7 @@ export class AiAssistanceService {
     private readonly advisor?: AiAdvisorService,
   ) {}
 
+  /** Lưu câu hỏi và điều phối trả lời AI trong ngữ cảnh hội thoại. */
   async answer(input: { conversationId: string; customerUserId: string; question: string; clientMessageId: string }) {
     await this.knowledge.appendCustomerMessage({
       clientMessageId: input.clientMessageId,

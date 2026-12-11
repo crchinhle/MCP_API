@@ -1,3 +1,4 @@
+// Cung cấp báo cáo theo khoảng ngày cho nhà cung cấp và quản trị viên.
 import { applyDecorators, Controller, Get, Query, UseGuards } from '@nestjs/common';
 import {
   ApiBadRequestResponse, ApiBearerAuth, ApiForbiddenResponse, ApiOkResponse, ApiQuery, ApiTags,
@@ -18,6 +19,7 @@ function ApiStatisticsRange() {
   );
 }
 
+/** Cung cấp báo cáo theo khoảng ngày cho nhà cung cấp và quản trị viên. */
 @Controller()
 @UseGuards(AuthGuard, RolesGuard)
 @ApiBearerAuth()
@@ -25,6 +27,7 @@ function ApiStatisticsRange() {
 export class StatisticsController {
   constructor(private readonly service: StatisticsService) {}
 
+  /** Lấy báo cáo bán hàng giới hạn theo nhà cung cấp và khoảng ngày. */
   @Get('provider/statistics')
   @Roles('PROVIDER_ADMIN')
   @ApiTags('provider')
@@ -38,6 +41,7 @@ export class StatisticsController {
     return this.service.provider(actor.sub, from, to);
   }
 
+  /** Lấy báo cáo toàn hệ thống trong khoảng ngày được yêu cầu. */
   @Get('admin/statistics')
   @Roles('SYSTEM_ADMIN')
   @ApiTags('admin')

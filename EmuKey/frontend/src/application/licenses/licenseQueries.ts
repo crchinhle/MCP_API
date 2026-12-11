@@ -1,3 +1,7 @@
+/**
+ * Tầng application (module licenses): các helper trạng thái bàn giao/nhãn hiển thị,
+ * hàm ánh xạ lỗi và React Query hook cho vòng đời bản quyền, thiết bị, mã kích hoạt và entitlement.
+ */
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import type {
@@ -19,6 +23,10 @@ import type {
 } from '../../infrastructure/api/generated';
 import { requestJson, useAuth, type ApiRequestError } from '../auth/authContext';
 
+/**
+ * Kiểm tra bản quyền đã sẵn sàng để khách hàng sử dụng hay chưa: nếu là chế độ `PROVIDER_HANDOFF`,
+ * phải đồng thời đạt trạng thái `DELIVERED`, `ACTIVE`, `TRUSTED`, đã xác nhận blockchain và chưa hết hạn.
+ */
 export function providerLicenseReady(license: LicenseProjectionDto): boolean {
   return license.fulfillmentMode!=='PROVIDER_HANDOFF' || (license.providerDeliveryStatus==='DELIVERED' &&
     license.status==='ACTIVE' && license.activationKeyTrustStatus==='TRUSTED' && ['CONFIRMED','CHAIN_CONFIRMED'].includes(license.finality) && Date.parse(license.expiresAt)>Date.now());
@@ -54,6 +62,10 @@ export function providerHandoffStatus(license: LicenseProjectionDto): {
   return { stage: 'delivered', label: 'Nhà cung cấp đã nhận bản quyền', description: 'Bản quyền đã được bàn giao. Bạn có thể nhận mã một lần và lưu an toàn để dùng trong sản phẩm của nhà cung cấp.', tone: 'success' };
 }
 
+/**
+ * Giải mã `actionToken` từ liên kết xác minh email; đặt `staleTime: Infinity` và `gcTime: 0`
+ * vì token dùng một lần, không tự retry hay giữ cache sau khi rời màn hình.
+ */
 export function useResolveLicensingAction(token: string) {
   return useQuery({
     queryKey: ['licenses', 'action-resolution', token],
@@ -67,6 +79,7 @@ export function useResolveLicensingAction(token: string) {
   });
 }
 
+/** Phân loại lỗi xác minh bản quyền công khai sang thông báo tiếng Việt và cờ `retryable`. */
 export function publicVerificationError(error: unknown): { message: string; retryable: boolean } {
   if (error && typeof error === 'object' && 'status' in error) {
     const status = Number((error as ApiRequestError).status);
@@ -78,10 +91,12 @@ export function publicVerificationError(error: unknown): { message: string; retr
   return { message: 'Không thể xác minh lúc này. Vui lòng kiểm tra kết nối và thử lại.', retryable: true };
 }
 
+/** Trả về chuỗi thông báo lỗi ngắn gọn cho màn hình xác minh bản quyền công khai. */
 export function publicVerificationErrorLabel(error: unknown): string {
   return publicVerificationError(error).message;
 }
 
+/** Chuyển đổi lỗi API khi nhận mã kích hoạt (404/409/403/429 hoặc mã lỗi giao key) sang thông báo tiếng Việt. */
 export function activationKeyErrorLabel(error: unknown): string {
   if (error && typeof error === 'object' && 'status' in error) {
     const status = Number((error as ApiRequestError).status);
@@ -94,6 +109,7 @@ export function activationKeyErrorLabel(error: unknown): string {
   return 'Không thể nhận mã bản quyền lúc này. Vui lòng thử lại khi bản quyền vẫn đang sẵn sàng.';
 }
 
+/** Ánh xạ trạng thái bản quyền sang nhãn hiển thị tiếng Việt cho giao diện khách hàng. */
 export function licenseStatusLabel(status: string): string {
   const labels: Record<string, string> = {
     ACTIVE: 'Hoạt động',
@@ -105,10 +121,12 @@ export function licenseStatusLabel(status: string): string {
   return labels[status] ?? status;
 }
 
+/** Ánh xạ trạng thái thiết bị kích hoạt sang nhãn tiếng Việt. */
 export function deviceStatusLabel(status: string): string {
   return status === 'ACTIVE' ? 'Đang sử dụng' : status === 'REVOKED' ? 'Đã thu hồi' : status;
 }
 
+/** Ánh xạ trạng thái finality trên blockchain sang mô tả tiếng Việt cho khách hàng. */
 export function finalityLabel(finality: string | null | undefined): string {
   switch (finality) {
     case 'CHAIN_CONFIRMED': return 'Đã xác nhận trên blockchain';
@@ -139,6 +157,7 @@ export const providerFinalityLabels: Record<string, string> = {
   UNTRUSTED_REORG: 'Cần kiểm tra độ tin cậy',
 };
 
+/** Ánh xạ trạng thái finality sang nhãn riêng dành cho góc nhìn nhà cung cấp. */
 export function providerFinalityLabel(finality: string): string {
   return providerFinalityLabels[finality] ?? 'Chưa có thông tin xác nhận';
 }
@@ -148,6 +167,7 @@ export const providerActionLabels: Record<ProviderLifecycleAction, string> = {
   SUSPEND_LICENSE: 'Tạm ngưng', RESUME_LICENSE: 'Khôi phục', REVOKE_LICENSE: 'Thu hồi',
 };
 
+/** Xác định các thao tác vòng đời hợp lệ (tạm ngưng, khôi phục, thu hồi) theo trạng thái và hạn dùng hiện tại. */
 export function providerLicenseActions(license: LicenseProjectionDto): ProviderLifecycleAction[] {
   // Mirrors createLifecycleCommand; the server still enforces ownership/state.
   if (license.status === 'ACTIVE') {
@@ -156,10 +176,15 @@ export function providerLicenseActions(license: LicenseProjectionDto): ProviderL
   return license.status === 'SUSPENDED' ? ['RESUME_LICENSE', 'REVOKE_LICENSE'] : [];
 }
 
+/** Định dạng chuỗi ngày ISO sang `dd/mm/yyyy` theo locale `vi-VN`, có fallback khi dữ liệu không hợp lệ. */
 export function providerLicenseDate(value: string): string {
   return Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric' }) : 'Chưa có thông tin';
 }
 
+/**
+ * Lấy danh sách bản quyền của người dùng hiện tại; tự động polling mỗi 5 giây
+ * nếu còn ít nhất một bản quyền `PROVIDER_HANDOFF` đang chờ bàn giao.
+ */
 export function useLicenses() {
   return useQuery({
     queryKey: ['licenses'],
@@ -168,6 +193,10 @@ export function useLicenses() {
   });
 }
 
+/**
+ * Lấy chi tiết một bản quyền theo `licenseId`; tận dụng `initialData` từ cache danh sách `['licenses']`
+ * để hiển thị tức thì và tự polling mỗi 5 giây khi bàn giao cho nhà cung cấp chưa hoàn tất.
+ */
 export function useLicense(licenseId: string | undefined) {
   const queryClient = useQueryClient();
   return useQuery({
@@ -195,6 +224,11 @@ export function useLicense(licenseId: string | undefined) {
   });
 }
 
+/**
+ * Theo dõi (polling mỗi 2 giây) bản quyền gắn với một đơn hàng sau khi thanh toán hoặc gia hạn;
+ * chỉ dừng polling khi bản quyền đạt `ACTIVE` + `TRUSTED` + sẵn sàng bàn giao (và đạt `requiredExpiresAt` nếu là gia hạn)
+ * hoặc rơi vào trạng thái kết thúc (`SUSPENDED`/`EXPIRED`/`REVOKED`).
+ */
 export function useOrderLicense(
   orderId: string,
   enabled: boolean,
@@ -231,6 +265,7 @@ export function useOrderLicense(
   });
 }
 
+/** Lấy danh sách bản quyền thuộc phạm vi quản lý của nhà cung cấp; tự polling 5 giây khi còn bàn giao đang xử lý. */
 export function useProviderLicenses() {
   return useQuery({
     queryKey: ['licenses', 'provider'],
@@ -239,6 +274,10 @@ export function useProviderLicenses() {
   });
 }
 
+/**
+ * Lấy tổng hợp trạng thái kích hoạt từ hệ thống nhà cung cấp cho các bản quyền đã bàn giao key,
+ * chia lô tối đa 100 `licenseIds` mỗi request và tự polling mỗi 15 giây.
+ */
 export function useProviderActivationSummary(licenses: LicenseProjectionDto[]) {
   const { user } = useAuth();
   const keys = licenses.filter(license => license.fulfillmentMode === 'PROVIDER_HANDOFF'
@@ -263,6 +302,10 @@ export function useProviderActivationSummary(licenses: LicenseProjectionDto[]) {
   });
 }
 
+/**
+ * Lấy chi tiết thiết bị đã kích hoạt trên hệ thống nhà cung cấp cho một bản quyền cụ thể
+ * (hỗ trợ cả góc nhìn `provider` và `customer`), polling mỗi 10 giây và khớp đúng `keyVersion`.
+ */
 export function useProviderActivationDetail(
   license: LicenseProjectionDto | undefined,
   scope: 'provider' | 'customer' = 'provider',
@@ -284,6 +327,10 @@ export function useProviderActivationDetail(
   });
 }
 
+/**
+ * Gỡ một thiết bị đã kích hoạt trên hệ thống nhà cung cấp và `invalidateQueries`
+ * nhóm `['provider-activation', user?.id]` để cập nhật lại danh sách thiết bị.
+ */
 export function useRemoveProviderDevice(scope: 'provider' | 'customer' = 'provider') {
   const { user } = useAuth();
   const client = useQueryClient();
@@ -320,6 +367,7 @@ export interface LicenseLifecycleHistoryItem {
   transactionHash: string | null;
 }
 
+/** Lấy lịch sử các lệnh thay đổi vòng đời (tạm ngưng/khôi phục/thu hồi) của một bản quyền. */
 export function useLicenseLifecycleHistory(licenseId: string | undefined) {
   return useQuery({
     enabled: Boolean(licenseId),
@@ -331,6 +379,10 @@ export function useLicenseLifecycleHistory(licenseId: string | undefined) {
   });
 }
 
+/**
+ * Gửi lệnh thay đổi vòng đời bản quyền (tạm ngưng/khôi phục/thu hồi) từ phía nhà cung cấp
+ * và làm mới cache danh sách bản quyền nhà cung cấp + lịch sử vòng đời.
+ */
 export function useLicenseLifecycle() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -358,6 +410,7 @@ export function useLicenseLifecycle() {
   });
 }
 
+/** Yêu cầu backend gửi email xác minh hành động nhạy cảm (xoay key, thu hồi thiết bị, khôi phục key). */
 export function useRequestLicensingActionVerification() {
   return useMutation({
     mutationFn: ({ licenseId, action, deviceId }: { licenseId: string; action: 'ROTATE_KEY' | 'REVOKE_DEVICE' | 'REMOTE_REVOKE_DEVICE' | 'KEY_RECOVERY'; deviceId?: string }) =>
@@ -368,6 +421,10 @@ export function useRequestLicensingActionVerification() {
   });
 }
 
+/**
+ * Polling trạng thái lệnh on-chain (Phase 6) mỗi 2 giây cho tới khi đạt trạng thái kết thúc
+ * (`CONFIRMED`, `DEAD_LETTER`, `ABANDONED` hoặc `SUPERSEDED`).
+ */
 export function usePhase6Command(commandId: string | undefined) {
   return useQuery({
     enabled: Boolean(commandId),
@@ -377,6 +434,10 @@ export function usePhase6Command(commandId: string | undefined) {
   });
 }
 
+/**
+ * Nhận mã kích hoạt một lần (one-time delivery): lưu `deliveryId` theo `keyVersion` vào `sessionStorage`
+ * để đảm bảo idempotent nếu người dùng thử lại cùng phiên, và tắt `retry` tự động.
+ */
 export function useRetrieveActivationKey() {
   const { user } = useAuth();
   return useMutation({
@@ -398,6 +459,10 @@ export function useRetrieveActivationKey() {
   });
 }
 
+/**
+ * Xác nhận khách hàng đã lưu mã kích hoạt bằng biên nhận (`deliveryId`, `keyVersion`) trong `sessionStorage`,
+ * sau đó `invalidateQueries` nhóm `['licenses']` để cập nhật cờ sẵn sàng nhận mã.
+ */
 export function useAcknowledgeActivationKey() {
   const { user } = useAuth();
   const queryClient = useQueryClient();
@@ -409,6 +474,7 @@ export function useAcknowledgeActivationKey() {
   }, onSuccess: () => queryClient.invalidateQueries({ queryKey: ['licenses'] }) });
 }
 
+/** Xác minh công khai tính hợp lệ của bản quyền thông qua `publicId`. */
 export function usePublicLicenseVerification() {
   return useMutation({
     mutationFn: (publicId: string) =>
@@ -418,6 +484,7 @@ export function usePublicLicenseVerification() {
   });
 }
 
+/** Yêu cầu challenge mật mã từ server trước khi kích hoạt thiết bị. */
 export function useActivationChallenge() {
   return useMutation({
     mutationFn: (input: ActivationChallengeDto) =>
@@ -428,6 +495,7 @@ export function useActivationChallenge() {
   });
 }
 
+/** Lấy danh sách thiết bị đã kích hoạt thuộc một bản quyền. */
 export function useLicenseDevices(licenseId: string | undefined) {
   return useQuery({
     enabled: Boolean(licenseId),
@@ -436,6 +504,7 @@ export function useLicenseDevices(licenseId: string | undefined) {
   });
 }
 
+/** Truy vấn song song danh sách thiết bị cho nhiều `licenseIds` cùng lúc bằng `useQueries`. */
 export function useAllLicenseDevices(licenseIds: readonly string[]) {
   return useQueries({
     queries: licenseIds.map((licenseId) => ({
@@ -446,6 +515,7 @@ export function useAllLicenseDevices(licenseIds: readonly string[]) {
   });
 }
 
+/** Kích hoạt một thiết bị mới cho bản quyền bằng bằng chứng challenge đã ký. */
 export function useActivateDevice() {
   return useMutation({
     mutationFn: (input: ActivateDeviceDto) =>
@@ -456,6 +526,7 @@ export function useActivateDevice() {
   });
 }
 
+/** Thu hồi một thiết bị đang kích hoạt và làm mới cache danh sách thiết bị của bản quyền đó. */
 export function useRevokeDevice() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -470,6 +541,7 @@ export function useRevokeDevice() {
   });
 }
 
+/** Thu hồi thiết bị từ xa (yêu cầu `actionToken` xác minh email và mật khẩu hiện tại) rồi làm mới cache thiết bị. */
 export function useRemoteRevokeDevice() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -484,6 +556,7 @@ export function useRemoteRevokeDevice() {
   });
 }
 
+/** Gửi lệnh xoay (rotate) mã kích hoạt mới cho bản quyền, trả về lệnh on-chain cần theo dõi. */
 export function useRotateActivationKey() {
   return useMutation({
     mutationFn: ({ licenseId, input }: { licenseId: string; input: RotateActivationKeyDto }) =>
@@ -494,6 +567,7 @@ export function useRotateActivationKey() {
   });
 }
 
+/** Gửi lệnh khôi phục mã kích hoạt khi người dùng mất key (kèm `actionToken` và mật khẩu hiện tại). */
 export function useRecoverActivationKey() {
   return useMutation({
     mutationFn: ({ licenseId, input }: { licenseId: string; input: { actionToken: string; currentPassword: string } }) =>
@@ -504,6 +578,7 @@ export function useRecoverActivationKey() {
   });
 }
 
+/** Cấp phát token entitlement mới cho thiết bị đã kích hoạt sau khi xác thực proof. */
 export function useIssueEntitlement() {
   return useMutation({
     mutationFn: ({ licenseId, deviceId, challenge, proof }: { licenseId: string; deviceId: string; challenge: string; proof: string }) =>
@@ -514,6 +589,7 @@ export function useIssueEntitlement() {
   });
 }
 
+/** Gia hạn token entitlement hiện có cho thiết bị. */
 export function useRefreshEntitlement() {
   return useMutation({
     mutationFn: ({ licenseId, deviceId, challenge, proof }: { licenseId: string; deviceId: string; challenge: string; proof: string }) =>
@@ -524,6 +600,7 @@ export function useRefreshEntitlement() {
   });
 }
 
+/** Xác minh tính hợp lệ của một chuỗi token entitlement. */
 export function useVerifyEntitlement() {
   return useMutation({
     mutationFn: (token: string) =>

@@ -1,3 +1,4 @@
+// Điều phối quản lý và tra cứu kho tri thức hỗ trợ.
 import {
   BadRequestException,
   ConflictException,
@@ -10,6 +11,7 @@ import type { Pagination } from '../../platform/http/cursor-pagination.js';
 import type { AuthPrincipal } from '../identity-access/identity.types.js';
 import type { PublicKnowledgeQueryDto } from './knowledge.dto.js';
 
+/** Điều phối quản lý và tra cứu kho tri thức hỗ trợ. */
 export class KnowledgeService {
   constructor(
     private readonly repository: {
@@ -40,11 +42,13 @@ export class KnowledgeService {
     },
   ) {}
 
+  /** Trả khả năng và giới hạn xử lý tài liệu của kho tri thức. */
   capabilities(actor: AuthPrincipal) {
     this.requireProvider(actor);
     return this.repository.capabilities();
   }
 
+  /** Đọc nội dung đoạn trích trong phạm vi tài liệu được phép truy cập. */
   async chunk(actor: AuthPrincipal, documentId: string, chunkId: string) {
     this.requireReader(actor);
     try {
@@ -56,6 +60,7 @@ export class KnowledgeService {
     }
   }
 
+  /** Chuyển tệp và thông tin tài liệu vào luồng nhập kho tri thức. */
   async create(actor: AuthPrincipal, input: Parameters<KnowledgeService['repository']['create']>[1]) {
     this.requireProvider(actor);
     try {
@@ -90,16 +95,19 @@ export class KnowledgeService {
     }
   }
 
+  /** Liệt kê tài liệu theo phạm vi quản lý của người gọi. */
   list(actor: AuthPrincipal) {
     this.requireReader(actor);
     return this.repository.list(actor);
   }
 
+  /** Trả một trang dữ liệu trong phạm vi truy cập của tác nhân. */
   listPage(actor: AuthPrincipal, pagination: Pagination) {
     this.requireReader(actor);
     return this.repository.listPage(actor, pagination);
   }
 
+  /** Công bố phiên bản tài liệu để đưa vào luồng tra cứu. */
   async publish(actor: AuthPrincipal, id: string, expectedCurrentVersion?: number) {
     if (actor.role !== 'SYSTEM_ADMIN') throw new ForbiddenException();
     try {
@@ -118,6 +126,7 @@ export class KnowledgeService {
     }
   }
 
+  /** Đọc thông tin tài liệu trong phạm vi người gọi được phép xem. */
   async detail(actor: AuthPrincipal, id: string) {
     this.requireReader(actor);
     try {
@@ -130,16 +139,19 @@ export class KnowledgeService {
     }
   }
 
+  /** Tra các đoạn tri thức liên quan trong phạm vi truy cập. */
   search(actor: AuthPrincipal, question: string) {
     if (!['CUSTOMER', 'PROVIDER_ADMIN', 'SYSTEM_ADMIN'].includes(actor.role)) throw new ForbiddenException();
     return this.repository.search(actor, question);
   }
 
   // PUBLIC READ METHODS
+  /** Trả danh sách dữ liệu đã công bố cho người dùng công khai. */
   listPublic(query: PublicKnowledgeQueryDto) {
     return this.repository.listPublic(query);
   }
 
+  /** Tìm chi tiết tài liệu được phép hiển thị công khai. */
   async detailPublic(id: string) {
     try {
       return await this.repository.detailPublic(id);

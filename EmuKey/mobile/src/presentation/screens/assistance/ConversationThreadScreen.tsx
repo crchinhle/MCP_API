@@ -1,3 +1,7 @@
+/**
+ * Màn hình chi tiết hội thoại trong tầng presentation: hiển thị luồng tin nhắn với
+ * trợ lý AI hoặc nhân viên hỗ trợ, hỗ trợ tải tin cũ, chuyển nhân viên và đóng hội thoại.
+ */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { FlatList, Pressable, StyleSheet, View } from 'react-native';
 
@@ -28,6 +32,10 @@ export interface ConversationThreadScreenProps {
   readonly onCreateFollowUp: () => void;
 }
 
+/**
+ * Render luồng hội thoại theo `conversationId`, đồng bộ trạng thái đọc/cuộn,
+ * điều phối gửi tin nhắn hoặc hỏi AI và xác nhận đóng khi vấn đề đã được giải quyết.
+ */
 export function ConversationThreadScreen({
   conversationId,
   onBack,
@@ -68,6 +76,7 @@ export function ConversationThreadScreen({
   const lastMessageId = messages.length > 0 ? messages[messages.length - 1]?.id ?? null : null;
 
   useEffect(() => {
+    // Kiểm tra lastMessageId đổi để phân biệt tin mới thêm ở cuối với tin cũ vừa nạp ở đầu danh sách.
     if (
       messages.length > prevCountRef.current &&
       lastMessageId !== prevLastIdRef.current &&
@@ -82,6 +91,7 @@ export function ConversationThreadScreen({
 
   const isClosed = conversation?.status === 'CLOSED';
   const isAiActive = conversation?.status === 'AI_ACTIVE';
+  // Giới hạn độ dài tin nhắn khác nhau theo chế độ: AI chấp nhận tối đa 4.000 ký tự, nhân viên hỗ trợ 8.000 ký tự.
   const maxLength = isAiActive ? 4000 : 8000;
 
   const handleRequestSupport = useCallback(() => {
@@ -186,6 +196,7 @@ export function ConversationThreadScreen({
                       label={loadingOlder ? 'Đang tải tin cũ hơn...' : 'Tải tin cũ hơn'}
                       loading={loadingOlder}
                       onPress={() => {
+                        // Tắt cờ nearBottom để onContentSizeChange không tự cuộn xuống cuối khi chèn tin cũ.
                         nearBottomRef.current = false;
                         void loadOlderMessages();
                       }}

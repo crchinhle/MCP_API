@@ -1,3 +1,4 @@
+// Domain component thẻ tóm tắt bản quyền (license) trong danh sách thuộc tầng presentation.
 import { memo } from 'react';
 import { StyleSheet, View } from 'react-native';
 
@@ -20,7 +21,12 @@ export interface LicenseCardProps {
   readonly onOpen: (licenseId: string) => void;
 }
 
+/**
+ * Hiển thị thông tin sản phẩm, gói, trạng thái bản quyền, hạn dùng và phạm vi thiết bị;
+ * bọc `memo` để giảm re-render khi cuộn danh sách dài.
+ */
 export const LicenseCard = memo(function LicenseCard({ license, onOpen }: LicenseCardProps) {
+  // Ưu tiên trạng thái bàn giao từ nhà cung cấp (PROVIDER_HANDOFF) khi tồn tại thay vì trạng thái chung.
   const handoff = providerHandoffStatus(license);
   const badgeLabel = handoff ? handoff.label : licenseStatusLabel(license.status);
   const badgeTone = handoff ? handoff.tone : licenseStatusTone(license.status);

@@ -1,3 +1,4 @@
+// Lập lịch quét hàng đợi bàn giao provider trong tiến trình worker.
 import { InjectQueue } from '@nestjs/bullmq';
 import {
   Injectable,
@@ -9,6 +10,7 @@ import type { Queue } from 'bullmq';
 import { Redis } from 'ioredis';
 import { PROVIDER_DELIVERY_QUEUE } from './provider-delivery.processor.js';
 
+/** Đăng ký hoạt động định kỳ giúp worker lấy lại công việc đến hạn. */
 @Injectable()
 export class ProviderDeliveryScheduler
   implements OnModuleInit, OnModuleDestroy
@@ -23,6 +25,7 @@ export class ProviderDeliveryScheduler
     @InjectQueue(PROVIDER_DELIVERY_QUEUE) private readonly queue: Queue,
     private readonly redis: Redis,
   ) {}
+  /** Khởi tạo lịch quét khi worker sẵn sàng. */
   async onModuleInit() {
     this.redis.on('ready', this.restore);
     await this.register();
@@ -38,6 +41,7 @@ export class ProviderDeliveryScheduler
       },
     );
   }
+  /** Dừng hoạt động lập lịch khi module được hủy. */
   onModuleDestroy() {
     this.redis.off('ready', this.restore);
   }

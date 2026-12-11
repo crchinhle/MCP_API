@@ -1,3 +1,4 @@
+// Điều phối giao khóa, tra cứu kích hoạt và quản lý thiết bị qua hệ thống nhà cung cấp.
 import { randomUUID } from 'node:crypto';
 import {
   BadRequestException,
@@ -30,6 +31,7 @@ import {
 } from '../domain/provider-delivery-policy.js';
 
 /** Published application boundary used by commerce and blockchain in their transaction. */
+/** Kết hợp trạng thái license, cấu hình tích hợp và hàng đợi để giao khóa theo đúng phiên bản. */
 export class ProviderHandoffService {
   private readonly logger = new Logger(ProviderHandoffService.name);
   constructor(
@@ -42,6 +44,7 @@ export class ProviderHandoffService {
     readonly enabled = true,
   ) {}
 
+  /** Yêu cầu nhà cung cấp có tích hợp đủ điều kiện dùng cho checkout. */
   async requireReady(tx: PoolClient, providerId: string): Promise<void> {
     if (!this.enabled)
       throw new ConflictException({ code: 'PROVIDER_HANDOFF_DISABLED' });
@@ -49,6 +52,7 @@ export class ProviderHandoffService {
     await this.validateReadiness(integration, false);
   }
 
+  /** Kiểm tra kết nối và lấy phiên bản tích hợp trước transaction checkout. */
   async probeCheckout(providerId: string): Promise<number> {
     if (!this.enabled) throw new ConflictException({ code: 'PROVIDER_HANDOFF_DISABLED' });
     const integration = await this.integrations.find(providerId);
@@ -59,6 +63,7 @@ export class ProviderHandoffService {
     return integration.config_version;
   }
 
+  /** Đối chiếu phiên bản đã kiểm tra với cấu hình hiện tại dưới khóa. */
   async checkoutVersionIsCurrent(tx: PoolClient, providerId: string, version: number): Promise<boolean> {
     if (!this.enabled) throw new ConflictException({ code: 'PROVIDER_HANDOFF_DISABLED' });
     const { rows: [integration] } = await tx.query<Pick<ProviderIntegrationRow, 'status' | 'config_version' | 'verified_config_version'>>(
@@ -87,6 +92,7 @@ export class ProviderHandoffService {
     }
   }
 
+  /** Nhận diện license cần dùng luồng bàn giao của nhà cung cấp. */
   async isProviderManaged(licenseId: string): Promise<boolean> {
     return (await this.deliveries.mode(licenseId)) === 'PROVIDER_HANDOFF';
   }
@@ -97,16 +103,19 @@ export class ProviderHandoffService {
     return license.provider_user_id;
   }
 
+  /** Đọc chi tiết kích hoạt cho khách hàng từ tích hợp phù hợp. */
   async customerActivationDetail(customerId: string, licenseId: string) {
     const providerId = await this.providerForCustomerDeviceManagement(customerId, licenseId);
     return this.activationStatus(providerId, [licenseId], true);
   }
 
+  /** Gỡ thiết bị do nhà cung cấp quản lý sau khi kiểm tra quyền khách hàng. */
   async removeCustomerDevice(customerId: string, licenseId: string, keyVersion: number, deviceId: string) {
     const providerId = await this.providerForCustomerDeviceManagement(customerId, licenseId);
     return this.removeProviderDevice(providerId, licenseId, keyVersion, deviceId);
   }
 
+  /** Đọc trạng thái kích hoạt và thiết bị cho người có quyền quản lý. */
   async activationStatus(providerId: string, licenseIds: string[], includeDevices = false) {
     const keys = await this.deliveries.managedKeys(providerId, licenseIds);
     const items: ProviderKeyActivation[] = keys.map(key => ({
@@ -149,6 +158,7 @@ export class ProviderHandoffService {
     }
   }
 
+  /** Yêu cầu hệ thống đích gỡ thiết bị sau khi xác minh phạm vi license. */
   async removeProviderDevice(providerId: string, licenseId: string, keyVersion: number, deviceId: string) {
     const [key] = await this.deliveries.managedKeys(providerId, [licenseId]);
     if (!key || key.keyVersion !== keyVersion) throw new NotFoundException();
@@ -165,6 +175,7 @@ export class ProviderHandoffService {
     }
   }
 
+  /** Phân trang lần giao khóa trong phạm vi được phép. */
   async listDeliveries(actor: AuthPrincipal, status?: string, offset = 0, page?: Pagination) {
     if (
       !['PROVIDER_ADMIN', 'SYSTEM_ADMIN', 'SUPPORT_STAFF'].includes(actor.role)
@@ -175,6 +186,7 @@ export class ProviderHandoffService {
     return { items: await this.deliveries.list(providerId, status, offset), nextCursor: null };
   }
 
+  /** Kiểm tra quyền và điều kiện để đưa lần giao trở lại hàng đợi. */
   async retryDelivery(actor: AuthPrincipal, id: string, reason: string) {
     if (!['PROVIDER_ADMIN', 'SYSTEM_ADMIN'].includes(actor.role))
       throw new ForbiddenException();
@@ -197,6 +209,7 @@ export class ProviderHandoffService {
     return { queued: true };
   }
 
+  /** Kiểm tra lệnh đã có khóa lưu bền vững để dùng khi xử lý lại. */
   async hasDurableCommandKey(command: {
     commandId: string;
     licenseId: string;
@@ -225,6 +238,7 @@ export class ProviderHandoffService {
     return true;
   }
 
+  /** Mã hóa và lưu khóa gắn với lệnh bằng kết nối transaction của caller. */
   async persistKey(
     tx: PoolClient,
     input: {
@@ -253,6 +267,7 @@ export class ProviderHandoffService {
     );
   }
 
+  /** Tạo snapshot giao khóa dựa trên trạng thái license và cấu hình tích hợp. */
   async publish(tx: PoolClient, licenseId: string, eventType: string) {
     const row = await this.deliveries.snapshotBasis(tx, licenseId);
     if (!row) return;
@@ -307,11 +322,13 @@ export class ProviderHandoffService {
     );
   }
 
+  /** Chặn sử dụng một số luồng EmuKey khi license được nhà cung cấp quản lý. */
   async rejectProductUse(licenseId: string) {
     if ((await this.deliveries.mode(licenseId)) === 'PROVIDER_HANDOFF')
       throw new GoneException({ code: 'LICENSE_USE_MANAGED_BY_PROVIDER' });
   }
 
+  /** Trả thông tin bàn giao khả dụng cho khách hàng. */
   async customerInfo(customerId: string, licenseId: string) {
     const row = await this.deliveries.customerBasis(customerId, licenseId);
     if (!row || row.fulfillment_mode !== 'PROVIDER_HANDOFF') return null;
@@ -340,6 +357,7 @@ export class ProviderHandoffService {
     };
   }
 
+  /** Đọc khóa khi dữ liệu bàn giao hiện tại đáp ứng điều kiện công bố. */
   async readCustomerKey(customerId: string, licenseId: string) {
     const info = await this.customerInfo(customerId, licenseId);
     if (!info?.keyAvailable)
@@ -363,6 +381,7 @@ export class ProviderHandoffService {
     };
   }
 
+  /** Nhận một lần giao, theo dõi biên nhận và quyết định retry nếu gửi thất bại. */
   async runOne(): Promise<boolean> {
     const row = await this.deliveries.claim();
     if (!row) return false;
@@ -371,6 +390,7 @@ export class ProviderHandoffService {
       const integration = await this.integrations.find(row.provider_user_id);
       if (!integration || integration.config_version !== row.config_version || integration.status !== 'ENABLED')
         throw new ProviderTransportError('PROVIDER_CONFIG_CHANGED');
+      // Đọc đúng phiên bản khóa của snapshot để worker không gửi khóa mới với revision cũ.
       const key = await this.deliveries.keyMaterial(
         row.license_id,
         row.key_version,
@@ -392,6 +412,7 @@ export class ProviderHandoffService {
         message,
         row.id,
       );
+      // So khớp biên nhận với thông điệp để phản hồi từ lần gửi khác không hoàn tất nhầm công việc.
       if (!validProviderReceipt(receipt, message))
         throw new ProviderTransportError('PROVIDER_RECEIPT_INVALID');
       const completed = await this.deliveries.complete(
@@ -428,6 +449,7 @@ export class ProviderHandoffService {
       });
     } catch (error) {
       const known = error instanceof ProviderTransportError;
+      // Chỉ retry lỗi vận chuyển được đánh dấu có thể phục hồi và tôn trọng thời gian chờ bên nhận.
       const delay =
         known && error.retryable ? deliveryRetryDelay(row.attempt_count) : null;
       const code = known ? error.code : 'PROVIDER_DELIVERY_INTERNAL_ERROR';

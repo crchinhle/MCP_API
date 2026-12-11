@@ -1,3 +1,4 @@
+// Domain component bong bóng tin nhắn cho hội thoại trợ lý AI và hỗ trợ khách hàng trong tầng presentation.
 import { memo } from 'react';
 import { StyleSheet, View } from 'react-native';
 
@@ -17,6 +18,10 @@ export interface MessageBubbleProps {
   readonly onRequestSupport?: () => void;
 }
 
+/**
+ * Khử trùng lặp các nguồn gợi ý sản phẩm/gói theo cặp `productId:planId`
+ * khi gộp danh sách `recommendations` và `catalogSources`.
+ */
 function uniqueCatalogSources(sources: readonly CatalogSourceDto[]): CatalogSourceDto[] {
   const seen = new Set<string>();
   const out: CatalogSourceDto[] = [];
@@ -30,6 +35,10 @@ function uniqueCatalogSources(sources: readonly CatalogSourceDto[]): CatalogSour
   return out;
 }
 
+/**
+ * Hiển thị tin nhắn theo vai trò người gửi (`CUSTOMER`, `AI`, `SYSTEM`, nhân viên hỗ trợ),
+ * kèm cảnh báo thiếu nguồn, trích dẫn tri thức, gợi ý gói và nút chuyển nhân viên khi cần.
+ */
 export const MessageBubble = memo(function MessageBubble({
   message,
   onOpenProduct,
@@ -55,6 +64,7 @@ export const MessageBubble = memo(function MessageBubble({
       ])
     : [];
 
+  // Chỉ mở nút chuyển nhân viên khi outcome của AI báo cần hỗ trợ trực tiếp hoặc thiếu nguồn/nhà cung cấp.
   const canEscalate =
     isAi &&
     message.outcome &&

@@ -1,3 +1,7 @@
+/**
+ * Màn hình tài khoản trong tầng presentation: hiển thị tóm tắt người dùng,
+ * điều hướng đến các mục quản lý bản quyền, hồ sơ, trợ giúp, bảo mật và đăng xuất.
+ */
 import { useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
@@ -30,6 +34,7 @@ interface MenuRowProps {
   readonly onPress: () => void;
 }
 
+/** Hiển thị một dòng điều hướng trong nhóm menu tài khoản với icon, tiêu đề và mô tả phụ. */
 function MenuRow({ icon, title, subtitle, onPress }: MenuRowProps) {
   return (
     <Pressable
@@ -55,6 +60,10 @@ function MenuRow({ icon, title, subtitle, onPress }: MenuRowProps) {
   );
 }
 
+/**
+ * Render trung tâm quản lý tài khoản khách hàng, cung cấp lối tắt đến các màn hình chức năng
+ * và xử lý xác nhận đăng xuất để xóa phiên hiện tại.
+ */
 export function AccountScreen({
   onOpenNotifications,
   onOpenLicenses,
@@ -73,6 +82,7 @@ export function AccountScreen({
     if (loggingOut) return;
     setLoggingOut(true);
     try {
+      // Bỏ qua lỗi mạng khi thu hồi phiên phía server để vẫn hoàn tất dọn trạng thái và đóng hộp thoại.
       await signOut().catch(() => undefined);
     } finally {
       setLoggingOut(false);

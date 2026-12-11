@@ -1,3 +1,4 @@
+// Lắp ghép API, dịch vụ và kho dữ liệu cho vòng đời license.
 import { Module } from '@nestjs/common';
 import { ProviderHandoffModule } from './provider-handoff.module.js';
 import { ProviderHandoffService } from './application/provider-handoff.service.js';
@@ -14,6 +15,7 @@ import { LicensingRepository } from './infrastructure/licensing.repository.js';
 import { LicenseProjectionReader } from '../blockchain/application/license-projection-reader.js';
 import { ACTIVATION_ENVELOPE, type ActivationEnvelopePort } from '../blockchain/application/ports/activation-envelope.port.js';
 
+/** Đăng ký các thành phần cấp quyền, quản lý thiết bị và thao tác license. */
 @Module({
   imports: [BlockchainModule, IdentityModule, ProviderHandoffModule],
   controllers: [LicensingController],

@@ -1,3 +1,4 @@
+// Điều phối các yêu cầu EVM RPC giữa endpoint chính và dự phòng.
 import { setTimeout as delay } from 'node:timers/promises';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { Logger } from '@nestjs/common';
@@ -84,6 +85,7 @@ function providerCode(reason: RpcFailure['reason']) {
     : isRetryable(reason) ? 'CHAIN_RPC_UNAVAILABLE' : undefined;
 }
 
+/** Mang phân loại lỗi của endpoint RPC cùng nguyên nhân gốc. */
 class ChainRpcProviderError extends Error {
   readonly code: ReturnType<typeof providerCode>;
 
@@ -94,6 +96,7 @@ class ChainRpcProviderError extends Error {
   }
 }
 
+/** Gắn ngữ cảnh thao tác vào lỗi RPC để caller chẩn đoán. */
 export class ChainRpcError extends Error {
   readonly code: ReturnType<typeof providerCode>;
   readonly quotaExceeded: boolean;
@@ -111,6 +114,7 @@ export class ChainRpcError extends Error {
   }
 }
 
+/** Tìm lỗi RPC đã phân loại trong chuỗi nguyên nhân. */
 export function findChainRpcError(error: unknown): ChainRpcError | undefined {
   const errors = errorChain(error);
   const rpc = errors.find((cause) => cause instanceof ChainRpcError);
@@ -122,11 +126,13 @@ export function findChainRpcError(error: unknown): ChainRpcError | undefined {
   return wrapped.code ? wrapped : undefined;
 }
 
+/** Tạo transport với ngân sách thời gian chung và điều kiện chuyển endpoint. */
 export function createViemRpcTransport(
   primaryUrl: string,
   fallbackUrl?: string,
   { attemptTimeoutMs = RPC_TIMEOUT_MS, requestBudgetMs = RPC_REQUEST_BUDGET_MS } = {},
 ): Transport {
+  // Tắt retry mặc định của transport để chính sách RPC tự quản lý ngân sách và số lần thử.
   const primary = http(primaryUrl, { retryCount: 0, timeout: attemptTimeoutMs });
   const standbyUrl = fallbackUrl === primaryUrl ? undefined : fallbackUrl;
 

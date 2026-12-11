@@ -1,3 +1,4 @@
+// Tạo thông tin VietQR, tiếp nhận webhook ngân hàng và hỗ trợ chạy sandbox SePay.
 import { execFile } from 'node:child_process';
 import { randomBytes, randomInt } from 'node:crypto';
 import { promisify } from 'node:util';
@@ -38,6 +39,7 @@ async function runSandboxCli(args: string[]): Promise<void> {
   await execute('sepay', args, { env, timeout: 15_000, windowsHide: true, maxBuffer: 32_768 });
 }
 
+/** Ánh xạ lượt thanh toán nội bộ sang thông tin chuyển khoản và sự kiện SePay. */
 export class SePayVietQrGateway {
   private readonly logger = new Logger(SePayVietQrGateway.name);
 
@@ -47,6 +49,7 @@ export class SePayVietQrGateway {
     private readonly run: (args: string[]) => Promise<void> = runSandboxCli,
   ) {}
 
+  /** Tạo tham chiếu chuyển khoản từ định danh lượt thanh toán. */
   reference() {
     if (this.options.environment === 'sandbox') {
       return `ET${randomInt(36 ** 8).toString(36).padStart(8, '0').toUpperCase()}`;
@@ -54,16 +57,19 @@ export class SePayVietQrGateway {
     return `EMU${randomBytes(8).toString('hex').toUpperCase()}`;
   }
 
+  /** Nhận diện cấu hình thanh toán thuộc adapter VietQR. */
   supports(reference: string) {
     return references[this.options.environment].test(reference);
   }
 
+  /** Kiểm tra lượt thanh toán có thể dùng với mô phỏng sandbox. */
   canSimulate(buyerId: string, amountVnd?: number) {
     return this.options.environment === 'sandbox' &&
       this.options.simulation?.buyerIds.includes(buyerId.toLowerCase()) === true &&
       (amountVnd === undefined || (amountVnd >= 1_000 && amountVnd <= 499_000_000));
   }
 
+  /** Tạo dữ liệu QR và hướng dẫn chuyển khoản cho lượt thanh toán. */
   createCheckout(input: CreateCheckoutInput, buyerId: string) {
     const mode = this.options.environment;
     const details = mode === 'production' ? this.livePaymentDetails(input) : {};
@@ -87,13 +93,16 @@ export class SePayVietQrGateway {
     return { imageUrl: url.href, bank: this.options.bank, accountNumber: this.options.accountNumber };
   }
 
+  /** Kiểm tra xác thực và chuẩn hóa thông báo chuyển khoản đến. */
   verifyIpn(input: PaymentIpnInput): VerifiedPaymentEvent {
+    // Xác thực API key của webhook trước khi đối chiếu thông tin chuyển khoản.
     if (!equalSecret(input.signature, `Apikey ${this.options.webhookKey}`)) {
       throw new Error('INVALID_PAYMENT_SIGNATURE');
     }
     const payload = record(input.payload);
     const { id, code, transferType, transferAmount, accountNumber, gateway, transactionDate, referenceCode } = payload;
     const expectedGateway = this.options.webhookGateway ?? this.options.bank;
+    // Chỉ nhận tiền vào đúng tài khoản, ngân hàng và mã checkout để tránh ghép nhầm chuyển khoản.
     if (transferType !== 'in' || accountNumber !== this.options.accountNumber ||
       typeof gateway !== 'string' || gateway.trim().toLowerCase() !== expectedGateway.toLowerCase() ||
       typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0 ||
@@ -103,6 +112,7 @@ export class SePayVietQrGateway {
     }
     return {
       protocolVersion: PAYMENT_IPN_PROTOCOL_VERSION,
+      // Thêm môi trường vào ID sự kiện để tránh trùng định danh giữa sandbox và giao dịch thật.
       eventId: `sepay-bank:${this.options.environment}:${id}`,
       providerReference: code.toUpperCase(),
       amountVnd: transferAmount,
@@ -113,6 +123,7 @@ export class SePayVietQrGateway {
     };
   }
 
+  /** Gọi CLI sandbox để mô phỏng giao dịch gắn với lượt thanh toán. */
   async simulate(input: CreateCheckoutInput, expiresAt: Date) {
     const settings = this.options.simulation;
     const remaining = Math.ceil((expiresAt.getTime() - Date.now()) / 1_000);

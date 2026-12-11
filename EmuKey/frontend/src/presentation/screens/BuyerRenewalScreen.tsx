@@ -1,3 +1,7 @@
+/**
+ * Màn hình gia hạn bản quyền của khách hàng (tầng presentation).
+ * Dẫn dắt người dùng qua 3 bước: xem thông tin gia hạn & áp mã khuyến mãi, chấp thuận điều khoản và chuyển sang thanh toán SePay.
+ */
 import { Alert, Button, Steps } from 'antd';
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
@@ -30,12 +34,18 @@ import {
 } from '../components/WorkspacePrimitives';
 import { formatDateTimeVi, formatDateVi } from '../formatters';
 
+/**
+ * Điều phối quy trình gia hạn cho `licenseId`: tải preview gia hạn, tự động nối lại đơn gia hạn chờ xử lý nếu có để tránh tạo đơn trùng,
+ * áp dụng mã khuyến mãi, xác nhận điều khoản và chuyển sang trang thanh toán SePay.
+ * Tác dụng phụ: gọi mutation tạo đơn gia hạn (`mutations.create`), chấp thuận điều khoản (`mutations.acceptServiceTerms`) và điều hướng bằng `navigate`.
+ */
 export function BuyerRenewalScreen() {
   const { licenseId = '' } = useParams();
   const navigate = useNavigate();
   const preview = useRenewalPreview(licenseId);
   const mutations = useOrderMutations();
   const [createdOrderId, setCreatedOrderId] = useState('');
+  // Ưu tiên dữ liệu đơn hàng live (`useOrder`) sau khi tạo đơn hoặc nối lại `pendingOrder` để phản ánh trạng thái mới nhất.
   const liveOrder = useOrder(createdOrderId || preview.data?.pendingOrder?.id || '');
   const order = liveOrder.data ?? preview.data?.pendingOrder;
   const waitingTerms = order?.orderStatus === 'WAITING_SERVICE_TERMS_ACCEPTANCE';
@@ -43,6 +53,7 @@ export function BuyerRenewalScreen() {
   const [accepted, setAccepted] = useState(false);
   const [appliedQuote, setAppliedQuote] = useState<PromotionQuoteResult | null>(null);
 
+  // Bắt buộc người dùng xác nhận lại điều khoản nếu đổi đơn hoặc phiên bản/hash điều khoản thay đổi.
   useEffect(() => {
     setAccepted(false);
   }, [order?.id, terms.data?.version, terms.data?.hash]);
@@ -99,6 +110,12 @@ export function BuyerRenewalScreen() {
     mutations.acceptServiceTerms.isPending ||
     (Boolean(createdOrderId) && liveOrder.isPending);
 
+  /**
+   * Thực thi bước tiếp theo của luồng gia hạn tùy trạng thái đơn:
+   * - Đang chờ thanh toán / đã thanh toán -> chuyển thẳng tới trang thanh toán/theo dõi.
+   * - Đang chờ điều khoản -> ghi nhận chấp thuận điều khoản rồi chuyển sang trang thanh toán.
+   * - Chưa có đơn -> tạo đơn gia hạn mới (kèm `promotionCode` nếu đã áp dụng).
+   */
   const proceed = () => {
     if (continuing) {
       void navigate(`/buyer/orders/${order.id}/payment`);

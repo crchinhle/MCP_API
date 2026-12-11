@@ -1,3 +1,4 @@
+// Quản lý cấu hình, thông tin xác thực và kiểm tra kết nối của nhà cung cấp.
 import { randomUUID } from 'node:crypto';
 import { BadRequestException, ConflictException } from '@nestjs/common';
 import {
@@ -7,6 +8,7 @@ import {
 import { LicenseSecretCodec } from '../infrastructure/license-secret-codec.js';
 import { ProviderTransportError, type ProviderLicenseGatewayPort } from './ports/provider-license-gateway.port.js';
 
+/** Điều phối lưu cấu hình mã hóa và xác minh phiên bản trước khi cho phép tích hợp hoạt động. */
 export class ProviderIntegrationService {
   constructor(
     private readonly repository: ProviderIntegrationRepository,
@@ -14,6 +16,7 @@ export class ProviderIntegrationService {
     private readonly gateway: ProviderLicenseGatewayPort,
   ) {}
 
+  /** Trả cấu hình tích hợp ở dạng dành cho người dùng. */
   async get(providerId: string) {
     const row = await this.repository.find(providerId);
     return row
@@ -34,6 +37,7 @@ export class ProviderIntegrationService {
           hasCredential: false,
         };
   }
+  /** Kiểm tra endpoint và lưu cấu hình với thông tin xác thực được bảo vệ. */
   async save(
     providerId: string,
     input: {
@@ -68,6 +72,7 @@ export class ProviderIntegrationService {
       throw new ConflictException({ code: 'PROVIDER_CONFIG_CHANGED' });
     return this.get(providerId);
   }
+  /** Lấy thông tin xác thực từ cấu hình đã lưu để gọi nhà cung cấp. */
   credential(row: ProviderIntegrationRow): string {
     return this.codec.decrypt(
       {
@@ -79,6 +84,7 @@ export class ProviderIntegrationService {
       `provider:${row.provider_user_id}`,
     );
   }
+  /** Đọc dữ liệu kết nối của cấu hình tích hợp đủ điều kiện. */
   connection(row: ProviderIntegrationRow): string {
     try {
       this.gateway.validateEndpoint(row.endpoint_url);
@@ -94,10 +100,12 @@ export class ProviderIntegrationService {
     }
   }
 
+  /** Kiểm tra khả năng kết nối bằng cấu hình đã lưu. */
   probe(row: ProviderIntegrationRow) {
     return this.probeEndpoint(row.provider_user_id, row.endpoint_url, this.connection(row));
   }
 
+  /** Gọi endpoint kiểm tra để xác nhận hệ thống đích phản hồi đúng giao thức. */
   async probeEndpoint(providerId: string, endpointUrl: string, credential: string): Promise<boolean> {
     const nonce = randomUUID();
     const reply = await this.gateway.send(
@@ -118,6 +126,7 @@ export class ProviderIntegrationService {
     return Array.isArray(result.capabilities) && result.capabilities.includes('activation-management-v1');
   }
 
+  /** Lấy kết nối dùng cho các thao tác quản lý ở hệ thống nhà cung cấp. */
   async managementConnection(providerId: string) {
     const row = await this.repository.find(providerId);
     if (!row || row.status !== 'ENABLED' || row.verified_config_version !== row.config_version) return null;
@@ -128,6 +137,7 @@ export class ProviderIntegrationService {
     return { endpoint, token };
   }
 
+  /** Kiểm tra cấu hình và ghi nhận phiên bản đã xác minh. */
   async test(providerId: string, expectedVersion?: number) {
     const row = await this.repository.find(providerId);
     if (!row)
@@ -146,6 +156,7 @@ export class ProviderIntegrationService {
       throw new ConflictException({ code: 'PROVIDER_CONFIG_CHANGED' });
     return this.get(providerId);
   }
+  /** Bật hoặc tắt tích hợp theo điều kiện trạng thái hiện tại. */
   async state(providerId: string, version: number, enabled: boolean) {
     if (!(await this.repository.setEnabled(providerId, version, enabled)))
       throw new ConflictException({ code: 'PROVIDER_CONFIG_NOT_VERIFIED' });

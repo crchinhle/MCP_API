@@ -1,3 +1,4 @@
+// Cấu hình dependency của module blockchain, gồm RPC, registry và kho dữ liệu.
 import { Module } from '@nestjs/common';
 import { ProviderHandoffModule } from '../licensing/provider-handoff.module.js';
 import { ProviderHandoffService } from '../licensing/application/provider-handoff.service.js';
@@ -41,6 +42,7 @@ import {
   PublicLicenseController,
 } from './presentation/license.controller.js';
 
+/** Ghép adapter theo cấu hình với các dịch vụ truy vấn, xử lý lệnh và đối soát. */
 @Module({
   imports: [IdentityModule, OperationsModule, ProviderHandoffModule],
   controllers: [

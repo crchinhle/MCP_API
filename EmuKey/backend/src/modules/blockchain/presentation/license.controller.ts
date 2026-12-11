@@ -1,3 +1,4 @@
+// Cung cấp API tra cứu license, nhận khóa kích hoạt và xác minh công khai.
 import {
   Controller,
   Body,
@@ -41,11 +42,13 @@ import {
   AcknowledgeActivationKeyDto,
 } from './license.dto.js';
 
+/** Áp dụng xác thực và phạm vi sở hữu cho truy vấn license và thao tác giao khóa. */
 @ApiTags('licenses')
 @Controller('licenses')
 export class LicenseController {
   constructor(private readonly service: LicenseQueryService) {}
 
+  /** Trả danh sách license đã phân trang theo vai trò của người gọi. */
   @Get()
   @UseGuards(AuthGuard, RolesGuard)
   @Roles('CUSTOMER', 'PROVIDER_ADMIN')
@@ -62,6 +65,7 @@ export class LicenseController {
     return items;
   }
 
+  /** Trả chi tiết projection trong phạm vi được phép đọc. */
   @Get(':id')
   @UseGuards(AuthGuard, RolesGuard)
   @Roles('CUSTOMER', 'PROVIDER_ADMIN')
@@ -74,6 +78,7 @@ export class LicenseController {
     return this.service.find(actor, id);
   }
 
+  /** Liệt kê thiết bị của license khách hàng đang quản lý. */
   @Get(':id/devices')
   @UseGuards(AuthGuard, RolesGuard)
   @ApiBearerAuth()
@@ -86,6 +91,7 @@ export class LicenseController {
     return this.service.listDevices(actor, id);
   }
 
+  /** Yêu cầu nhận khóa kích hoạt với delivery ID phục vụ retry. */
   @Post(':id/activation-key/retrieve')
   @UseGuards(AuthGuard, RolesGuard)
   @Roles('CUSTOMER')
@@ -101,6 +107,7 @@ export class LicenseController {
     return this.service.retrieveActivation(actor, id, dto.deliveryId);
   }
 
+  /** Xác nhận đã nhận khóa để kết thúc cửa sổ giao. */
   @Post(':id/activation-key/ack')
   @UseGuards(AuthGuard, RolesGuard)
   @Roles('CUSTOMER')
@@ -110,11 +117,13 @@ export class LicenseController {
   }
 }
 
+/** Cung cấp endpoint xác minh license công khai theo mã. */
 @ApiTags('public')
 @Controller('public/licenses')
 export class PublicLicenseController {
   constructor(private readonly service: LicenseQueryService) {}
 
+  /** Trả bằng chứng xác minh và trạng thái lịch sử cho mã license công khai. */
   @Get(':publicId/verify')
   @ApiOperation({ summary: 'Verify an allowlisted public license projection' })
   @ApiOkResponse({ type: PublicLicenseVerificationDto })

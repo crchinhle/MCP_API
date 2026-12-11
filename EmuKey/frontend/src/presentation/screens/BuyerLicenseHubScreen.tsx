@@ -1,3 +1,7 @@
+/**
+ * Màn hình danh sách bản quyền của khách hàng (tầng presentation).
+ * Hỗ trợ lọc theo trạng thái, tìm kiếm, điều hướng quản lý và xử lý xác nhận thao tác bản quyền từ email.
+ */
 import { KeyOutlined, SafetyCertificateOutlined } from '@ant-design/icons';
 import { Button, Input, Pagination, Table } from 'antd';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -33,6 +37,7 @@ const LICENSE_TABS: [string, string][] = [
   ['REVOKED', 'Đã thu hồi'],
 ];
 
+/** Chuẩn hóa query param `filter`/`status` trên URL (không phân biệt hoa thường) về mã tab nội bộ. */
 function parseFilterParam(param: string | null): string {
   if (!param) return 'all';
   const lower = param.toLowerCase();
@@ -45,6 +50,10 @@ function parseFilterParam(param: string | null): string {
   return param;
 }
 
+/**
+ * Hiển thị danh sách bản quyền của khách hàng với bộ lọc trạng thái, tìm kiếm debounce và bố cục responsive (bảng/thẻ).
+ * Tác dụng phụ: đồng bộ bộ lọc lên URL search params và điều hướng khi có `emailAction` hoặc legacy `?licenseId=`.
+ */
 export function BuyerLicenseHubScreen() {
   const navigate = useNavigate();
   const isCompact = useMediaQuery('(max-width: 768px)');
@@ -82,6 +91,7 @@ export function BuyerLicenseHubScreen() {
 
   const { actionToken, resolution } = useOutletContext<BuyerLicenseEmailContext>();
 
+  // Lọc danh sách bản quyền theo tab và từ khóa; riêng tab `ACTIVE` loại bỏ bản quyền đã quá hạn và `expiring` lọc hạn trong 30 ngày tới.
   const visibleRows = useMemo(() => {
     const nowMs = Date.now();
     const in30DaysMs = nowMs + 30 * 24 * 60 * 60 * 1000;
@@ -178,11 +188,13 @@ export function BuyerLicenseHubScreen() {
     ],
     [renderDevices, renderRowActions],
   );
+  // Nếu liên kết email là khôi phục key, chuyển thẳng sang màn hình quản lý bản quyền tương ứng.
   const emailAction = resolution.data;
   if (emailAction?.action === 'KEY_RECOVERY') {
     return <Navigate replace to={licenseRecoveryPath(emailAction.licenseId, emailAction.recoveryCommandId)} />;
   }
 
+  // Các thao tác bản quyền khác từ email được hiển thị trực tiếp qua `LicensingEmailActionPanel`.
   if (resolution.data && resolution.data.action !== 'KEY_RECOVERY') {
     return (
       <div className="buyer-licenses-screen buyer-account-page">
@@ -197,6 +209,7 @@ export function BuyerLicenseHubScreen() {
     );
   }
 
+  // Giữ tương thích ngược cho liên kết cũ `/buyer/licenses?licenseId=...` bằng cách chuyển hướng sang route quản lý mới.
   const legacyLicenseId = searchParams.get('licenseId');
   if (legacyLicenseId) {
     const recoveryParams = new URLSearchParams();

@@ -1,6 +1,9 @@
+// Dựng trang kích hoạt bản quyền cho ứng dụng demo của nhà cung cấp.
 const entities = {'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'};
+// Escape dữ liệu trước khi chèn vào HTML để ký tự trong nội dung không trở thành markup.
 const escape = (text) => String(text).replace(/[&<>"']/g, character => entities[character]);
 
+/** Hiển thị danh mục và kết quả kích hoạt trong HTML của nhà cung cấp. */
 export function renderActivationPage(products, result) {
   const options = products.map(({id, name}) =>
     `<option value="${escape(id)}"${id === result?.productId ? ' selected' : ''}>${escape(name)}</option>`).join('');

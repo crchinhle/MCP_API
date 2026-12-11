@@ -1,3 +1,8 @@
+/**
+ * Tầng presentation: Điểm vào giao diện chính của ứng dụng EmuKey.
+ * Khởi tạo router, React Query, AuthProvider, Ant Design theme, ErrorBoundary
+ * và toàn bộ bảng định tuyến kèm cơ chế phân quyền theo vai trò (RBAC).
+ */
 import { InboxOutlined, SwapRightOutlined } from '@ant-design/icons';
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { Button, ConfigProvider } from 'antd';
@@ -28,6 +33,7 @@ import { EmptyState, PageLoading } from '../components/WorkspacePrimitives';
 import { antTheme, themeCssVariables, themeRootCss } from '../theme';
 import { AuthProvider, useAuth } from '../../application/auth/authContext';
 
+// Tải lười (code-splitting) các màn hình để giảm kích thước bundle ban đầu.
 const AuthScreen = lazy(() =>
   import('../screens/AuthScreen').then((module) => ({ default: module.AuthScreen })),
 );
@@ -181,6 +187,10 @@ interface AppProps {
   readonly initialEntries?: readonly string[];
 }
 
+/**
+ * Suy ra người dùng giả lập từ đường dẫn ban đầu khi chạy test với `MemoryRouter`.
+ * Trả về `undefined` khi chạy thực tế trên trình duyệt để `AuthProvider` tự kiểm tra phiên.
+ */
 function testUserForEntries(initialEntries: readonly string[] | undefined) {
   if (!initialEntries) return undefined;
   const path = initialEntries[0] ?? '';
@@ -198,10 +208,16 @@ function testUserForEntries(initialEntries: readonly string[] | undefined) {
     : null;
 }
 
+/**
+ * Route guard bảo vệ các nhánh trang yêu cầu đăng nhập và đúng vai trò (`roles`).
+ * Phân tách rõ 4 trạng thái: đang khôi phục phiên, lỗi kiểm tra phiên (cho phép thử lại),
+ * sai vai trò (hiển thị trang 403), và chưa đăng nhập (chuyển về `/auth` kèm tham số `redirect`).
+ */
 function ProtectedRoute({ children, roles }: { readonly children: ReactElement; readonly roles: string[] }) {
   const { loading, retrySessionCheck, sessionCheckError, user } = useAuth();
   const location = useLocation();
   if (loading) return <PageLoading label="Đang khôi phục phiên đăng nhập..." />;
+  // Khi lỗi mạng/server lúc kiểm tra phiên và chưa có user, không ép chuyển về /auth để tránh mất ngữ cảnh.
   if (sessionCheckError && !user) {
     return (
       <main role="alert" className="page-loading-state" id="main-content" tabIndex={-1}>
@@ -216,10 +232,14 @@ function ProtectedRoute({ children, roles }: { readonly children: ReactElement; 
   // A known authenticated user with a different role must not flash the login
   // screen; keep the intended URL visible on a dedicated 403 page.
   if (user) return <ForbiddenPage />;
+  // Giữ nguyên đường dẫn kèm query string hiện tại để điều hướng lại sau khi đăng nhập thành công.
   const redirect = `${location.pathname}${location.search}`;
   return <Navigate replace to={`/auth?redirect=${encodeURIComponent(redirect)}`} />;
 }
 
+/**
+ * Đồng bộ `document.title` theo đường dẫn hiện tại (khớp chính xác hoặc theo tiền tố phân hệ).
+ */
 function DocumentTitle() {
   const location = useLocation();
   useEffect(() => {
@@ -237,6 +257,10 @@ function DocumentTitle() {
   return null;
 }
 
+/**
+ * Khai báo toàn bộ cây route của ứng dụng: nhóm công khai, khu vực người mua (`CUSTOMER`),
+ * nhà cung cấp (`PROVIDER_ADMIN`), hỗ trợ (`SUPPORT_STAFF`), quản trị hệ thống (`SYSTEM_ADMIN`) và trang 404.
+ */
 function AppRoutes() {
   return (
     <>
@@ -305,7 +329,13 @@ function AppRoutes() {
   );
 }
 
+/**
+ * Component gốc của ứng dụng EmuKey.
+ * Bọc theo thứ tự: `QueryClientProvider` -> `AuthProvider` -> `ConfigProvider` (AntD theme) -> `AppErrorBoundary` -> Router.
+ * Truyền `initialEntries` khi cần render trong môi trường test bằng `MemoryRouter` thay vì `BrowserRouter`.
+ */
 export function App({ initialEntries }: AppProps) {
+  // Khởi tạo QueryClient một lần cho vòng đời App; tắt tự động retry và refetch khi đổi tab để kiểm soát gọi API rõ ràng.
   const [queryClient] = useState(
     () =>
       new QueryClient({

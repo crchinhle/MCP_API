@@ -1,3 +1,4 @@
+// Kết nối API hỗ trợ, kho tri thức và các adapter AI.
 import { Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
@@ -29,6 +30,7 @@ import { KnowledgeRepository } from './infrastructure/knowledge.repository.js';
 import { KnowledgeService } from './knowledge.service.js';
 import { PRIVATE_STORAGE, type PrivateStoragePort } from '../../platform/storage/private-storage.port.js';
 
+/** Kết nối API hỗ trợ, kho tri thức và các adapter AI. */
 @Module({
   imports: [IdentityModule, OperationsModule],
   controllers: [AssistanceSupportController, KnowledgeController, PublicKnowledgeController, PublicAssistantController],

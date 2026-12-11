@@ -1,3 +1,7 @@
+/**
+ * Tầng application (module auth): quản lý vòng đời phiên đăng nhập, access token trong bộ nhớ,
+ * đồng bộ đăng xuất/refresh đa tab, HTTP client (`api`, `requestJson`, `getPage`) và `AuthProvider`.
+ */
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 
 export type CustomerType = 'BUSINESS' | 'INDIVIDUAL' | 'STUDENT';
@@ -16,16 +20,21 @@ const REFRESH_LOCK_TTL_MS = REQUEST_TIMEOUT_MS + 5_000;
 const AUTH_TAB_ID = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
   ? crypto.randomUUID()
   : `${Date.now()}-${Math.random()}`;
+// Lưu access token thuần trong bộ nhớ (không lưu localStorage) để giảm rủi ro XSS;
+// refresh token nằm ở HttpOnly cookie do backend quản lý.
 let accessToken: string | null = null;
 export type RefreshResult =
   | { kind: 'success'; accessToken: string; user: AuthUser | undefined }
   | { kind: 'invalid'; stale?: boolean }
   | { kind: 'transient'; error?: unknown };
+// Promise dùng chung để gộp các yêu cầu refresh đồng thời trong cùng một tab,
+// kết hợp `authGeneration` để hủy kết quả refresh trễ sau khi đăng nhập mới hoặc đăng xuất.
 let refreshPromise: Promise<RefreshResult> | null = null;
 let authGeneration = 0;
 let refreshRequest: { generation: number; id: string } | null = null;
 let authChannel: BroadcastChannel | null | undefined;
 let authStorageListenerInstalled = false;
+/** Thực thi thao tác storage an toàn, bỏ qua lỗi khi trình duyệt chặn storage (chế độ ẩn danh). */
 function storageSafe(action: () => void): boolean {
   try {
     action();
@@ -34,6 +43,7 @@ function storageSafe(action: () => void): boolean {
     return false;
   }
 }
+/** Đọc cờ ý định đã đăng xuất để không tự động gọi refresh lại phiên sau khi người dùng chủ động logout. */
 function readLogoutIntent(): boolean {
   if (typeof window === 'undefined' || !window.localStorage) return false;
   let value: string | null = null;
@@ -50,6 +60,7 @@ function clearLogoutIntent(): void {
   if (typeof window === 'undefined' || !window.localStorage) return;
   storageSafe(() => window.localStorage.removeItem(LOGOUT_INTENT_KEY));
 }
+/** Khởi tạo (lười) kênh `BroadcastChannel` để đồng bộ tín hiệu đăng xuất/hết phiên giữa các tab cùng origin. */
 function authChannelInstance(): BroadcastChannel | null {
   if (authChannel !== undefined) return authChannel;
   if (typeof BroadcastChannel === 'undefined') {
@@ -71,6 +82,7 @@ function authChannelInstance(): BroadcastChannel | null {
   }
   return authChannel;
 }
+/** Phát tín hiệu trạng thái phiên sang các tab khác qua BroadcastChannel và fallback `localStorage`. */
 function postAuthSignal(type: 'LOGOUT' | 'SESSION_INVALID' | 'SESSION_REFRESHED'): void {
   try {
     authChannelInstance()?.postMessage({ type });
@@ -90,6 +102,7 @@ function postAuthSignal(type: 'LOGOUT' | 'SESSION_INVALID' | 'SESSION_REFRESHED'
     }
   }
 }
+/** Đăng ký listener sự kiện `storage` một lần duy nhất làm fallback đồng bộ logout cho trình duyệt không có BroadcastChannel. */
 function ensureStorageAuthListener(): void {
   if (authStorageListenerInstalled || typeof window === 'undefined') return;
   authStorageListenerInstalled = true;
@@ -100,6 +113,7 @@ function ensureStorageAuthListener(): void {
     }
   });
 }
+/** Tăng `authGeneration` để vô hiệu hóa mọi kết quả refresh/login đang bay trước đó. */
 function invalidateAuthOperations(): void {
   authGeneration += 1;
   refreshRequest = null;
@@ -109,6 +123,10 @@ function invalidateAuthOperations(): void {
 // Neither path transfers a token: the lock only serialises who may call
 // POST /auth/refresh, because the refresh cookie rotates once per use and a
 // concurrent replay would revoke the whole session family.
+/**
+ * Khóa đồng bộ thao tác refresh token giữa nhiều tab bằng Web Locks API (`navigator.locks`),
+ * fallback sang lease trên `localStorage` để tránh xoay vòng refresh cookie trùng lặp làm thu hồi cả chuỗi phiên.
+ */
 async function withRefreshLock<T>(task: () => Promise<T>, fallback: T): Promise<T> {
   const lockManager = typeof navigator !== 'undefined'
     ? (navigator as Navigator & { locks?: { request: <R>(name: string, callback: () => Promise<R>) => Promise<R> } }).locks
@@ -148,6 +166,7 @@ async function withRefreshLock<T>(task: () => Promise<T>, fallback: T): Promise<
     }
   }
 }
+/** Áp dụng trạng thái đăng xuất nhận từ tab khác: xóa token bộ nhớ, vô hiệu tác vụ đang chạy và bắn sự kiện hết phiên. */
 function applyRemoteLogout(): void {
   // Never trust the message payload beyond this signal type: tokens must
   // never traverse BroadcastChannel or localStorage.
@@ -159,6 +178,7 @@ function applyRemoteLogout(): void {
   }
 }
 
+/** Lớp lỗi chuẩn hóa cho các phản hồi HTTP không thành công từ API, kèm `code`, `status`, `traceId` và `retryAfterSeconds`. */
 export class ApiRequestError extends Error {
   readonly code: string | undefined;
   readonly status: number;
@@ -175,6 +195,7 @@ export class ApiRequestError extends Error {
   }
 }
 
+/** Trích xuất `code`, `message`, `traceId` từ cấu trúc lỗi trả về của API (hỗ trợ cả dạng bọc `{ error }` và phẳng). */
 function readErrorEnvelope(body: unknown): { code: string | undefined; message: string | undefined; traceId: string | undefined } {
   const envelope = body && typeof body === 'object' && 'error' in body
     ? (body as { error?: unknown }).error
@@ -191,6 +212,7 @@ function readErrorEnvelope(body: unknown): { code: string | undefined; message: 
 
 // AUTH-01: only a confirmed refresh 401 invalidates the session;
 // offline, timeout and 5xx failures keep the current user and surface a retry.
+/** Đánh dấu phiên đã hết hạn trên tab hiện tại và phát tín hiệu đồng bộ sang các tab khác. */
 function notifySessionExpired(): void {
   writeLogoutIntent();
   invalidateAuthOperations();
@@ -201,6 +223,10 @@ function notifySessionExpired(): void {
   }
 }
 
+/**
+ * Làm mới phiên đăng nhập bằng refresh cookie (`POST /auth/refresh`) dưới khóa đa tab.
+ * Phân loại rõ kết quả `success`, `invalid` (401 thật sự) và `transient` (lỗi mạng/5xx) để tránh đăng xuất nhầm.
+ */
 async function refreshSession(): Promise<RefreshResult> {
   if (readLogoutIntent()) return { kind: 'invalid' };
   if (refreshPromise) return refreshPromise;
@@ -255,6 +281,10 @@ async function refreshSession(): Promise<RefreshResult> {
   return refreshPromise;
 }
 
+/**
+ * Wrapper `fetch` cốt lõi: tự gắn `Authorization: Bearer`, `credentials: 'include'`, timeout 10s,
+ * và tự động refresh + retry đúng 1 lần khi gặp 401 (trả 503 tạm thời nếu refresh gặp lỗi mạng/server).
+ */
 export async function api(path: string, init: RequestInit = {}, retry = true): Promise<Response> {
   const headers = new Headers(init.headers);
   if (!(init.body instanceof FormData) && !headers.has('content-type')) {
@@ -299,6 +329,7 @@ export async function api(path: string, init: RequestInit = {}, retry = true): P
   return response;
 }
 
+/** Đọc header `Retry-After` (tính theo giây) để hiển thị thời gian chờ khi gặp lỗi 429 rate limit. */
 function parseRetryAfter(response: Response): number | undefined {
   const header = response.headers?.get?.('retry-after');
   if (!header) return undefined;
@@ -317,6 +348,10 @@ export interface PageParams {
   [key: string]: string | number | boolean | null | undefined;
 }
 
+/**
+ * Gọi API danh sách phân trang theo cursor: ghép `params` vào query string, ném `ApiRequestError` nếu lỗi
+ * và đọc con trỏ trang kế tiếp từ header `X-Next-Cursor`.
+ */
 export async function getPage<T>(
   path: string,
   params?: PageParams,
@@ -351,6 +386,7 @@ export async function getPage<T>(
   return { items, nextCursor };
 }
 
+/** Gọi API và parse JSON; tự động ném `ApiRequestError` khi HTTP không ok và trả `undefined` với HTTP 204. */
 export async function requestJson<T>(path: string, init: RequestInit = {}): Promise<T> {
   const response = await api(path, init);
   if (!response.ok) {
@@ -367,6 +403,7 @@ export async function requestJson<T>(path: string, init: RequestInit = {}): Prom
   return await response.json() as T;
 }
 
+/** Ánh xạ lỗi API (`ApiRequestError`) sang thông báo tiếng Việt thân thiện với người dùng theo mã HTTP, có `fallback`. */
 export function describeApiError(error: unknown, fallback: string): string {
   if (!(error instanceof ApiRequestError)) return fallback;
   if (error.status === 401) return 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.';
@@ -400,6 +437,10 @@ interface AuthProviderProps {
   readonly skipBootstrap?: boolean;
 }
 
+/**
+ * Provider quản lý trạng thái xác thực toàn ứng dụng: tự khôi phục phiên lúc khởi động (bootstrap),
+ * lắng nghe sự kiện hết phiên và cung cấp các thao tác đăng nhập, đăng ký, xác minh email, đổi mật khẩu, đăng xuất.
+ */
 export function AuthProvider({ children, initialUser, skipBootstrap = false }: AuthProviderProps) {
   const [user, setUser] = useState<AuthUser | null>(initialUser ?? null);
   const [loading, setLoading] = useState(!skipBootstrap);
@@ -542,5 +583,7 @@ export function AuthProvider({ children, initialUser, skipBootstrap = false }: A
   ]);
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }
+/** Hook lấy AuthContext bắt buộc; ném lỗi nếu gọi bên ngoài `AuthProvider`. */
 export function useAuth() { const value = useContext(Context); if (!value) throw new Error('AuthProvider is required'); return value; }
+/** Hook lấy AuthContext tùy chọn, trả về `null` nếu không nằm trong `AuthProvider` (hữu ích cho các query dùng chung). */
 export function useOptionalAuth() { return useContext(Context); }

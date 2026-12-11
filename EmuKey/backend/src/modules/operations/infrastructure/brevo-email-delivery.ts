@@ -1,3 +1,4 @@
+// Dựng nội dung email và gửi qua Brevo.
 import { BrevoError } from '@getbrevo/brevo';
 import { createHash } from 'node:crypto';
 
@@ -77,6 +78,7 @@ function requiredToken(input: EmailDeliveryInput): string {
   return token;
 }
 
+/** Dựng nội dung email và gửi qua Brevo. */
 export class BrevoEmailDelivery implements EmailDeliveryPort {
   constructor(
     private readonly options: BrevoEmailDeliveryOptions,
@@ -144,6 +146,7 @@ export class BrevoEmailDelivery implements EmailDeliveryPort {
     throw new Error(`Unsupported Brevo email template: ${input.template}`);
   }
 
+  /** Dựng nội dung và gửi email tới Brevo, có thể trả lỗi yêu cầu retry. */
   async deliver(input: EmailDeliveryInput): Promise<DeliveryReceipt> {
     const rendered = this.render(input);
     const request: BrevoSendEmailRequest = {
@@ -168,6 +171,7 @@ export class BrevoEmailDelivery implements EmailDeliveryPort {
       signal?.throwIfAborted();
       if (!(error instanceof BrevoError)) throw error;
       const retryAfter = error.rawResponse?.headers?.get('retry-after')?.trim();
+      // Chuẩn hóa Retry-After vì nhà cung cấp có thể trả số giây hoặc ngày HTTP.
       const seconds = retryAfter && /^\d+$/.test(retryAfter) ? Number(retryAfter)
         : retryAfter ? Math.ceil((Date.parse(retryAfter) - Date.now()) / 1000) : NaN;
       if (Number.isSafeInteger(seconds) && seconds > 0) {

@@ -1,3 +1,6 @@
+/**
+ * Tầng presentation: trung tâm thông báo trên thanh điều hướng, hỗ trợ phân trang vô hạn và đánh dấu đã đọc.
+ */
 import { BellOutlined, CheckOutlined } from '@ant-design/icons';
 import { Alert, Badge, Button, Popover } from 'antd';
 import { useId } from 'react';
@@ -17,6 +20,7 @@ import {
 } from './WorkspacePrimitives';
 import { licenseManagePath } from './licenseDisplay';
 
+/** Định dạng mốc thời gian thông báo theo múi giờ Việt Nam (`Asia/Ho_Chi_Minh`); trả về `null` nếu dữ liệu không hợp lệ. */
 function formatNotificationTime(value?: string): string | null {
   if (!value) return null;
   const parsed = new Date(value);
@@ -31,6 +35,10 @@ function formatNotificationTime(value?: string): string | null {
   }).format(parsed);
 }
 
+/**
+ * Hiển thị nút chuông kèm badge số thông báo chưa đọc và popover danh sách thông báo.
+ * Gọi API tải thêm trang thông báo và mutation đánh dấu đã đọc khi người dùng bấm nút hoặc mở liên kết đích.
+ */
 export function NotificationCenter() {
   const notifications = useNotifications();
   const markRead = useMarkNotificationRead();
@@ -40,6 +48,7 @@ export function NotificationCenter() {
   const unread = pages[0]?.unreadCount ?? 0;
   const unreadDescriptionId = useId();
 
+  // Ánh xạ đối tượng mục tiêu của thông báo sang route phù hợp với vai trò hiện tại để tránh điều hướng sai phân quyền.
   const destination = (target: (typeof items)[number]['target']): string | null => {
     if (!target?.id) return null;
     const id = encodeURIComponent(target.id);
@@ -85,6 +94,7 @@ export function NotificationCenter() {
               {items.map((item) => {
                 const targetUrl = destination(item.target);
                 const timestamp = formatNotificationTime(item.createdAt);
+                // Chỉ hiển thị trạng thái đang xử lý trên đúng thông báo đang gọi mutation đánh dấu đã đọc.
                 const marking = markRead.isPending && markRead.variables === item.id;
 
                 return (

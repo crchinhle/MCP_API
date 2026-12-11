@@ -1,6 +1,8 @@
+// Định nghĩa dữ liệu HTTP cho đơn hàng, checkout và kết quả thanh toán.
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, Min, MaxLength, MinLength, ValidateIf } from 'class-validator';
 
+/** Ràng buộc lựa chọn mua hoặc gia hạn gửi lúc tạo đơn. */
 export class CreateOrderDto {
   @ApiPropertyOptional({ minimum: 1, maximum: 2147483647, type: Number })
   @ValidateIf((value: CreateOrderDto) => value.deviceQuantity !== undefined)
@@ -31,6 +33,7 @@ export class CreateOrderDto {
   promotionCode?: string;
 }
 
+/** Nhận thông tin chấp thuận điều khoản gắn với đơn. */
 export class AcceptServiceTermsDto {
   @ApiProperty({ enum: [true] })
   @IsIn([true])
@@ -48,6 +51,7 @@ export class AcceptServiceTermsDto {
   hash!: string;
 }
 
+/** Ràng buộc quyết định và lý do rà soát giao dịch. */
 export class ReviewPaymentDto {
   @ApiProperty({ enum: ['NO_ACTION', 'REFUND_CONFIRMED', 'REMATCHED', 'ACCEPT_AND_FULFILL'] })
   @IsIn(['NO_ACTION', 'REFUND_CONFIRMED', 'REMATCHED', 'ACCEPT_AND_FULFILL'])
@@ -84,6 +88,7 @@ const PAYMENT_CLASSIFICATIONS = [
   'INVALID',
 ] as const;
 
+/** Mô tả dữ liệu giá mua đã chốt cho đơn. */
 export class PurchaseSnapshotDto {
   @ApiProperty() buyerName!: string;
   @ApiProperty() buyerEmail!: string;
@@ -94,6 +99,7 @@ export class PurchaseSnapshotDto {
   @ApiProperty({ type: Number, nullable: true }) requestedDurationMonths!: number | null;
 }
 
+/** Biểu diễn chi tiết đơn cùng trạng thái và thông tin mua. */
 export class OrderDto {
   @ApiPropertyOptional({ type: PurchaseSnapshotDto, nullable: true })
   purchaseSnapshot?: PurchaseSnapshotDto | null;
@@ -140,12 +146,14 @@ export class OrderDto {
   serviceTermsHashSnapshot!: string | null;
 }
 
+/** Biểu diễn điều khoản dịch vụ cần hiển thị cho khách. */
 export class OrderTermsDto {
   @ApiProperty() content!: string;
   @ApiProperty() version!: string;
   @ApiProperty({ pattern: '^[0-9a-f]{64}$' }) hash!: string;
 }
 
+/** Biểu diễn đề xuất gia hạn trước khi tạo đơn. */
 export class RenewalPreviewDto {
   @ApiProperty({ format: 'uuid' }) licenseId!: string;
   @ApiProperty({ format: 'uuid' }) planId!: string;
@@ -159,6 +167,7 @@ export class RenewalPreviewDto {
   @ApiProperty({ type: OrderDto, nullable: true }) pendingOrder!: OrderDto | null;
 }
 
+/** Biểu diễn quyết định tiếp tục hoặc tạo lượt thanh toán mới. */
 export class PaymentRetryDecisionDto {
   @ApiProperty({ enum: ['WAIT', 'VIEW_LICENSE', 'CONTACT_SUPPORT', 'CREATE_NEW_ORDER'] })
   customerNextAction!: 'WAIT' | 'VIEW_LICENSE' | 'CONTACT_SUPPORT' | 'CREATE_NEW_ORDER';
@@ -168,6 +177,7 @@ export class PaymentRetryDecisionDto {
   reason!: 'READY' | 'ATTEMPT_PENDING' | 'PAYMENT_REVIEW' | 'ORDER_NOT_PAYABLE';
 }
 
+/** Mô tả dữ liệu QR và nội dung chuyển khoản để khách thanh toán. */
 export class VietQrCheckoutDto {
   @ApiProperty({ enum: ['sandbox', 'production'] }) mode!: 'sandbox' | 'production';
   @ApiProperty() canSimulate!: boolean;
@@ -176,6 +186,7 @@ export class VietQrCheckoutDto {
   @ApiPropertyOptional() accountNumber?: string;
 }
 
+/** Mô tả phiên checkout và dữ liệu cần cho từng hình thức thanh toán. */
 export class CheckoutSessionDto {
   @ApiProperty() amountVnd!: number;
   @ApiProperty({ format: 'uuid' }) attemptId!: string;
@@ -189,6 +200,7 @@ export class CheckoutSessionDto {
   @ApiPropertyOptional({ type: VietQrCheckoutDto }) vietQr?: VietQrCheckoutDto;
 }
 
+/** Mô tả kết quả xử lý thông báo thanh toán. */
 export class PaymentIngestResultDto {
   @ApiPropertyOptional() activationRequired?: boolean;
   @ApiProperty({ enum: PAYMENT_CLASSIFICATIONS })
@@ -198,6 +210,7 @@ export class PaymentIngestResultDto {
   @ApiProperty({ format: 'uuid' }) transactionId!: string;
 }
 
+/** Mô tả mục lịch sử thanh toán hiển thị cho khách hàng. */
 export class PaymentHistoryDto {
   @ApiProperty() amountVnd!: number;
   @ApiProperty({ enum: PAYMENT_CLASSIFICATIONS }) classification!: string;
@@ -216,6 +229,7 @@ export class PaymentHistoryDto {
   @ApiProperty({ format: 'uuid' }) transactionId!: string;
 }
 
+/** Mô tả dữ liệu chi tiết dùng để hiển thị biên nhận. */
 export class PaymentReceiptDto {
   @ApiProperty() amountVnd!: number;
   @ApiProperty() currency!: string;
@@ -236,6 +250,7 @@ export class PaymentReceiptDto {
   @ApiProperty({ format: 'uuid' }) transactionId!: string;
 }
 
+/** Mô tả dữ liệu giao dịch và kết quả rà soát. */
 export class PaymentReviewDto {
   @ApiPropertyOptional({ nullable: true, type: String }) reviewResolution!: string | null;
   @ApiProperty({ type: Object }) reviewEvidence!: Record<string, unknown>;

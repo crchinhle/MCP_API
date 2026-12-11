@@ -1,3 +1,4 @@
+// Lưu phiên bản tài liệu, đoạn trích và dữ liệu tra cứu kho tri thức.
 import { BadRequestException } from '@nestjs/common';
 import { isUUID } from 'class-validator';
 import { createHash, randomUUID } from 'node:crypto';
@@ -8,6 +9,7 @@ import { withTransaction } from '../../../platform/database/with-transaction.js'
 import { cursorIntegerKey, paginate, parsePagination, type DecodedCursor, type Pagination } from '../../../platform/http/cursor-pagination.js';
 import type { PrivateStoragePort } from '../../../platform/storage/private-storage.port.js';
 
+/** Chuẩn hóa danh sách thẻ dùng cho lưu trữ và tra cứu. */
 export function normalizeTags(tags?: string[]): string[] {
   if (!tags || !Array.isArray(tags)) return [];
   const seen = new Set<string>();
@@ -74,6 +76,7 @@ function documentCursorKey({ k, id }: DecodedCursor): [string, string, number] {
   throw new BadRequestException({ code: 'INVALID_PAGINATION' });
 }
 
+/** Lưu phiên bản tài liệu, đoạn trích và dữ liệu tra cứu kho tri thức. */
 export class KnowledgeRepository {
   private publicFacets?: {
     expiresAt: number;
@@ -92,6 +95,7 @@ export class KnowledgeRepository {
     },
   ) {}
 
+  /** Trả khả năng và giới hạn xử lý tài liệu của kho tri thức. */
   capabilities() {
     return {
       maxFileBytes: Math.min(this.limits.maxFileBytes, 10_485_760),
@@ -99,6 +103,7 @@ export class KnowledgeRepository {
     };
   }
 
+  /** Đọc nội dung đoạn trích trong phạm vi tài liệu được phép truy cập. */
   async chunk(actor: AuthPrincipal, documentId: string, chunkId: string) {
     const document = await this.detail(actor, documentId);
     const result = await this.pool.query<{ id: string; content: string; chunk_index: number; heading: string | null }>(
@@ -117,6 +122,7 @@ export class KnowledgeRepository {
     };
   }
 
+  /** Trích xuất tài liệu và lưu phiên bản cùng các đoạn tra cứu. */
   async create(
     actor: AuthPrincipal,
     input: {
@@ -182,6 +188,7 @@ export class KnowledgeRepository {
         );
         if (duplicate.rows[0]) throw new Error('KNOWLEDGE_VERSION_EXISTS');
 
+        // Ghi dữ liệu và các tham chiếu liên quan trong cùng câu lệnh.
         const document = await client.query<Record<string, unknown>>(
           `INSERT INTO knowledge_documents (
             product_id, plan_id, logical_document_key, version, source_type,
@@ -261,10 +268,12 @@ export class KnowledgeRepository {
     }
   }
 
+  /** Đọc tài liệu trong phạm vi quản lý của tác nhân. */
   async list(actor: AuthPrincipal) {
     return (await this.listPage(actor, parsePagination({}))).items;
   }
 
+  /** Trả một trang dữ liệu trong phạm vi truy cập của tác nhân. */
   async listPage(actor: AuthPrincipal, pagination: Pagination) {
     const values: unknown[] = [actor.sub, actor.role];
     let seek = '';
@@ -277,6 +286,7 @@ export class KnowledgeRepository {
       )`;
     }
     values.push(pagination.limit + 1);
+    // Trả một trang dữ liệu trong phạm vi truy cập của tác nhân.
     const result = await this.pool.query<Record<string, unknown>>(
       `SELECT kd.id, kd.product_id, kd.plan_id, kd.logical_document_key, kd.version,
               kd.title, kd.summary, kd.tags, kd.status, kd.is_current, kd.created_at, kd.updated_at,
@@ -300,6 +310,7 @@ export class KnowledgeRepository {
     return { items: page.items.map(mapDocument), nextCursor: page.nextCursor };
   }
 
+  /** Đọc chi tiết và các đoạn trích của tài liệu được phép xem. */
   async detail(actor: AuthPrincipal, id: string) {
     const document = await this.pool.query<Record<string, unknown>>(
       `SELECT kd.*,
@@ -336,7 +347,9 @@ export class KnowledgeRepository {
     };
   }
 
+  /** Công bố phiên bản tài liệu để đưa vào luồng tra cứu. */
   async publish(actor: AuthPrincipal, id: string, expectedCurrentVersion?: number) {
+    // Khóa và cập nhật phiên bản trong cùng transaction để giữ nhất quán tài liệu hiện hành.
     const published = await withTransaction(this.pool, async (client) => {
       const target = await client.query<{ logical_document_key: string; product_id: string }>(
         "SELECT logical_document_key, product_id FROM knowledge_documents WHERE id=$1 AND (product_id IN (SELECT id FROM products WHERE provider_user_id=$2) OR $3='SYSTEM_ADMIN')",
@@ -369,6 +382,7 @@ export class KnowledgeRepository {
     return published;
   }
 
+  /** Tra đoạn tri thức liên quan với phạm vi quyền của tác nhân. */
   async search(actor: AuthPrincipal, question: string): Promise<Array<{ id: string; content: string }>> {
     const result = await this.pool.query<{
       id: string;
@@ -397,6 +411,7 @@ export class KnowledgeRepository {
     return result.rows;
   }
 
+  /** Truy xuất nguồn tri thức theo quyền và ngữ cảnh hội thoại. */
   async searchForConversation(input: { conversationId: string; customerUserId: string; question: string }) {
     const result = await this.pool.query<{
       id: string;
@@ -436,6 +451,7 @@ export class KnowledgeRepository {
   }
 
   // PUBLIC HELP CENTER APIS (No Auth Required)
+  /** Trả danh sách dữ liệu đã công bố cho người dùng công khai. */
   async listPublic(query: { search?: string; tag?: string; productId?: string; page?: number; limit?: number }) {
     const page = Math.max(1, query.page ?? 1);
     const limit = Math.min(50, Math.max(1, query.limit ?? 10));
@@ -466,6 +482,7 @@ export class KnowledgeRepository {
 
     const whereClause = conditions.join(' AND ');
 
+    // Trả danh sách dữ liệu đã công bố cho người dùng công khai.
     const [itemsRes, total, facets] = await Promise.all([
       this.pool.query<Record<string, unknown>>(
         `SELECT page.*, pl.name AS plan_name
@@ -505,6 +522,7 @@ export class KnowledgeRepository {
   private publicDocumentCount(where: string, values: unknown[]): Promise<number> {
     const key = JSON.stringify([where, values]);
     const now = Date.now();
+    // Dùng lại kết quả đếm trong TTL để giảm chi phí phân trang công khai.
     const cached = this.publicCounts.get(key);
     if (cached && cached.expiresAt > now) return cached.value;
 
@@ -529,6 +547,7 @@ export class KnowledgeRepository {
     const now = Date.now();
     if (this.publicFacets && this.publicFacets.expiresAt > now) return this.publicFacets.value;
 
+    // Lưu phiên bản tài liệu, đoạn trích và dữ liệu tra cứu kho tri thức.
     const value = this.pool.query<{ tags: string[] | null; products: { id: string; name: string }[] | null }>(
       `WITH visible AS MATERIALIZED (
          SELECT kd.tags, p.id, p.name
@@ -548,6 +567,7 @@ export class KnowledgeRepository {
     return value;
   }
 
+  /** Tìm chi tiết tài liệu được phép hiển thị công khai. */
   async detailPublic(id: string) {
     const docRes = await this.pool.query<Record<string, unknown>>(
       `SELECT kd.id, kd.product_id, p.name AS product_name,
@@ -587,6 +607,7 @@ export class KnowledgeRepository {
     const fullContent = chunks.map((c) => c.content).join('\n\n');
 
     // Related documents of same product or sharing tags
+    // Tìm chi tiết tài liệu được phép hiển thị công khai.
     const relatedRes = await this.pool.query<Record<string, unknown>>(
       `SELECT kd.id, kd.title, kd.tags, p.name AS product_name
        FROM knowledge_documents kd
@@ -625,6 +646,7 @@ export class KnowledgeRepository {
   }
 }
 
+/** Chia văn bản thành đoạn theo giới hạn byte dùng khi lập chỉ mục. */
 export function chunkText(content: string, maxChunkBytes = 12_000): string[] {
   const normalized = content.replaceAll('\u0000', '').trim();
   if (!normalized) return [];
@@ -647,6 +669,7 @@ export function chunkText(content: string, maxChunkBytes = 12_000): string[] {
   return chunks;
 }
 
+/** Chia văn bản có cấu trúc thành đoạn giữ ngữ cảnh đề mục. */
 export function chunkStructuredText(
   content: string,
   maxChunkBytes = 12_000,

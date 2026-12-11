@@ -1,3 +1,4 @@
+// Lưu hội thoại, tin nhắn và trạng thái bàn giao hỗ trợ trong PostgreSQL.
 import type { CitationDetail } from '../application/ports/ai-gateway.port.js';
 import type { AdvisorAnswer, AiTurn } from '../application/ai-advisor.service.js';
 import { createHash, randomUUID } from 'node:crypto';
@@ -86,12 +87,14 @@ function mapMessage(row: Record<string, unknown>): MessageRecord {
   };
 }
 
+/** Lưu hội thoại, tin nhắn và trạng thái bàn giao hỗ trợ trong PostgreSQL. */
 export class AssistanceSupportRepository {
   constructor(
     private readonly pool: Pool,
     private readonly notifications: InboxNotificationWriter,
   ) {}
 
+  /** Đọc ngữ cảnh hội thoại phục vụ tra cứu nguồn cho AI. */
   async aiContext(input: { conversationId: string; customerUserId: string }) {
     const conversation = await this.findConversationForActor({ sub: input.customerUserId, role: 'CUSTOMER' }, input.conversationId);
     if (!conversation) throw new Error('CONVERSATION_NOT_FOUND');
@@ -101,11 +104,13 @@ export class AssistanceSupportRepository {
     return { history, ...(conversation.contextType === 'PRODUCT' && conversation.contextId ? { productIds: [conversation.contextId] } : {}), ...(conversation.contextType === 'PLAN' && conversation.contextId ? { planIds: [conversation.contextId] } : {}) };
   }
 
+  /** Tìm câu trả lời AI đã lưu theo mã yêu cầu của client. */
   async findAiAnswer(conversationId: string, clientMessageId: string) {
     const result = await this.pool.query<Record<string, unknown>>(`SELECT * FROM messages WHERE conversation_id=$1 AND client_message_id=$2 AND sender_type='AI'`, [conversationId, clientMessageId]);
     return result.rows[0] ? mapMessage(result.rows[0]) : undefined;
   }
 
+  /** Mở hội thoại cho khách hàng với ngữ cảnh được yêu cầu. */
   async createConversation(customerUserId: string, input: CreateConversationDto) {
     return withTransaction(this.pool, async (client) => {
     const contextType = input.contextType ?? 'GENERAL';
@@ -155,10 +160,12 @@ export class AssistanceSupportRepository {
     });
   }
 
+  /** Liệt kê hội thoại mà tác nhân có quyền truy cập. */
   async listForActor(actor: ConversationActor) {
     return (await this.listForActorPage(actor, parsePagination({}))).items;
   }
 
+  /** Phân trang hội thoại theo phạm vi truy cập của tác nhân. */
   listForActorPage(actor: ConversationActor, pagination: Pagination) {
     if (actor.role === 'CUSTOMER') {
       return this.conversationPage('customer_user_id = $1', [actor.sub], pagination, 'updated_at');
@@ -169,10 +176,12 @@ export class AssistanceSupportRepository {
     return this.conversationPage(actor.role === 'SYSTEM_ADMIN' ? 'TRUE' : 'FALSE', [], pagination, 'updated_at');
   }
 
+  /** Đọc hàng đợi hội thoại chờ hỗ trợ. */
   async listSupportQueue(actor: ConversationActor) {
     return (await this.listSupportQueuePage(actor, parsePagination({}))).items;
   }
 
+  /** Phân trang các hội thoại trong hàng đợi hỗ trợ. */
   listSupportQueuePage(actor: ConversationActor, pagination: Pagination) {
     const queue = "status IN ('WAITING_SUPPORT', 'SUPPORT_ACTIVE')";
     if (actor.role === 'SYSTEM_ADMIN') return this.conversationPage(queue, [], pagination, 'created_at');
@@ -202,6 +211,7 @@ export class AssistanceSupportRepository {
     return { items: page.items.map(mapConversation), nextCursor: page.nextCursor };
   }
 
+  /** Tìm hội thoại trong phạm vi truy cập của tác nhân. */
   async findConversationForActor(actor: ConversationActor, conversationId: string) {
     const result = await this.pool.query<Record<string, unknown>>(
       `SELECT * FROM conversations
@@ -215,10 +225,12 @@ export class AssistanceSupportRepository {
     return result.rows[0] ? mapConversation(result.rows[0]) : null;
   }
 
+  /** Đọc lịch sử hội thoại theo quyền của tác nhân. */
   async listMessages(actor: ConversationActor, conversationId: string) {
     return (await this.listMessagesPage(actor, conversationId, parsePagination({})))?.items ?? null;
   }
 
+  /** Đọc một trang lịch sử hội thoại theo quyền của tác nhân. */
   async listMessagesPage(actor: ConversationActor, conversationId: string, pagination: Pagination) {
     const values: unknown[] = [conversationId, actor.role, actor.sub];
     const seek = pagination.cursor
@@ -227,6 +239,7 @@ export class AssistanceSupportRepository {
     values.push(pagination.limit + 1);
     // The access check and page share one MVCC snapshot. A left join also
     // distinguishes an allowed empty timeline from an inaccessible conversation.
+    // Đọc một trang lịch sử hội thoại theo quyền của tác nhân.
     const result = await this.pool.query<Record<string, unknown> & { id: string; server_sequence: string }>(
       `SELECT page.*
        FROM conversations c
@@ -250,6 +263,7 @@ export class AssistanceSupportRepository {
     return { items: page.items.reverse().map(mapMessage), nextCursor: page.nextCursor };
   }
 
+  /** Đọc tin nhắn xem trước của hội thoại trong hàng đợi hỗ trợ. */
   async listQueuePreviewMessages(actor: ConversationActor, conversationId: string) {
     if (actor.role !== 'SUPPORT_STAFF' && actor.role !== 'SYSTEM_ADMIN') return null;
     const result = await this.pool.query<Record<string, unknown>>(
@@ -268,8 +282,10 @@ export class AssistanceSupportRepository {
     return result.rows.filter((row) => row.id !== null).map(mapMessage);
   }
 
+  /** Chuyển hội thoại của khách sang hàng đợi hỗ trợ. */
   async requestSupport(customerUserId: string, conversationId: string, reason: string) {
     return withTransaction(this.pool, async (client) => {
+      // Khóa hội thoại của đúng khách hàng trước khi chuyển trạng thái hỗ trợ.
       const locked = await client.query<Record<string, unknown>>('SELECT * FROM conversations WHERE id=$1 AND customer_user_id=$2 FOR UPDATE', [conversationId, customerUserId]);
       if (!locked.rows[0]) throw new Error('CONVERSATION_NOT_FOUND');
       const current = mapConversation(locked.rows[0]);
@@ -290,6 +306,7 @@ export class AssistanceSupportRepository {
     });
   }
 
+  /** Cập nhật người nhận và cấp lease xử lý hội thoại. */
   async claimConversation(supportUserId: string, conversationId: string) {
     return withTransaction(this.pool, async (client) => {
       const locked = await this.lockConversation(client, conversationId);
@@ -299,6 +316,7 @@ export class AssistanceSupportRepository {
       if (current.status !== 'WAITING_SUPPORT') {
         throw new Error('CONVERSATION_ALREADY_CLAIMED');
       }
+      // Chỉ cập nhật các bản ghi còn thỏa điều kiện trạng thái và phạm vi truy vấn.
       const result = await client.query<Record<string, unknown>>(
         `UPDATE conversations
          SET assigned_support_user_id = $2, claimed_at = COALESCE(claimed_at, now()),
@@ -322,6 +340,7 @@ export class AssistanceSupportRepository {
     });
   }
 
+  /** Gia hạn lease xử lý theo phiên bản claim của nhân viên. */
   async heartbeat(supportUserId: string, conversationId: string, claimVersion: number) {
     return withTransaction(this.pool, async (client) => {
       await this.lockConversation(client, conversationId);
@@ -334,6 +353,7 @@ export class AssistanceSupportRepository {
     });
   }
 
+  /** Đưa các hội thoại có lease quá hạn trở lại hàng đợi. */
   async requeueExpiredClaims(): Promise<number> {
     const deadline = performance.now() + expiredClaimDrainBudgetMs;
     let total = 0;
@@ -347,6 +367,7 @@ export class AssistanceSupportRepository {
 
   private async requeueExpiredClaimBatch(): Promise<number> {
     return withTransaction(this.pool, async (client) => {
+      // Khóa các hàng được chọn và bỏ qua hàng đang khóa để các worker xử lý song song.
       const result = await client.query<{ id: string; claim_version: string; version: number }>(
         `WITH expired AS (
           SELECT id FROM conversations
@@ -373,6 +394,7 @@ export class AssistanceSupportRepository {
     });
   }
 
+  /** Giải phóng quyền xử lý của nhân viên đang giữ hội thoại. */
   async releaseConversation(supportUserId: string, conversationId: string, claimVersion?: number) {
     return withTransaction(this.pool, async (client) => {
       const locked = await this.lockConversation(client, conversationId);
@@ -402,6 +424,7 @@ export class AssistanceSupportRepository {
     });
   }
 
+  /** Cập nhật trạng thái đóng sau khi kiểm tra quyền xử lý hội thoại. */
   async closeConversation(actor: ConversationActor, conversationId: string, claimVersion?: number) {
     return withTransaction(this.pool, async (client) => {
       const locked = await this.lockConversation(client, conversationId);
@@ -413,6 +436,7 @@ export class AssistanceSupportRepository {
       }
       if (locked.rows[0].status === 'CLOSED') return mapConversation(locked.rows[0]);
       if (actor.role === 'SUPPORT_STAFF' && locked.rows[0].claim_valid !== true) throw new Error('CONVERSATION_CLAIM_EXPIRED');
+      // Chỉ cập nhật các bản ghi còn thỏa điều kiện trạng thái và phạm vi truy vấn.
       const result = await client.query<Record<string, unknown>>(
         `UPDATE conversations SET status = 'CLOSED', closed_at = now(), version = version + 1, updated_at = now()
          WHERE id = $1 AND status <> 'CLOSED' AND (
@@ -428,6 +452,7 @@ export class AssistanceSupportRepository {
     });
   }
 
+  /** Ghi tin nhắn trong phạm vi hội thoại mà người gửi được phép truy cập. */
   async appendMessage(input: {
     claimVersion?: number;
     actorUserId: string;
@@ -481,8 +506,10 @@ export class AssistanceSupportRepository {
     });
   }
 
+  /** Lưu câu trả lời và nguồn AI theo định danh tin nhắn của client. */
   async appendAiMessage(input: { clientMessageId: string; conversationId: string; content: string; citedSourceIds: string[]; grounded: boolean;citationDetails?:CitationDetail[]; aiMetadata?: Partial<AdvisorAnswer> }) {
     return withTransaction(this.pool, async (client) => {
+      // Đọc trạng thái dưới khóa để tránh ghi câu trả lời AI sau khi hội thoại đổi luồng.
       const locked = await client.query<{ status: string }>('SELECT status FROM conversations WHERE id = $1 FOR UPDATE', [input.conversationId]);
       if (!locked.rows[0]) throw new Error('CONVERSATION_NOT_FOUND');
       if (locked.rows[0].status === 'CLOSED') throw new Error('CONVERSATION_CLOSED');
@@ -498,6 +525,7 @@ export class AssistanceSupportRepository {
     });
   }
 
+  /** Lưu câu hỏi của khách theo định danh tin nhắn của client. */
   async appendCustomerMessage(input: { clientMessageId: string; conversationId: string; customerUserId: string; content: string }) {
     return withTransaction(this.pool, async (client) => {
       const locked = await client.query<Record<string, unknown>>(

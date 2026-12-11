@@ -1,3 +1,4 @@
+// Lưu phiên bản cấu hình kết nối và trạng thái xác minh trong PostgreSQL.
 import type { Pool } from 'pg';
 import { withTransaction } from '../../../platform/database/with-transaction.js';
 import type { EncryptedLicenseSecret } from './license-secret-codec.js';
@@ -17,8 +18,10 @@ export interface ProviderIntegrationRow {
   authorized_at: Date;
 }
 
+/** Đồng bộ cập nhật cấu hình với những lần giao đang chờ phiên bản đó. */
 export class ProviderIntegrationRepository {
   constructor(private readonly pool: Pool) {}
+  /** Đọc cấu hình theo tài khoản nhà cung cấp. */
   async find(providerId: string): Promise<ProviderIntegrationRow | null> {
     return (
       (
@@ -29,12 +32,14 @@ export class ProviderIntegrationRepository {
       ).rows[0] ?? null
     );
   }
+  /** Lưu phiên bản cấu hình mới và vô hiệu cơ sở giao khóa đã cũ. */
   async save(
     providerId: string,
     url: string,
     secret: EncryptedLicenseSecret | null,
     expectedVersion: number,
   ) {
+    // Ghi phiên bản cấu hình và cập nhật các lần giao cũ trong cùng transaction để worker thấy trạng thái nhất quán.
     return withTransaction(this.pool, async (client) => {
       const values = [
         providerId,
@@ -71,6 +76,7 @@ export class ProviderIntegrationRepository {
       return row ?? null;
     });
   }
+  /** Ghi xác minh khi kết quả kiểm tra vẫn khớp phiên bản cấu hình. */
   async verify(providerId: string, version: number): Promise<boolean> {
     return (
       (
@@ -82,6 +88,7 @@ export class ProviderIntegrationRepository {
       ).rowCount === 1
     );
   }
+  /** Đổi trạng thái tích hợp nếu đáp ứng ràng buộc xác minh. */
   async setEnabled(
     providerId: string,
     version: number,

@@ -1,3 +1,4 @@
+// Thực thi HTTP outbound để trao đổi dữ liệu giao license với nhà cung cấp.
 import { lookup } from 'node:dns/promises';
 import { request as httpsRequest } from 'node:https';
 import { request as httpRequest } from 'node:http';
@@ -61,12 +62,15 @@ export function validateProviderUrl(value: string, localOrigin?: string): URL {
 }
 
 /** DNS is resolved and validated once per request, then pinned in the socket lookup. */
+/** Kiểm tra đích kết nối rồi gửi thông điệp và chuẩn hóa lỗi vận chuyển. */
 export class HttpProviderLicenseGateway implements ProviderLicenseGatewayPort {
   constructor(private readonly localOrigin?: string) {}
+  /** Kiểm tra URL theo các giới hạn áp dụng cho endpoint nhà cung cấp. */
   validateEndpoint(endpoint: string): void {
     validateProviderUrl(endpoint, this.localOrigin);
   }
 
+  /** Gửi thông điệp kèm idempotency key và nhận phản hồi trong giới hạn thời gian. */
   async send(
     endpoint: string,
     token: string,

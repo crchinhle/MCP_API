@@ -1,3 +1,7 @@
+/**
+ * Màn hình so sánh từ 2 đến 4 gói bản quyền (tầng presentation).
+ * Cho phép chọn gói, đối chiếu các tiêu chí (giá, thời hạn, thiết bị, quyền lợi) và chuyển sang mua gói đã chọn.
+ */
 import { SearchOutlined, SwapOutlined } from '@ant-design/icons';
 import { Button, Checkbox, Input, Table } from 'antd';
 import { useMemo, useState } from 'react';
@@ -26,6 +30,7 @@ import {
 } from '../components/WorkspacePrimitives';
 import { entitlementDisplayLabel } from './planEntitlements';
 
+/** Định dạng giá trị của từng tiêu chí trong bảng so sánh gói (tiền tệ, thời hạn, số thiết bị hoặc danh sách quyền lợi). */
 function renderDimensionValue(key: string, value: unknown): React.ReactNode {
   if (key === 'priceVnd' && typeof value === 'number') {
     return <MoneyValue align="left" amount={formatVnd(value)} strong />;
@@ -48,6 +53,10 @@ function renderDimensionValue(key: string, value: unknown): React.ReactNode {
   return '—';
 }
 
+/**
+ * Hiển thị bộ chọn gói (tối đa 4 gói, hỗ trợ khởi tạo từ query param `?ids=...`) và bảng so sánh lấy từ `useComparePlans`.
+ * Tác dụng phụ: mở `PurchaseFlowModal` nếu đã đăng nhập, hoặc điều hướng sang `/auth?mode=login&redirect=...` để đăng nhập rồi quay lại checkout.
+ */
 export function ComparePlansScreen() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
@@ -238,6 +247,7 @@ export function ComparePlansScreen() {
                       block
                       type="primary"
                       onClick={() => {
+                        // Khách đã đăng nhập mở ngay modal mua; khách chưa đăng nhập chuyển qua luồng auth kèm đích quay lại checkout.
                         if (auth?.user) setPurchase({ product, planId: choice.id });
                         else {
                           const checkout = `/buyer/checkout?product=${encodeURIComponent(choice.productSlug)}&planId=${encodeURIComponent(choice.id)}`;

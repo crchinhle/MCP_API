@@ -1,3 +1,7 @@
+/**
+ * Màn hình WebView nhúng cổng thanh toán SePay trong tầng presentation.
+ * Đảm nhận hiển thị trang thanh toán, bắt URL trả về và xử lý lỗi tải trang mà không làm mất ngữ cảnh đơn hàng.
+ */
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, BackHandler, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -18,6 +22,10 @@ export interface PaymentGatewayScreenProps {
   readonly onShouldStartLoadUrl: (url: string) => boolean;
 }
 
+/**
+ * Render WebView gửi form thanh toán SePay từ dữ liệu phiên checkout.
+ * Chặn nút back phần cứng để quay về màn hình trạng thái đơn và cung cấp nút tải lại khi gặp lỗi mạng/HTTP.
+ */
 export function PaymentGatewayScreen({
   checkout,
   onBack,
@@ -29,6 +37,7 @@ export function PaymentGatewayScreen({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
 
+  // Chặn nút back phần cứng trên Android để luôn đóng WebView có kiểm soát và quay về màn hình trạng thái đơn.
   useEffect(() => {
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
       onBack();
@@ -37,6 +46,7 @@ export function PaymentGatewayScreen({
     return () => subscription?.remove?.();
   }, [onBack]);
 
+  // Tăng reloadKey để remount WebView sạch sẽ khi người dùng thử tải lại sau lỗi.
   const handleRetryPage = () => {
     setLoadError(null);
     setLoading(true);
@@ -118,6 +128,7 @@ export function PaymentGatewayScreen({
             setLoading(true);
             setLoadError(null);
           }}
+          // Chặn URL return của SePay để app tự đồng bộ trạng thái; chỉ cho phép about:blank hoặc HTTPS để đảm bảo an toàn.
           onShouldStartLoadWithRequest={(request) => {
             if (onShouldStartLoadUrl(request.url)) {
               return false;

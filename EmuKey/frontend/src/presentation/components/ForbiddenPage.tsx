@@ -1,6 +1,12 @@
+/**
+ * Tầng presentation: Trang trạng thái 403 hiển thị khi người dùng đã đăng nhập nhưng không có quyền truy cập route.
+ */
 import { Result, Button } from 'antd';
 import { LockOutlined } from '@ant-design/icons';
 
+/**
+ * Hiển thị thông báo không có quyền truy cập kèm nút về trang chủ và quay lại trang trước.
+ */
 export function ForbiddenPage() {
   return (
     <main className="state-page" id="main-content" tabIndex={-1}>

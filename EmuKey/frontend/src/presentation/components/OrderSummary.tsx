@@ -1,4 +1,7 @@
-﻿import { CheckOutlined, ClockCircleOutlined, MinusOutlined } from '@ant-design/icons';
+﻿/**
+ * Tầng presentation: hiển thị bản tóm tắt snapshot đơn hàng (sản phẩm, gói, giảm giá, tổng tiền, hạn thanh toán và quyền lợi).
+ */
+import { CheckOutlined, ClockCircleOutlined, MinusOutlined } from '@ant-design/icons';
 import { useEffect, useState } from 'react';
 import type { StatusTone } from '../../domain/workspace';
 import { formatDateTimeVi } from '../formatters';
@@ -60,6 +63,7 @@ const orderStatuses: Record<string, { label: string; tone: StatusTone }> = {
   CANCELLED: { label: 'Đã hủy', tone: 'error' },
 };
 
+/** Chuyển cặp key-value quyền lợi sang nhãn tiếng Việt hiển thị cho khách hàng; bỏ qua key nội bộ không công khai. */
 export function entitlementLabel(key: string, value: unknown): string | null {
   const label = entitlementLabels[key];
   if (!label) return null;
@@ -68,6 +72,7 @@ export function entitlementLabel(key: string, value: unknown): string | null {
   return `${label}: Chưa có thông tin`;
 }
 
+/** Hiển thị danh sách quyền lợi công khai của gói dựa trên bảng ánh xạ `entitlementLabels`. */
 export function OrderEntitlements({
   entitlements,
 }: {
@@ -94,10 +99,12 @@ export function OrderEntitlements({
   );
 }
 
+// Loại bỏ chuỗi rỗng và ký tự gạch ngang placeholder ('—') để phân biệt rõ trường chưa có dữ liệu.
 function hasValue(value?: string | null): value is string {
   return Boolean(value && value.trim() !== '' && value.trim() !== '—');
 }
 
+/** Đồng hồ đếm ngược thời gian còn lại trước hạn thanh toán, tự cập nhật mỗi giây. */
 function PaymentCountdown({ dueAt }: { readonly dueAt: string }) {
   const [now, setNow] = useState(() => Date.now());
   const deadline = Date.parse(dueAt);
@@ -132,6 +139,9 @@ function PaymentCountdown({ dueAt }: { readonly dueAt: string }) {
   );
 }
 
+/**
+ * Hiển thị khối chi tiết đơn hàng từ snapshot bất biến do backend trả về, hỗ trợ ghim sticky và đếm ngược khi đang chờ thanh toán.
+ */
 export function OrderSummary({
   order,
   sticky = false,

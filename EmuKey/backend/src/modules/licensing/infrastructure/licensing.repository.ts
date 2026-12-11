@@ -1,3 +1,4 @@
+// Lưu thao tác thiết bị và lệnh vòng đời license trong PostgreSQL.
 import { randomUUID } from 'node:crypto';
 
 import { keccak256, stringToHex, type Hex } from 'viem';
@@ -54,12 +55,14 @@ function mapCommand(row: Record<string, unknown>): LicenseCommandResult {
   };
 }
 
+/** Khóa dữ liệu license khi ghi thay đổi phụ thuộc trạng thái và thứ tự lệnh. */
 export class LicensingRepository {
   constructor(
     private readonly pool: Pool,
     private readonly handoff?: import('../application/provider-handoff.service.js').ProviderHandoffService,
   ) {}
 
+  /** Cập nhật trường mô tả của thiết bị trong phạm vi chủ sở hữu. */
   async updateDeviceMetadata(customerId:string,licenseId:string,deviceId:string,input:{displayName?:string;platform?:string}) {
     const result=await this.pool.query<Record<string,unknown>>(`UPDATE license_devices d
       SET display_name=CASE WHEN $4::text IS NULL THEN display_name ELSE NULLIF(btrim($4),'') END,
@@ -71,6 +74,7 @@ export class LicensingRepository {
       activatedAt:row.activated_at,revokedAt:row.revoked_at,displayName:row.display_name,platform:row.platform}:null;
   }
 
+  /** Đọc trạng thái và tiến độ lệnh theo phạm vi người gọi. */
   async commandStatus(actorUserId: string, commandId: string) {
     const result = await this.pool.query<Record<string, unknown>>(
       `SELECT command.id, command.command_type, command.license_id,
@@ -93,6 +97,7 @@ export class LicensingRepository {
     } : null;
   }
 
+  /** Truy vấn lịch sử vòng đời đã phân trang. */
   async lifecycleHistory(
     licenseId: string,
     actorUserId: string,
@@ -106,6 +111,7 @@ export class LicensingRepository {
     };
     const { cursor, limit } = page;
     const { rows } = await this.pool.query<HistoryRow | { commandId: null }>(
+      // Ghép lệnh với license và giới hạn quyền đọc trước khi phân trang lịch sử vòng đời.
       `SELECT command.id AS "commandId", command.command_type AS action,
               command.payload->>'reason' AS reason,
               command.payload->>'actorUserId' AS "actorUserId", actor.display_name AS "actorName",
@@ -144,6 +150,7 @@ export class LicensingRepository {
     };
   }
 
+  /** Đọc dữ liệu bảo mật làm cơ sở kiểm tra thao tác license. */
   async findSecurity(
     licenseId: string,
     actorUserId?: string,
@@ -169,6 +176,7 @@ export class LicensingRepository {
     };
   }
 
+  /** Tìm license tương ứng với dữ liệu dùng trong luồng kích hoạt. */
   async findActivationLicense(activationCommitment: Hex): Promise<LicenseSecurityRecord | null> {
     const result = await this.pool.query<Record<string, unknown>>(
       `SELECT id, provider_user_id, customer_user_id, status, expires_at,
@@ -191,6 +199,7 @@ export class LicensingRepository {
     };
   }
 
+  /** Tìm thiết bị theo tham chiếu trong một license. */
   async findDevice(
     licenseId: string,
     deviceRef: string,
@@ -206,6 +215,7 @@ export class LicensingRepository {
       : null;
   }
 
+  /** Tìm thiết bị theo ID trong phạm vi license được chỉ định. */
   async findDeviceById(licenseId: string, deviceId: string) {
     const result = await this.pool.query<Record<string, unknown>>(
        `SELECT id, device_ref, status, device_signer_address, binding_generation,
@@ -220,6 +230,7 @@ export class LicensingRepository {
        : null;
   }
 
+  /** Khóa license và thiết bị khi kiểm tra số chỗ và tạo lệnh liên kết. */
   async createDeviceCommand(
     actorUserId: string | null,
     licenseId: string,
@@ -230,6 +241,7 @@ export class LicensingRepository {
     config: LicenseCommandConfig,
     verifiedKey?: { commitment: Hex; keyVersion: number },
   ): Promise<DeviceMutationResult> {
+    // Giữ khóa license khi kiểm tra thiết bị và số chỗ để hai kích hoạt không cùng dùng chỗ cuối.
     return this.transaction(async (client) => {
       const license = await this.lockLicense(client, licenseId);
       if (actorUserId) this.requireCustomer(license, actorUserId);
@@ -301,6 +313,7 @@ export class LicensingRepository {
     });
   }
 
+  /** Khóa trạng thái thiết bị khi tạo lệnh thu hồi. */
   async createDeviceRevokeCommand(
     actorUserId: string,
     licenseId: string,
@@ -346,6 +359,7 @@ export class LicensingRepository {
     });
   }
 
+  /** Tạo lệnh xoay khóa trên cơ sở phiên bản và trạng thái hiện tại. */
   async createRotationCommand(
     actorUserId: string,
     licenseId: string,
@@ -393,6 +407,7 @@ export class LicensingRepository {
     });
   }
 
+  /** Tạo lệnh vòng đời theo thứ tự hiện tại và trạng thái license. */
   async createLifecycleCommand(
     actorUserId: string,
     licenseId: string,
@@ -423,6 +438,7 @@ export class LicensingRepository {
 
   private async lockLicense(client: PoolClient, licenseId: string): Promise<LicenseSecurityRecord> {
     const result = await client.query<Record<string, unknown>>(
+      // Khóa license để tuần tự hóa thao tác thiết bị, xoay khóa và thay đổi vòng đời.
       `SELECT id, provider_user_id, customer_user_id, status, expires_at,
               max_active_devices, activation_commitment, activation_key_version
        FROM licenses WHERE id=$1 FOR UPDATE`,
@@ -481,6 +497,7 @@ export class LicensingRepository {
       chain_id: string;
       contract_address: string;
     }>(
+      // Đọc thứ tự lệnh, registry gốc và event canonical làm cơ sở cho lệnh mới.
       `SELECT latest.id, latest.license_command_sequence, issue.network, issue.chain_id, issue.contract_address,
               (
                 SELECT confirmed.confirmation_chain_event_id

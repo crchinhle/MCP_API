@@ -1,3 +1,4 @@
+// Định nghĩa hợp đồng phân tích câu hỏi và trả lời dựa trên nguồn.
 export const AI_GATEWAY = Symbol('AI_GATEWAY');
 
 export interface GroundingSource {
@@ -43,6 +44,7 @@ export interface GroundedAnswer {
   grounded: boolean;
 }
 
+/** Định nghĩa hợp đồng phân tích câu hỏi và trả lời dựa trên nguồn. */
 export interface AiGatewayPort {
   understandQuestion?(input: {
     signal?: AbortSignal;

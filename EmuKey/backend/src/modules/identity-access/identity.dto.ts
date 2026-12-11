@@ -1,3 +1,4 @@
+// Khai báo DTO NestJS cho hợp đồng HTTP về tài khoản và phiên đăng nhập.
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import {
@@ -18,6 +19,7 @@ const STRONG_PASSWORD_OPENAPI_PATTERN =
 const STRONG_PASSWORD_MESSAGE =
   'password must contain at least one uppercase letter, one lowercase letter, one number, and one special character';
 
+/** Ràng buộc email và mật khẩu đầu vào của luồng đăng nhập. */
 export class CredentialsDto {
   @ApiProperty({ format: 'email' })
   @IsEmail()
@@ -30,6 +32,7 @@ export class CredentialsDto {
   password!: string;
 }
 
+/** Nhận refresh token được ứng dụng native quản lý. */
 export class NativeRefreshDto {
   @ApiProperty({ minLength: 32, maxLength: 256 })
   @IsString()
@@ -37,6 +40,7 @@ export class NativeRefreshDto {
   refreshToken!: string;
 }
 
+/** Mô tả thông tin người dùng trong phản hồi phiên native. */
 export class NativeUserDto {
   @ApiProperty({ format: 'uuid' }) id!: string;
   @ApiProperty({ format: 'email' }) email!: string;
@@ -48,12 +52,14 @@ export class NativeUserDto {
   @ApiProperty({ type: String, nullable: true }) organizationName!: string | null;
 }
 
+/** Mô tả cặp token và người dùng của phiên native. */
 export class NativeSessionDto {
   @ApiProperty() accessToken!: string;
   @ApiProperty() refreshToken!: string;
   @ApiProperty({ type: NativeUserDto }) user!: NativeUserDto;
 }
 
+/** Biểu diễn các trường tài khoản có thể trả về qua API. */
 export class PublicIdentityUserDto implements PublicIdentityUser {
   @ApiProperty({ format: 'uuid' }) id!: string;
   @ApiProperty({ format: 'email' }) email!: string;
@@ -68,6 +74,7 @@ export class PublicIdentityUserDto implements PublicIdentityUser {
   @ApiProperty({ type: String, nullable: true }) organizationName!: string | null;
 }
 
+/** Ràng buộc dữ liệu đăng ký khách hàng. */
 export class RegisterDto extends CredentialsDto {
   @ApiProperty({ minLength: 1, maxLength: 255 })
   @IsString()
@@ -79,6 +86,7 @@ export class RegisterDto extends CredentialsDto {
   customerType!: 'BUSINESS' | 'INDIVIDUAL' | 'STUDENT';
 }
 
+/** Ràng buộc dữ liệu dùng để gửi lời mời nhà cung cấp. */
 export class InviteProviderDto {
   @ApiProperty({ format: 'email', maxLength: 254 })
   @Transform(({ value }: { value: unknown }) => typeof value === 'string' ? value.trim().toLowerCase() : value)
@@ -87,6 +95,7 @@ export class InviteProviderDto {
   email!: string;
 }
 
+/** Nhận token bí mật dùng để tra cứu lời mời. */
 export class ProviderInvitationTokenDto {
   @ApiProperty({ minLength: 43, maxLength: 43 })
   @IsString()
@@ -94,6 +103,7 @@ export class ProviderInvitationTokenDto {
   token!: string;
 }
 
+/** Nhận token cùng thông tin thiết lập tài khoản nhà cung cấp. */
 export class AcceptProviderInvitationDto extends ProviderInvitationTokenDto {
   @ApiProperty({ minLength: 1, maxLength: 255 })
   @Transform(({ value }: { value: unknown }) => typeof value === 'string' ? value.trim() : value)
@@ -114,11 +124,13 @@ export class AcceptProviderInvitationDto extends ProviderInvitationTokenDto {
   password!: string;
 }
 
+/** Biểu diễn thông tin tối thiểu để xác nhận lời mời trước khi dùng. */
 export class ProviderInvitationPreviewDto {
   @ApiProperty({ format: 'email' }) email!: string;
   @ApiProperty({ format: 'date-time' }) expiresAt!: string;
 }
 
+/** Mô tả bản ghi lời mời cho giao diện quản trị. */
 export class ProviderInvitationDto extends InviteProviderDto {
   @ApiProperty({ format: 'uuid' }) id!: string;
   @ApiProperty({ format: 'date-time' }) expiresAt!: string;
@@ -127,6 +139,7 @@ export class ProviderInvitationDto extends InviteProviderDto {
   @ApiProperty({ enum: ['PENDING', 'EXPIRED', 'ACCEPTED'] }) status!: string;
 }
 
+/** Mô tả tài khoản nhà cung cấp sau khi chấp nhận lời mời. */
 export class ProviderAccountDto {
   @ApiProperty({ format: 'uuid' }) id!: string;
   @ApiProperty({ format: 'email' }) email!: string;
@@ -135,6 +148,7 @@ export class ProviderAccountDto {
   @ApiProperty({ enum: ['ACTIVE'] }) status!: string;
 }
 
+/** Nhận token do hệ thống gửi để xác minh thao tác. */
 export class TokenDto {
   @ApiProperty({ minLength: 20 })
   @IsString()
@@ -142,12 +156,14 @@ export class TokenDto {
   token!: string;
 }
 
+/** Chuẩn hóa dữ liệu đầu vào của các yêu cầu gửi email. */
 export class EmailDto {
   @ApiProperty({ format: 'email' })
   @IsEmail()
   email!: string;
 }
 
+/** Nhận token đặt lại cùng mật khẩu mới. */
 export class ResetPasswordDto {
   @ApiProperty()
   @IsString()
@@ -161,6 +177,7 @@ export class ResetPasswordDto {
   password!: string;
 }
 
+/** Yêu cầu cả mật khẩu hiện tại lẫn mật khẩu thay thế. */
 export class ChangePasswordDto {
   @ApiProperty({ minLength: 1 })
   @IsString()
@@ -173,6 +190,7 @@ export class ChangePasswordDto {
   password!: string;
 }
 
+/** Ràng buộc các trường người dùng có thể gửi để cập nhật hồ sơ. */
 export class ProfileDto {
   @ApiPropertyOptional()
   @IsOptional()

@@ -1,3 +1,4 @@
+// Lưu đơn, lượt thanh toán, sự kiện gateway và các tác vụ phát hành license trong PostgreSQL.
 import { priceWithPromotion } from '../../promotions/application/promotion-redemption.js';
 import { normalizePromotionCode } from '../../promotions/domain/promotion-pricing.js';
 import type { ReviewPaymentDto } from '../presentation/commerce.dto.js';
@@ -293,6 +294,7 @@ function paymentWindow(receivedAt: string, providerOccurredAt: string, timingBas
     AND (pa.status <> 'SUPERSEDED' OR ${effectiveAt} < pa.superseded_at)`;
 }
 
+/** Bảo vệ tính nhất quán giữa trạng thái đơn, giao dịch thanh toán và lệnh cấp license. */
 export class CommerceRepository {
   constructor(
     private readonly pool: Pool,
@@ -308,6 +310,7 @@ export class CommerceRepository {
     }
   }
 
+  /** Giữ idempotency theo khách hàng và ghi snapshot giá cùng đơn trong transaction. */
   async createOrder(
     customerUserId: string,
     idempotencyKey: string,
@@ -320,6 +323,7 @@ export class CommerceRepository {
   ): Promise<OrderRecord> {
     const code = promotionCode === undefined ? null : normalizePromotionCode(promotionCode);
     return withTransaction(this.pool, async (client) => {
+      // Khóa theo khách hàng và idempotency key để hai request đồng thời không tạo hai đơn.
       await client.query(
         'SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))',
         [`${customerUserId.toLowerCase()}:${idempotencyKey.toLowerCase()}`],
@@ -383,6 +387,7 @@ export class CommerceRepository {
       }, true);
       const orderNumber = `EMU-${id.replaceAll('-', '').slice(0, 20).toUpperCase()}`;
       const result = await client.query<Record<string, unknown>>(
+        // Ghi snapshot giá, khuyến mãi và điều khoản cùng đơn để checkout dùng dữ liệu đã chốt.
         `INSERT INTO orders
           (id, order_number, idempotency_key, customer_user_id, provider_user_id,
            product_id, plan_id, target_license_id,
@@ -438,6 +443,7 @@ export class CommerceRepository {
     });
   }
 
+  /** Tính giá và khả năng áp dụng khuyến mãi cho lựa chọn mua. */
   async quotePromotion(
     customerUserId: string,
     planId: string,
@@ -465,6 +471,7 @@ export class CommerceRepository {
     selection: PurchaseSelection,
   ) {
     const selected = await client.query<Record<string, unknown>>(
+      // Đọc gói và dữ liệu nhà cung cấp làm cơ sở báo giá khuyến mãi.
       `SELECT pl.*, p.provider_user_id, p.name AS product_name,
               COALESCE(u.organization_name, u.display_name) AS provider_name, u.provider_chain_address, u.provider_chain_namespace
        FROM plans pl
@@ -506,11 +513,13 @@ export class CommerceRepository {
     return { plan, base, purchase, renewalConfiguration };
   }
 
+  /** Tìm đơn gia hạn đang chờ xử lý cho license. */
   async findPendingRenewal(customerUserId: string, licenseId: string): Promise<OrderRecord | null> {
     const result = await this.pool.query<Record<string, unknown>>(PENDING_RENEWAL, [customerUserId, licenseId]);
     return result.rows[0] ? mapOrder(result.rows[0]) : null;
   }
 
+  /** Đọc dữ liệu gói và license cần cho báo giá gia hạn. */
   async findRenewalOffer(customerUserId: string, licenseId: string) {
     const result = await this.pool.query<Record<string, unknown>>(`
       SELECT l.expires_at, l.status, l.plan_id, pl.name AS plan_name, pl.price_vnd,
@@ -532,9 +541,11 @@ export class CommerceRepository {
     } : null;
   }
 
+  /** Cập nhật có điều kiện các đơn quá hạn sang trạng thái hủy. */
   async cancelOverdueOrders(customerUserId?: string): Promise<number> {
     // Release the batch's order locks without per-order database round trips.
     const scope = customerUserId === undefined ? '' : 'AND customer_user_id = $1';
+    // Chọn nhóm đơn quá hạn không bị khóa rồi hủy đơn và cập nhật lượt thanh toán trong cùng truy vấn.
     const result = await this.pool.query<{ count: number }>(`WITH due AS (
       SELECT id FROM orders
       WHERE order_status IN ('WAITING_SERVICE_TERMS_ACCEPTANCE', 'WAITING_PAYMENT')
@@ -554,6 +565,7 @@ export class CommerceRepository {
     return result.rows[0]?.count ?? 0;
   }
 
+  /** Đọc đơn đã lọc theo khách hàng. */
   async findOrder(
     customerUserId: string,
     id: string,
@@ -566,11 +578,13 @@ export class CommerceRepository {
     return result.rows[0] ? mapOrder(result.rows[0]) : null;
   }
 
+  /** Phân trang đơn theo quyền sở hữu và cursor. */
   async listCustomerOrders(customerUserId: string, pagination: Pagination) {
     const parameters: (string | number)[] = [customerUserId];
     const cursor = beforeCursor(pagination, parameters, 'o.created_at', 'o.id');
     const limit = parameters.push(pagination.limit + 1);
     const result = await this.pool.query<Record<string, unknown>>(
+      // Phân trang đơn của khách trước khi ghép thông tin hiển thị để giới hạn số dòng cần xử lý.
       `WITH page AS (
          SELECT ${ORDER_SUMMARY_COLUMNS}
          FROM orders o
@@ -588,6 +602,7 @@ export class CommerceRepository {
     return { items: page.items.map(mapOrderSummary), nextCursor: page.nextCursor };
   }
 
+  /** Khóa đơn khi ghi nhận phiên bản điều khoản khách đã chấp nhận. */
   async acceptServiceTerms(
     customerUserId: string,
     id: string,
@@ -620,6 +635,7 @@ export class CommerceRepository {
     });
   }
 
+  /** Chuyển đơn đủ điều kiện sang trạng thái hủy trong transaction. */
   async cancelOrder(customerUserId: string, id: string): Promise<OrderRecord> {
     return withTransaction(this.pool, async (client) => {
       await client.query("SET LOCAL lock_timeout = '1s'");
@@ -649,6 +665,7 @@ export class CommerceRepository {
     });
   }
 
+  /** Đọc đơn và lượt hiện tại để áp dụng chính sách retry. */
   async paymentRetryDecision(customerUserId: string, id: string): Promise<PaymentRetryDecision> {
     return (await this.readPaymentRetry(customerUserId, id, this.pool)).decision;
   }
@@ -666,6 +683,7 @@ export class CommerceRepository {
       pending_amount_vnd: string | null;
       pending_expires_at: Date | null;
     }>(
+      // Đọc đồng hồ DB, trạng thái đơn và giao dịch đang rà soát để quyết định retry nhất quán.
       `SELECT o.order_status, o.payment_due_at, statement_timestamp() AS checked_at,
               EXISTS (SELECT 1 FROM payment_transactions pt WHERE pt.order_id=o.id AND pt.review_status='OPEN') AS has_open_review,
               EXISTS (
@@ -704,6 +722,7 @@ export class CommerceRepository {
     return { decision, pending };
   }
 
+  /** Kiểm tra lại điều kiện dưới khóa trước khi tiếp tục hoặc tạo lượt thanh toán. */
   async prepareCheckout(
     customerUserId: string,
     id: string,
@@ -735,6 +754,7 @@ export class CommerceRepository {
 
         const attemptId = randomUUID();
         const checkoutReference = newReference ?? attemptId;
+        // Hạn của lượt mới không vượt hạn đơn, kể cả khi khách checkout gần thời điểm hết hạn.
         const { rows: [created] } = await client.query<{ amount_vnd: string; expires_at: Date }>(
           `INSERT INTO payment_attempts
             (id, order_id, attempt_no, provider_reference, amount_vnd, expires_at)
@@ -777,6 +797,7 @@ export class CommerceRepository {
     if (!decision.allowed && !decision.canResume) throw new Error('PAYMENT_ATTEMPT_NOT_RETRYABLE');
   }
 
+  /** Tìm lượt thanh toán còn hoạt động của đơn thuộc khách hàng. */
   async findActivePaymentAttempt(customerId: string, orderId: string, attemptId: string) {
     const { rows: [attempt] } = await this.pool.query<{
       id: string; provider_reference: string; amount_vnd: string; expires_at: Date;
@@ -793,6 +814,7 @@ export class CommerceRepository {
     };
   }
 
+  /** Ghi thất bại cho lượt checkout đã tạo. */
   async failCheckout(attemptId: string): Promise<void> {
     await this.pool.query(
       `UPDATE payment_attempts
@@ -802,6 +824,7 @@ export class CommerceRepository {
     );
   }
 
+  /** Đọc bằng chứng thanh toán sandbox dùng để đối soát. */
   async findSandboxPaymentEvidence(id: string): Promise<{ event: VerifiedPaymentEvent; payload: unknown } | null> {
     const result = await this.pool.query<Record<string, unknown>>(
       `SELECT pt.*, pa.provider_reference FROM payment_transactions pt
@@ -819,6 +842,7 @@ export class CommerceRepository {
       payload: (row.raw_payload as { payload: unknown }).payload };
   }
 
+  /** Ghi nhận sự kiện idempotent và cập nhật đơn, license hoặc hàng đợi rà soát trong transaction. */
   async ingestPayment(
     event: VerifiedPaymentEvent,
     rawPayload: unknown,
@@ -834,6 +858,7 @@ export class CommerceRepository {
         payload: rawPayload,
         protocolVersion: event.protocolVersion,
       });
+      // Khóa theo ID sự kiện trước khi đọc lại để webhook gửi đồng thời chỉ kích hoạt luồng xử lý một lần.
       await client.query(
         'SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))',
         [`payment-event:${event.eventId}`],
@@ -869,6 +894,7 @@ export class CommerceRepository {
         const order = await client.query('SELECT id FROM orders WHERE id = $1 FOR UPDATE', [attempt.order_id]);
         if (order.rowCount) {
           const attemptResult = await client.query<Record<string, unknown>>(
+            // Khóa lượt sau khi khóa đơn rồi ghép dữ liệu dùng để đối chiếu số tiền và người bán.
             `WITH locked_attempt AS MATERIALIZED (
                SELECT * FROM payment_attempts WHERE id = $1 AND order_id = $2 AND provider_reference = $3 FOR UPDATE
              )
@@ -981,6 +1007,7 @@ export class CommerceRepository {
         );
         return { classification: 'DUPLICATE', transactionId };
       }
+      // Cho phép xét giao dịch trong cửa sổ hợp lệ nếu đơn bị hủy tự động hoặc lượt cũ đã bị thay thế.
       const eligibleStatus =
         (row.order_status === 'WAITING_PAYMENT' || (!reconciliation?.manual && row.order_status === 'CANCELLED' && row.auto_cancelled === true)) &&
         ['PENDING', 'EXPIRED', 'SUPERSEDED'].includes(String(row.payment_attempt_status));
@@ -1003,6 +1030,7 @@ export class CommerceRepository {
       } else {
         // The ingest trigger stamps received_at with this INSERT's statement_timestamp().
         const { rows: [inserted] } = await client.query<{ classification: 'MATCHED' | 'UNMATCHED'; effective_payment_at: Date }>(
+          // Phân loại theo cửa sổ thanh toán ngay lúc ghi để dùng cùng mốc với thời điểm nhận do DB đóng dấu.
           `WITH eligibility AS (
              SELECT $10::boolean AND (${paymentWindow('statement_timestamp()', '$8::timestamptz', '$9')}) IS TRUE AS eligible
              FROM orders o JOIN payment_attempts pa ON pa.order_id = o.id
@@ -1036,6 +1064,7 @@ export class CommerceRepository {
         [attemptId],
       );
       await client.query(
+        // Chốt lượt thành công và đóng các lượt còn lại để chúng không tiếp tục được sử dụng cho đơn.
         `UPDATE payment_attempts
          SET status = 'EXPIRED'
          WHERE order_id = $1 AND id <> $2 AND status = 'PENDING'
@@ -1061,6 +1090,7 @@ export class CommerceRepository {
         licenseId = issuance.licenseId;
         const publicId = `EMU-${licenseId.replaceAll('-', '').slice(0, 20).toUpperCase()}`;
         const insertedLicense = await client.query<{ expires_at: Date }>(
+          // Tạo license từ snapshot giá và hạn bắt đầu tại thời điểm thanh toán có hiệu lực.
           `INSERT INTO licenses
             (id, public_license_id, origin_order_id, provider_user_id, customer_user_id,
              product_id, plan_id,
@@ -1136,6 +1166,7 @@ export class CommerceRepository {
           chain_id: string;
           contract_address: string;
         }>(
+          // Lấy lệnh trước và event canonical để đặt lệnh gia hạn đúng thứ tự trên registry gốc.
           `SELECT latest.id, latest.license_command_sequence, issue.network, issue.chain_id, issue.contract_address,
                   (
                     SELECT confirmed.confirmation_chain_event_id
@@ -1169,6 +1200,7 @@ export class CommerceRepository {
       }
 
       await client.query(
+        // Ghi lệnh phát hành cùng transaction thanh toán để đơn đã nhận tiền luôn có dữ liệu cho worker.
         `INSERT INTO chain_commands
           (id, idempotency_key, command_type, provider_user_id, order_id,
            license_id, license_command_sequence, predecessor_command_id,
@@ -1218,6 +1250,7 @@ export class CommerceRepository {
     });
   }
 
+  /** Truy vấn lịch sử thanh toán của khách hàng theo cursor. */
   async listPaymentHistory(actor: AuthPrincipal, pagination: Pagination, orderId?: string) {
     const scope =
       actor.role === 'PROVIDER_ADMIN'
@@ -1230,6 +1263,7 @@ export class CommerceRepository {
     const cursor = beforeCursor(pagination, parameters, 'pt.received_at', 'pt.id');
     const limit = parameters.push(pagination.limit + 1);
     const result = await this.pool.query<Record<string, unknown>>(
+      // Ghép giao dịch với đơn để trả lịch sử đúng khách hàng và bộ lọc.
       `SELECT pt.id AS transaction_id, pt.provider_event_id,
               pt.provider_transaction_ref, pt.amount_minor AS amount_vnd,
               pt.classification,
@@ -1271,6 +1305,7 @@ export class CommerceRepository {
     return { items, nextCursor: page.nextCursor };
   }
 
+  /** Ghép thông tin giao dịch và snapshot đơn để lập biên nhận. */
   async getPaymentReceipt(
     actor: AuthPrincipal,
     transactionId: string,
@@ -1283,6 +1318,7 @@ export class CommerceRepository {
           : 'TRUE';
     const parameters = scope === 'TRUE' ? [transactionId] : [transactionId, actor.sub];
     const result = await this.pool.query<Record<string, unknown>>(
+      // Ghép số tiền, tham chiếu và snapshot đơn thành dữ liệu biên nhận.
       `SELECT pt.id AS transaction_id, pt.provider_transaction_ref,
               pt.amount_minor AS amount_vnd, pt.provider_occurred_at,
               pt.received_at, pt.timing_basis,
@@ -1319,6 +1355,7 @@ export class CommerceRepository {
     };
   }
 
+  /** Phân trang các giao dịch cần vận hành rà soát. */
   async listPaymentReview(pagination: Pagination) {
     const parameters: (string | number)[] = [];
     const cursor = beforeCursor(pagination, parameters, 'pt.received_at', 'pt.id');
@@ -1336,6 +1373,7 @@ export class CommerceRepository {
     return { items: page.items.map(mapPaymentReview), nextCursor: page.nextCursor };
   }
 
+  /** Đọc bản ghi giao dịch cùng dữ liệu liên quan đến việc rà soát. */
   async getPaymentReview(id: string, connection: Pick<Pool, 'query'> = this.pool): Promise<PaymentReviewRecord> {
     const { rows: [row] } = await connection.query<Record<string, unknown>>(
       `SELECT ${PAYMENT_REVIEW_COLUMNS} ${PAYMENT_REVIEW_FROM} WHERE pt.id = $1`, [id],
@@ -1344,6 +1382,7 @@ export class CommerceRepository {
     return mapPaymentReview(row);
   }
 
+  /** Tìm bằng chứng gắn với giao dịch phục vụ luồng rà soát. */
   async paymentReviewEvidence(id: string, attemptId: string) {
     const result = await this.pool.query<Record<string, unknown>>(`SELECT pt.*, pa.provider_reference, pa.order_id AS selected_order_id
       FROM payment_transactions pt CROSS JOIN payment_attempts pa WHERE pt.id=$1 AND pa.id=$2`,[id,attemptId]);
@@ -1356,6 +1395,7 @@ export class CommerceRepository {
       payload: (row.raw_payload as { payload: unknown }).payload };
   }
 
+  /** Khóa giao dịch rồi ghi quyết định rà soát theo trạng thái hiện tại. */
   async reviewPayment(actor: AuthPrincipal, id: string, input: ReviewPaymentDto): Promise<PaymentReviewRecord> {
     return withTransaction(this.pool, async (client) => {
       const locked = await client.query<Record<string, unknown>>('SELECT * FROM payment_transactions WHERE id=$1 FOR UPDATE',[id]);

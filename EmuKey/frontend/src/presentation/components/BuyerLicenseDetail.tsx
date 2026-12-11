@@ -1,3 +1,6 @@
+/**
+ * Tầng presentation: Hiển thị huy hiệu trạng thái bản quyền và wrapper tải dữ liệu chi tiết bản quyền cho người mua.
+ */
 import type { ReactNode } from 'react';
 import { Link, useParams } from 'react-router-dom';
 
@@ -11,6 +14,11 @@ import type { LicenseProjectionDto } from '../../infrastructure/api/generated';
 import { ErrorState, LoadingState, PageHeader, StatusChip } from './WorkspacePrimitives';
 import { licenseStatusTone } from './licenseDisplay';
 
+/**
+ * Hiển thị chip trạng thái của một bản quyền ở khu vực người mua.
+ * Ưu tiên tiến độ bàn giao từ nhà cung cấp (`providerHandoffStatus`) nếu đang xử lý;
+ * với `PENDING_ONCHAIN` hiển thị nhãn thân thiện `'Đang cấp'` thay cho tên kỹ thuật.
+ */
 export function BuyerLicenseStatus({ license }: { readonly license: LicenseProjectionDto }) {
   const progress = providerHandoffStatus(license);
   return (
@@ -20,6 +28,10 @@ export function BuyerLicenseStatus({ license }: { readonly license: LicenseProje
   );
 }
 
+/**
+ * Component vỏ (render-props) đọc `licenseId` từ URL, gọi `useLicense` và xử lý đủ 4 trạng thái:
+ * đang tải, lỗi tải (có nút thử lại), không tìm thấy (404/thiếu ID), hoặc render nội dung chi tiết.
+ */
 export function BuyerLicenseDetail({
   children,
 }: {
@@ -28,6 +40,7 @@ export function BuyerLicenseDetail({
   const { licenseId } = useParams();
   const licenseQuery = useLicense(licenseId);
   const license = licenseQuery.data;
+  // Phân tách lỗi 404 khỏi lỗi mạng/server để hiển thị đúng thông điệp "Không tìm thấy" thay vì nút thử lại vô ích.
   const notFound =
     !licenseId ||
     (licenseQuery.isError &&

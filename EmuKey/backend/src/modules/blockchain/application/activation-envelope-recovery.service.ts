@@ -1,3 +1,4 @@
+// Khôi phục dữ liệu bàn giao khóa cho lệnh blockchain khi điều kiện vẫn cho phép.
 import { randomBytes } from 'node:crypto';
 
 import { keccak256, stringToHex, type Hex } from 'viem';
@@ -12,6 +13,7 @@ import type { ActivationEnvelopePort } from './ports/activation-envelope.port.js
 
 const ACTIVATION_ENVELOPE_TTL_SECONDS = 86_400;
 
+/** Điều phối envelope kích hoạt theo nguồn lưu khóa và trạng thái lệnh. */
 export class ActivationEnvelopeRecoveryService {
   constructor(
     private readonly repository: ChainCommandRepository,
@@ -19,6 +21,7 @@ export class ActivationEnvelopeRecoveryService {
     private readonly handoff?: import('../../licensing/application/provider-handoff.service.js').ProviderHandoffService,
   ) {}
 
+  /** Kiểm tra dữ liệu giao khóa còn dùng được trước khi tiếp tục xử lý lệnh. */
   async ensure(command: ChainCommandRecord): Promise<ChainCommandRecord> {
     if (!['ISSUE_LICENSE', 'ROTATE_KEY'].includes(command.commandType)) return command;
     if (await this.handoff?.hasDurableCommandKey(command)) return command;
@@ -44,6 +47,7 @@ export class ActivationEnvelopeRecoveryService {
     return this.recover(command);
   }
 
+  /** Khôi phục envelope theo ID lệnh khi trạng thái hiện tại cho phép. */
   async recoverById(
     commandId: string,
     licenseId: string,

@@ -1,3 +1,4 @@
+// Điều phối chuẩn bị, gửi và đối soát lệnh blockchain.
 import { ConflictException, NotFoundException } from '@nestjs/common';
 import type { PoolClient } from 'pg';
 import { findChainRpcError } from '../../../platform/blockchain/viem-rpc-transport.js';
@@ -23,6 +24,7 @@ import type { ProviderHandoffService } from '../../licensing/application/provide
 const RPC_RETRY_SECONDS = 2;
 const RPC_QUOTA_RETRY_SECONDS = 15;
 
+/** Quản lý các bước chuyển lệnh từ hàng đợi sang transaction đã được đối soát. */
 export class ChainCommandService {
   constructor(
     private readonly repository: ChainCommandRepository,
@@ -32,18 +34,22 @@ export class ChainCommandService {
     private readonly handoff?: Pick<ProviderHandoffService, 'hasDurableCommandKey'>,
   ) {}
 
+  /** Liệt kê lệnh còn mở thuộc phạm vi vận hành. */
   listOpen(page: number, pageSize: number, licenseId?: string) {
     return this.repository.listOpen(page, pageSize, licenseId);
   }
 
+  /** Đọc trạng thái lệnh sau khi đã thực hiện đối soát. */
   readReconciledCommand(commandId: string) {
     return this.repository.readReconciledCommand(commandId);
   }
 
+  /** Kiểm tra có công việc receipt cần worker quét nhanh. */
   hasFastReceiptWork(): Promise<boolean> {
     return this.repository.hasFastReceiptWork();
   }
 
+  /** Kiểm tra receipt của một lệnh dưới quyền đối soát tương ứng. */
   async reconcileCommandReceipt<T>(
     commandId: string,
     resolveRegistry: (command: Pick<ChainCommandRecord, 'network' | 'chainId' | 'contractAddress'>) => Promise<T>,
@@ -96,6 +102,7 @@ export class ChainCommandService {
     });
   }
 
+  /** Nhận lease, chuẩn bị transaction và ghi lại kết quả dispatch. */
   async processNext(workerId: string): Promise<string | null> {
     const claimed = await this.repository.claimNext(workerId);
     if (!claimed) return null;
@@ -156,6 +163,7 @@ export class ChainCommandService {
     }
   }
 
+  /** Kiểm tra lệnh chưa rõ kết quả gửi dựa trên transaction đã chuẩn bị. */
   async reconcileUnknown(
     workerId: string,
     indexReceipt?: (command: ChainCommandRecord, receipt: ChainReceipt) => Promise<void>,
@@ -191,6 +199,7 @@ export class ChainCommandService {
     }
   }
 
+  /** Đọc receipt và cập nhật tiến độ lệnh theo bằng chứng quan sát được. */
   async reconcileReceipt(workerId: string, freshOnly = false): Promise<string | null> {
     const command = await this.repository.claimSubmitted(workerId, freshOnly);
     if (!command) return null;
@@ -248,6 +257,7 @@ export class ChainCommandService {
       : this.repository.markReceipt(commandId, receipt);
   }
 
+  /** Thực hiện phục hồi lệnh với điều kiện và dữ liệu an toàn để gửi lại. */
   recoverDeadLetter(
     commandId: string,
     mode: 'REQUEUE_NO_SUBMISSION' | 'RECONCILE_SAME_RAW' | 'ABANDON_REVERTED' | 'ABANDON_NO_EFFECT',

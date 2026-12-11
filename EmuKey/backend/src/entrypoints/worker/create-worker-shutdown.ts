@@ -1,3 +1,4 @@
+// Nối các bước dừng worker vào cơ chế điều phối shutdown.
 import { WorkerHost } from '@nestjs/bullmq';
 import type { INestApplicationContext } from '@nestjs/common';
 import { DiscoveryService } from '@nestjs/core';
@@ -5,6 +6,7 @@ import { DiscoveryService } from '@nestjs/core';
 import { createShutdownCoordinator } from '../../platform/lifecycle/shutdown-coordinator.js';
 import type { TelemetryHandle } from '../../platform/observability/instrumentation.js';
 
+/** Tạo bộ điều phối đóng worker và các tài nguyên gắn với worker. */
 export function createWorkerShutdown(
   context: INestApplicationContext | undefined,
   telemetry: TelemetryHandle,

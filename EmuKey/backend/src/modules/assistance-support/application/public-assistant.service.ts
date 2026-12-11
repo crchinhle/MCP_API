@@ -1,3 +1,4 @@
+// Điều phối trợ lý khách với giới hạn tần suất và xử lý yêu cầu lặp.
 import { createHash, randomUUID } from 'node:crypto';
 import {
   BadRequestException,
@@ -29,12 +30,14 @@ const ttl = 1800;
 const digest = (value: string) =>
   createHash('sha256').update(value).digest('hex');
 
+/** Điều phối trợ lý khách với giới hạn tần suất và xử lý yêu cầu lặp. */
 export class PublicAssistantService {
   constructor(
     private readonly redis: Redis,
     private readonly advisor: AiAdvisorService,
   ) {}
 
+  /** Tra sản phẩm danh mục phù hợp với truy vấn của người dùng. */
   async searchCatalog(query: string, ip: string): Promise<{ productIds: string[] }> {
     const trimmed = query.trim();
     if (trimmed.length < 3 || trimmed.length > 160 || !/\p{L}/u.test(trimmed) || trimmed.includes('\0')) {
@@ -45,6 +48,7 @@ export class PublicAssistantService {
     return { productIds: await this.advisor.searchCatalog(trimmed) };
   }
 
+  /** Xử lý câu hỏi của khách chưa đăng nhập và trả lời dựa trên nguồn. */
   async ask(
     input: GuestAsk,
     ip: string,
@@ -137,7 +141,9 @@ export class PublicAssistantService {
     }
   }
 
+  /** Giới hạn số yêu cầu trong một cửa sổ thời gian theo phạm vi. */
   async limit(scope: string, maximum = 15, code = 'AI_RATE_LIMITED') {
+    // Chia theo phút và phạm vi để giới hạn yêu cầu mà không cần lưu lịch sử từng lượt.
     const key = `ai:rate:${scope}:${Math.floor(Date.now() / 60000)}`;
     try {
       await enforceFixedWindowRateLimit(this.redis, key, maximum, 120);
@@ -153,6 +159,7 @@ export class PublicAssistantService {
     }
   }
 
+  /** Dùng khóa theo phạm vi để tránh xử lý đồng thời yêu cầu trùng. */
   async exclusive<T>(scope: string, work: () => Promise<T>): Promise<T> {
     const key = `ai:inflight:${digest(scope)}`;
     const token = randomUUID();

@@ -1,4 +1,6 @@
+// Nhận diện tham chiếu danh mục trong câu hỏi của người dùng.
 /** Extract a literal public product/family name, never infer a catalog identity. */
+/** Tách tham chiếu danh mục có thể dùng để thu hẹp tìm kiếm. */
 export function catalogReference(question: string): string | null {
   const quoted = question.match(/["“]([^"”]{2,200})["”]/u)?.[1];
   const cleaned = question

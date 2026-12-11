@@ -1,3 +1,6 @@
+/**
+ * Tầng presentation: panel xác nhận điều khoản dịch vụ cho đơn hàng đang chờ đồng ý điều khoản trước khi thanh toán.
+ */
 import { Alert, Button } from 'antd';
 import { useEffect, useState } from 'react';
 
@@ -9,6 +12,10 @@ import {
 import { ServiceTermsAcceptance } from './ServiceTermsAcceptance';
 import { LoadingOverlay } from './WorkspacePrimitives';
 
+/**
+ * Tải điều khoản áp dụng cho đơn hàng và gửi mutation chấp nhận điều khoản (`acceptServiceTerms`).
+ * Chỉ hiển thị khi `order.orderStatus === 'WAITING_SERVICE_TERMS_ACCEPTANCE'`.
+ */
 export function OrderTermsPanel({ order }: { readonly order: OrderDetail }) {
   const [accepted, setAccepted] = useState(false);
   const terms = useOrderTerms(
@@ -16,12 +23,14 @@ export function OrderTermsPanel({ order }: { readonly order: OrderDetail }) {
   );
   const { acceptServiceTerms } = useOrderMutations();
 
+  // Đặt lại trạng thái đã đồng ý khi chuyển đơn hoặc khi phiên bản/hash điều khoản thay đổi để buộc xác nhận bản mới.
   useEffect(() => {
     setAccepted(false);
   }, [order.id, terms.data?.version, terms.data?.hash]);
 
   if (order.orderStatus !== 'WAITING_SERVICE_TERMS_ACCEPTANCE') return null;
 
+  // Chỉ cho phép gửi khi điều khoản đã tải xong, không lỗi và không có mutation đang xử lý.
   const canSubmit = Boolean(
     accepted &&
       terms.data &&

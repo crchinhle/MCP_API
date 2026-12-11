@@ -1,3 +1,4 @@
+// Khởi động tiến trình API cùng telemetry và cơ chế tắt có điều phối.
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { createShutdownCoordinator } from '../../platform/lifecycle/shutdown-coordinator.js';
 import { waitForShutdown } from '../../platform/lifecycle/wait-for-shutdown.js';

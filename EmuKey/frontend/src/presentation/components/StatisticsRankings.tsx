@@ -1,3 +1,7 @@
+/**
+ * Các khối xếp hạng thống kê (top doanh thu dạng thanh ngang và bảng hiệu quả mã khuyến mãi)
+ * dùng trong tầng presentation.
+ */
 import { Table } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 
@@ -13,6 +17,9 @@ export interface RankingItem {
   readonly paidOrders: number;
 }
 
+/**
+ * Hiển thị tối đa 5 mục dẫn đầu theo doanh thu cùng thanh tiến độ tương đối so với mục cao nhất.
+ */
 export function HorizontalRankingSection({
   title,
   items,
@@ -32,6 +39,7 @@ export function HorizontalRankingSection({
       ) : (
         <ol className="statistics-ranking-list">
           {topFive.map((item) => {
+            // Giữ độ rộng tối thiểu 4% để mục có doanh thu nhỏ vẫn hiển thị rõ thanh tỷ lệ.
             const widthPercent =
               maxRevenue > 0 ? Math.max(4, Math.round((item.revenueVnd / maxRevenue) * 100)) : 0;
             return (
@@ -60,6 +68,7 @@ export function HorizontalRankingSection({
   );
 }
 
+/** Bảng thống kê số lượt dùng và tổng giá trị giảm giá của từng mã khuyến mãi trong kỳ. */
 export function PromotionEffectivenessSection({
   promotions,
 }: {

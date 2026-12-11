@@ -1,8 +1,10 @@
+// Khởi động dịch vụ demo nhận và kiểm tra bản quyền của nhà cung cấp.
 import { Buffer } from 'node:buffer';
 import { URL } from 'node:url';
 import { Pool } from 'pg';
 import { createProviderLicenseReceiver } from './receiver.mjs';
 
+/** Khởi động receiver và quản lý tài nguyên của dịch vụ demo. */
 async function start() {
   const connectionString = process.env.PROVIDER_DEMO_DATABASE_URL;
   const database = new URL(connectionString ?? '');

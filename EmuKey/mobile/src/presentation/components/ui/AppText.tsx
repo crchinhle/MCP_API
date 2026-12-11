@@ -1,3 +1,4 @@
+// UI primitive hiển thị văn bản theo typography và hệ màu TextTone trong tầng presentation.
 import { useState } from 'react';
 import {
   Platform,
@@ -53,6 +54,10 @@ export interface AppTextProps extends TextProps {
   readonly singleLineSafe?: boolean;
 }
 
+/**
+ * Bọc `Text` với style theo `variant`/`tone`; hỗ trợ `singleLineSafe` để chống xuống dòng
+ * ngoài ý muốn cho các nhãn ngắn trên Android Fabric.
+ */
 export function AppText({
   variant = 'body',
   tone = 'default',
@@ -72,6 +77,8 @@ export function AppText({
       ? safeWidthState.width
       : undefined;
 
+  // Đo chiều rộng tự nhiên một lần cho nhãn ngắn (< 240px) trên Android rồi cộng đệm 4px
+  // và đổi key để ép layout lại, tránh lỗi làm tròn subpixel của StaticLayout.
   const handleLayout = (event: LayoutChangeEvent) => {
     onLayout?.(event);
     if (!singleLineSafe || Platform.OS !== 'android') {

@@ -1,3 +1,7 @@
+/**
+ * Tầng presentation: Khung giao diện (App Shell) dùng chung cho tất cả khu vực đã đăng nhập
+ * (Khách hàng, Nhà cung cấp, Hỗ trợ, Quản trị hệ thống) gồm sidebar, mobile drawer và menu tài khoản.
+ */
 import {
   CloseOutlined,
   DownOutlined,
@@ -65,8 +69,13 @@ const accountMenuAriaLabels: Record<AppShellRole, string> = {
  *   `.role-ai-slot` only reserves room: the global AI launcher (rendered in
  *   App.tsx) is positioned over it by components/AiAssistant.css.
  */
+// Các đường dẫn dùng query `?view=` để chuyển tab nội bộ, cần đưa vào key animation chuyển trang.
 const MENU_VIEW_PATHS = new Set(['/system/console', '/support']);
 
+/**
+ * Tạo key cho wrapper `.page-enter` dựa trên pathname (và `?view=` với các màn console)
+ * để kích hoạt hiệu ứng chuyển cảnh đúng lúc khi đổi màn hình hoặc tab.
+ */
 function routeTransitionKey(pathname: string, search: string): string {
   const normalizedPath = pathname.replace(/\/$/, '') || '/';
   if (!MENU_VIEW_PATHS.has(normalizedPath)) return normalizedPath;
@@ -74,6 +83,10 @@ function routeTransitionKey(pathname: string, search: string): string {
   return view ? `${normalizedPath}?view=${view}` : normalizedPath;
 }
 
+/**
+ * Layout chính của không gian làm việc theo vai trò: hiển thị sidebar điều hướng,
+ * trung tâm thông báo, menu tài khoản (hồ sơ, đổi mật khẩu, đăng xuất) và drawer truy cập bàn phím trên mobile.
+ */
 export function AppShell({
   role,
   zoneLabel,
@@ -93,10 +106,12 @@ export function AppShell({
   const mobileMenuRef = useRef<HTMLDivElement>(null);
   const mobileCloseRef = useRef<HTMLButtonElement>(null);
 
+  // Tự động đóng mobile drawer mỗi khi người dùng điều hướng sang route hoặc query khác.
   useEffect(() => {
     setMenuOpen(false);
   }, [location.pathname, location.search]);
 
+  // Khi mở mobile drawer: khóa cuộn nền, đặt focus vào nút đóng, hỗ trợ thoát bằng Escape và giữ focus trap bằng phím Tab.
   useEffect(() => {
     if (!menuOpen) return;
     const focusable = () =>

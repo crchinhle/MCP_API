@@ -1,3 +1,7 @@
+/**
+ * Màn hình hội thoại hỗ trợ của khách hàng (tầng presentation).
+ * Cho phép trao đổi với trợ lý AI có trích dẫn tài liệu và chuyển tiếp sang nhân viên hỗ trợ.
+ */
 import {
   ArrowLeftOutlined,
   CustomerServiceOutlined,
@@ -42,6 +46,7 @@ type SupportDraft = {
   request: { body: string; id: string } | undefined;
 };
 
+/** Đọc bản nháp yêu cầu hỗ trợ và `clientRequestId` từ `sessionStorage` để khôi phục khi tải lại trang hoặc thử gửi lại. */
 function readSupportDraft(key: string): SupportDraft {
   try {
     const value = JSON.parse(sessionStorage.getItem(key) ?? 'null') as unknown;
@@ -74,6 +79,7 @@ function readSupportDraft(key: string): SupportDraft {
   return { title: '', description: '', request: undefined };
 }
 
+/** Ánh xạ trạng thái hội thoại sang tone màu hiển thị của `StatusChip`. */
 function conversationStatusTone(status: string): ExtendedStatusTone {
   if (status === 'CLOSED') return 'success';
   if (status === 'WAITING_SUPPORT') return 'warning';
@@ -81,6 +87,10 @@ function conversationStatusTone(status: string): ExtendedStatusTone {
   return 'info';
 }
 
+/**
+ * Hiển thị danh sách hội thoại và khung chat hỗ trợ của khách hàng, hỗ trợ mở sẵn form tạo yêu cầu theo ngữ cảnh URL (`orderId`, `licenseId`, `productId`, `planId`).
+ * Tác dụng phụ: đọc/ghi bản nháp vào `sessionStorage`, gọi mutation tạo hội thoại, hỏi AI, gửi tin nhắn và yêu cầu nhân viên hỗ trợ.
+ */
 export function BuyerAssistanceScreen() {
   const auth = useOptionalAuth();
   const isCompact = useMediaQuery('(max-width: 768px)');
@@ -94,6 +104,7 @@ export function BuyerAssistanceScreen() {
     : undefined;
   const draftContextType = activeContextType ?? 'GENERAL';
   const draftContextId = activeContextType && activeContextId ? activeContextId : '';
+  // Khóa lưu nháp tách biệt theo người dùng và ngữ cảnh đính kèm để không ghi đè giữa các yêu cầu khác nhau.
   const creationKey = `support-create:${auth?.user?.id ?? 'anonymous'}:${draftContextType}:${draftContextId}`;
   const [restored] = useState(() => readSupportDraft(creationKey));
   const [creating, setCreating] = useState(() =>
@@ -173,6 +184,10 @@ export function BuyerAssistanceScreen() {
     );
   };
 
+  /**
+   * Tạo hội thoại hỗ trợ mới với cơ chế idempotent (`clientRequestId`) và khóa `createLock` chống gửi trùng.
+   * Giữ nguyên `createIntent` nếu gọi API lỗi để lần thử lại dùng cùng `clientRequestId`.
+   */
   const startConversation = async () => {
     if (createLock.current || !description.trim()) return;
     const input = {

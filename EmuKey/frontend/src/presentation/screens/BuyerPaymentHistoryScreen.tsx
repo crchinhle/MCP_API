@@ -1,3 +1,7 @@
+/**
+ * Màn hình lịch sử thanh toán của khách hàng (tầng presentation).
+ * Hiển thị các giao dịch chuyển khoản và kết quả đối soát từ cổng SePay.
+ */
 import { ArrowLeftOutlined } from '@ant-design/icons';
 import { Alert, Button, Pagination, Table } from 'antd';
 import { useState } from 'react';
@@ -27,12 +31,16 @@ import { paginationTextControls } from '../theme';
 
 const mobileQuery = '(max-width: 767px)';
 
+/** Định dạng thời điểm giao dịch SePay sang ngày giờ `vi-VN`, trả về chuỗi fallback nếu timestamp không hợp lệ. */
 function formatPaymentTime(value: string) {
   return Number.isFinite(Date.parse(value))
     ? new Date(value).toLocaleString('vi-VN')
     : 'Chưa xác định';
 }
 
+/**
+ * Tải và hiển thị danh sách giao dịch thanh toán SePay với phân trang phía client (10 dòng/trang) ở cả dạng bảng và thẻ mobile.
+ */
 export function BuyerPaymentHistoryScreen() {
   const isMobile = useMediaQuery(mobileQuery);
   const navigate = useNavigate();

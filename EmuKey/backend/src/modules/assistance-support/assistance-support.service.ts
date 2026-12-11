@@ -1,3 +1,4 @@
+// Điều phối hội thoại, bàn giao hỗ trợ và trả lời AI theo quyền người dùng.
 import type { Pagination } from '../../platform/http/cursor-pagination.js';
 import { BadRequestException, ConflictException, ForbiddenException, HttpException, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 
@@ -7,6 +8,7 @@ import type { AssistanceSupportRepository } from './infrastructure/assistance-su
 import type { AiAssistanceService } from './ai-assistance.service.js';
 import type { PublicAssistantService } from './application/public-assistant.service.js';
 
+/** Điều phối hội thoại, bàn giao hỗ trợ và trả lời AI theo quyền người dùng. */
 export class AssistanceSupportService {
   constructor(
     private readonly repository: AssistanceSupportRepository,
@@ -14,6 +16,7 @@ export class AssistanceSupportService {
     private readonly aiRequests?: PublicAssistantService,
   ) {}
 
+  /** Mở hội thoại cho khách hàng với ngữ cảnh được yêu cầu. */
   async createConversation(actor: AuthPrincipal, dto: CreateConversationDto) {
     this.requireCustomer(actor);
     if (dto.mode === 'SUPPORT' ? !dto.clientRequestId || !dto.initialMessage?.trim() : dto.initialMessage !== undefined) {
@@ -30,22 +33,26 @@ export class AssistanceSupportService {
     }
   }
 
+  /** Trả một trang dữ liệu trong phạm vi truy cập của tác nhân. */
   listPage(actor: AuthPrincipal, pagination: Pagination) {
     if (!['CUSTOMER', 'SUPPORT_STAFF', 'SYSTEM_ADMIN'].includes(actor.role)) throw new ForbiddenException();
     return this.repository.listForActorPage(actor, pagination);
   }
 
+  /** Phân trang các hội thoại đang chờ nhân viên hỗ trợ. */
   queuePage(actor: AuthPrincipal, pagination: Pagination) {
     if (actor.role !== 'SUPPORT_STAFF' && actor.role !== 'SYSTEM_ADMIN') throw new ForbiddenException();
     return this.repository.listSupportQueuePage(actor, pagination);
   }
 
+  /** Tìm hội thoại và báo lỗi khi tác nhân không có bản ghi khả dụng. */
   async find(actor: AuthPrincipal, conversationId: string) {
     const conversation = await this.repository.findConversationForActor(actor, conversationId);
     if (!conversation) throw new NotFoundException({ code: 'CONVERSATION_NOT_FOUND' });
     return conversation;
   }
 
+  /** Chuyển hội thoại của khách sang hàng đợi hỗ trợ. */
   async requestSupport(actor: AuthPrincipal, conversationId: string, reason: string) {
     this.requireCustomer(actor);
     if (!reason.trim()) throw new BadRequestException({ code: 'SUPPORT_REASON_REQUIRED' });
@@ -57,6 +64,7 @@ export class AssistanceSupportService {
     }
   }
 
+  /** Giao phiên hỗ trợ cho nhân viên nhận xử lý. */
   async claim(actor: AuthPrincipal, conversationId: string) {
     if (actor.role !== 'SUPPORT_STAFF') throw new ForbiddenException();
     try {
@@ -66,14 +74,17 @@ export class AssistanceSupportService {
     }
   }
 
+  /** Gia hạn lease xử lý theo phiên bản claim của nhân viên. */
   async heartbeat(actor: AuthPrincipal, conversationId: string, claimVersion: number) {
     if (actor.role!=='SUPPORT_STAFF') throw new ForbiddenException();
     try { return await this.repository.heartbeat(actor.sub,conversationId,claimVersion); }
     catch (error) { this.translate(error); }
   }
 
+  /** Đưa các hội thoại có lease quá hạn trở lại hàng đợi. */
   requeueExpiredClaims() { return this.repository.requeueExpiredClaims(); }
 
+  /** Trả hội thoại về hàng đợi khi nhân viên bàn giao. */
   async release(actor: AuthPrincipal, conversationId: string, claimVersion?: number) {
     if (actor.role !== 'SUPPORT_STAFF') throw new ForbiddenException();
     try {
@@ -83,6 +94,7 @@ export class AssistanceSupportService {
     }
   }
 
+  /** Ghi tin nhắn trong phạm vi hội thoại mà người gửi được phép truy cập. */
   async appendMessage(actor: AuthPrincipal, conversationId: string, dto: AppendMessageDto) {
     const senderType = actor.role === 'CUSTOMER' ? 'CUSTOMER' : actor.role === 'SUPPORT_STAFF' ? 'SUPPORT' : null;
     if (!senderType) throw new ForbiddenException();
@@ -98,18 +110,21 @@ export class AssistanceSupportService {
     }
   }
 
+  /** Đọc lịch sử hội thoại theo quyền của tác nhân. */
   async listMessages(actor: AuthPrincipal, conversationId: string) {
     const messages = await this.repository.listMessages(actor, conversationId);
     if (!messages) throw new NotFoundException({ code: 'CONVERSATION_NOT_FOUND' });
     return messages;
   }
 
+  /** Đọc một trang lịch sử hội thoại theo quyền của tác nhân. */
   async listMessagesPage(actor: AuthPrincipal, conversationId: string, pagination: Pagination) {
     const page = await this.repository.listMessagesPage(actor, conversationId, pagination);
     if (!page) throw new NotFoundException({ code: 'CONVERSATION_NOT_FOUND' });
     return page;
   }
 
+  /** Đọc tin nhắn xem trước của hội thoại trong hàng đợi hỗ trợ. */
   async listQueuePreviewMessages(actor: AuthPrincipal, conversationId: string) {
     if (actor.role !== 'SUPPORT_STAFF' && actor.role !== 'SYSTEM_ADMIN') throw new ForbiddenException();
     const messages = await this.repository.listQueuePreviewMessages(actor, conversationId);
@@ -117,6 +132,7 @@ export class AssistanceSupportService {
     return messages;
   }
 
+  /** Đóng hội thoại theo quyền của tác nhân và thông tin claim nếu có. */
   async close(actor: AuthPrincipal, conversationId: string, claimVersion?: number) {
     try {
       return await this.repository.closeConversation(actor, conversationId, claimVersion);
@@ -125,6 +141,7 @@ export class AssistanceSupportService {
     }
   }
 
+  /** Yêu cầu AI trả lời trong hội thoại của khách hàng. */
   async askAi(actor: AuthPrincipal, conversationId: string, question: string, clientMessageId: string) {
     this.requireCustomer(actor);
     const conversation = await this.repository.findConversationForActor(actor, conversationId);

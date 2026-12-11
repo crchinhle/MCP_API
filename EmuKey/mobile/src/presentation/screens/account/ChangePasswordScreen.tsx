@@ -1,3 +1,7 @@
+/**
+ * Màn hình đổi mật khẩu trong tầng presentation: kiểm tra độ mạnh mật khẩu mới,
+ * gọi API cập nhật và tự động đăng xuất phiên hiện tại sau khi thành công.
+ */
 import { useState } from 'react';
 import { Platform, StyleSheet } from 'react-native';
 
@@ -17,6 +21,10 @@ export interface ChangePasswordScreenProps {
   readonly onBack: () => void;
 }
 
+/**
+ * Hiển thị biểu mẫu đổi mật khẩu kèm kiểm tra hợp lệ phía client; khi đổi thành công
+ * sẽ xóa trắng dữ liệu nhạy cảm trên form và gọi `signOut` để buộc đăng nhập lại.
+ */
 export function ChangePasswordScreen({ onBack }: ChangePasswordScreenProps) {
   const { signOut } = useCustomerSession();
   const [currentPassword, setCurrentPassword] = useState('');
@@ -61,8 +69,10 @@ export function ChangePasswordScreen({ onBack }: ChangePasswordScreenProps) {
       setNewPassword('');
       setConfirmPassword('');
       setDone(true);
+      // Tự động đăng xuất sau khi đổi mật khẩu để vô hiệu hóa phiên cũ trên thiết bị.
       await signOut().catch(() => undefined);
     } catch (cause) {
+      // HTTP 401 từ endpoint này biểu thị mật khẩu hiện tại không khớp.
       if (cause instanceof MobileApiError && cause.status === 401) {
         setError('Mật khẩu hiện tại không đúng.');
       } else {

@@ -1,3 +1,4 @@
+// Cung cấp các endpoint quản lý sản phẩm trong danh mục.
 import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Post, Put, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiConflictResponse, ApiCreatedResponse, ApiForbiddenResponse, ApiNotFoundResponse, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { CatalogService } from '../application/catalog.service.js';
@@ -13,6 +14,7 @@ import {
   UpdateProductDto,
 } from './catalog.dto.js';
 
+/** Cung cấp các endpoint quản lý sản phẩm trong danh mục. */
 @ApiTags('catalog')
 @Controller('products')
 export class CatalogController {
@@ -20,6 +22,7 @@ export class CatalogController {
     private readonly service: CatalogService,
     private readonly adminService: CatalogAdminService,
   ) {}
+  /** Liệt kê sản phẩm trong phạm vi quản trị của người gọi. */
   @Get('admin')
   @UseGuards(AuthGuard, RolesGuard)
   @Roles('PROVIDER_ADMIN')
@@ -28,6 +31,7 @@ export class CatalogController {
   @ApiOkResponse({ type: AdminProductDto, isArray: true })
   listAdmin(@CurrentUser() actor: AuthPrincipal) { return this.adminService.listProducts(actor); }
 
+  /** Trả chi tiết sản phẩm trong phạm vi quản trị của người gọi. */
   @Get('admin/:id')
   @UseGuards(AuthGuard, RolesGuard)
   @Roles('PROVIDER_ADMIN')
@@ -37,10 +41,14 @@ export class CatalogController {
   @ApiNotFoundResponse()
   findAdmin(@CurrentUser() actor: AuthPrincipal, @Param('id', ParseUUIDPipe) id: string) { return this.adminService.findProduct(actor, id); }
 
+  /** Liệt kê sản phẩm công khai cùng dữ liệu hiển thị. */
   @Get() @ApiOperation({ summary: 'List published products and plans' }) @ApiOkResponse({ type: PublicCatalogProductDto, isArray: true }) list() { return this.service.list(); }
+  /** Tìm sản phẩm công khai theo ID và dựng dữ liệu hiển thị. */
   @Get('by-id/:id') @ApiOperation({ summary: 'Get a published product by its globally unique ID' }) @ApiOkResponse({ type: PublicCatalogProductDto }) findById(@Param('id', ParseUUIDPipe) id: string) { return this.service.findById(id); }
+  /** Trả chi tiết sản phẩm đã công bố theo slug. */
   @Get(':slug') @ApiOperation({ summary: 'Get a published product by slug' }) @ApiOkResponse({ type: PublicCatalogProductDto }) find(@Param('slug') slug: string) { return this.service.find(slug); }
 
+  /** Tạo sản phẩm theo dữ liệu gửi lên và quyền quản trị danh mục. */
   @Post()
   @UseGuards(AuthGuard, RolesGuard)
   @Roles('PROVIDER_ADMIN')
@@ -52,6 +60,7 @@ export class CatalogController {
     return this.adminService.createProduct(actor, dto);
   }
 
+  /** Cập nhật sản phẩm thuộc phạm vi quản trị của người gọi. */
   @Put(':id')
   @UseGuards(AuthGuard, RolesGuard)
   @Roles('PROVIDER_ADMIN')
@@ -63,6 +72,7 @@ export class CatalogController {
     return this.adminService.updateProduct(actor, id, dto);
   }
 
+  /** Yêu cầu xóa sản phẩm theo quyền quản trị. */
   @Delete(':id')
   @UseGuards(AuthGuard, RolesGuard)
   @Roles('PROVIDER_ADMIN')
@@ -74,6 +84,7 @@ export class CatalogController {
     return this.adminService.deleteProduct(actor, id);
   }
 
+  /** Đưa sản phẩm lên danh mục công khai. */
   @Post(':id/publish')
   @UseGuards(AuthGuard, RolesGuard)
   @Roles('PROVIDER_ADMIN')
@@ -85,6 +96,7 @@ export class CatalogController {
     return this.adminService.publishProduct(actor, id);
   }
 
+  /** Đưa sản phẩm vào trạng thái lưu trữ. */
   @Post(':id/archive')
   @UseGuards(AuthGuard, RolesGuard)
   @Roles('PROVIDER_ADMIN')

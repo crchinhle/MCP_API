@@ -1,3 +1,4 @@
+// Áp dụng phần nâng cấp schema phục vụ truy xuất danh mục cho AI.
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { Pool } from 'pg';
@@ -6,6 +7,7 @@ import { GeminiEmbeddingGateway } from '../../modules/assistance-support/infrast
 import { databaseCliLogger } from '../../platform/database/database-cli.js';
 
 /** Never runs the destructive initializer: upgrade SQL derives from schema.sql markers. */
+/** Tách đoạn SQL nâng cấp AI khỏi schema nền để chạy riêng. */
 export function extractAiRetrievalUpgrade(schema: string): string {
   const begin = '-- emukey:ai-retrieval:begin';
   const end = '-- emukey:ai-retrieval:end';
@@ -16,6 +18,7 @@ export function extractAiRetrievalUpgrade(schema: string): string {
   return `BEGIN;\nSET LOCAL lock_timeout = '5s';\nSET LOCAL statement_timeout = '5min';\nSET LOCAL search_path = public;\n${tail[0]}\nCOMMIT;`;
 }
 
+/** Chạy phần nâng cấp truy xuất danh mục trong transaction. */
 export async function indexAiCatalog(): Promise<void> {
   const args = process.argv.slice(2);
   if (

@@ -1,3 +1,4 @@
+// Nạp dữ liệu mẫu theo các tùy chọn của CLI cơ sở dữ liệu.
 import {
   databaseCliLogger,
   requiredEnvironment,

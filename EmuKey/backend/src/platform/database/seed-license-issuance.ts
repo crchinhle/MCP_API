@@ -1,3 +1,4 @@
+// Lập kế hoạch và ghi lệnh phát hành on-chain cho license demo.
 import type { Client } from 'pg';
 import { getAddress, zeroAddress } from 'viem';
 import { buildIssueCommand, type IssueRegistry, type IssueSnapshot } from '../../modules/commerce-payment/domain/issue-command.js';
@@ -31,6 +32,7 @@ export interface SeedLicense extends IssueSnapshot {
 
 export type SeedAction = 'QUEUE_ISSUE' | 'ABANDON_EXPIRED' | 'SKIP_CONFIRMED' | 'SKIP_ALREADY_PREPARED';
 
+/** Quyết định phát hành, bỏ qua hoặc đánh dấu hết hạn theo tình trạng license seed. */
 export function planSeedLicense(license: SeedLicense, now: Date): SeedAction {
   if (license.confirmed) return 'SKIP_CONFIRMED';
   if (license.commandMatchesLicense && license.commandIsRealIssue && !license.eventIsLegacyFixture) {
@@ -46,6 +48,7 @@ export function planSeedLicense(license: SeedLicense, now: Date): SeedAction {
     ? 'ABANDON_EXPIRED' : 'QUEUE_ISSUE';
 }
 
+/** Xác định thông tin registry dùng để phát hành license seed. */
 export function seedIssueRegistry(): IssueRegistry {
   if (requiredEnvironment('EVM_NETWORK') !== 'sepolia' ||
       requiredEnvironment('EVM_CHAIN_ID') !== String(SEPOLIA_CHAIN_ID)) {
@@ -61,6 +64,7 @@ export function seedIssueRegistry(): IssueRegistry {
     ...(namespaceAddress ? { namespaceContractAddress: namespaceAddress } : {}) };
 }
 
+/** Đọc snapshot license seed và khóa bản ghi khi caller yêu cầu. */
 export async function readSeedLicenses(database: Database, lock = false): Promise<SeedLicense[]> {
   const { rows } = await database.query<SeedLicense>(
     `WITH seed AS (
@@ -121,6 +125,7 @@ export async function readSeedLicenses(database: Database, lock = false): Promis
   return rows;
 }
 
+/** Chuẩn bị dữ liệu phát hành on-chain từ snapshot và cấu hình registry. */
 export function prepareSeedIssue(license: SeedLicense, chain: IssueRegistry) {
   const { registry, payload } = buildIssueCommand({
     commandId: license.commandId, licenseId: license.licenseId, expiresAt: license.expiresAt,
@@ -134,6 +139,7 @@ export function prepareSeedIssue(license: SeedLicense, chain: IssueRegistry) {
   return { license, input, data: encodeChainCommand(input), to: getAddress(registry.contractAddress) };
 }
 
+/** Ghi dữ liệu chuẩn bị phát hành cho license seed. */
 export async function insertSeedIssue(database: Database, { license, input }: ReturnType<typeof prepareSeedIssue>) {
   await database.query(
     `INSERT INTO chain_commands (id,idempotency_key,command_type,provider_user_id,order_id,
@@ -144,6 +150,7 @@ export async function insertSeedIssue(database: Database, { license, input }: Re
   );
 }
 
+/** Đưa license demo đủ điều kiện vào hàng đợi phát hành. */
 export async function enqueueFreshDemoIssues(database: Database, registry?: IssueRegistry): Promise<number> {
   const licenses = await readSeedLicenses(database);
   if (licenses.length !== 30) throw new Error('DEMO_LICENSE_COUNT_MISMATCH');

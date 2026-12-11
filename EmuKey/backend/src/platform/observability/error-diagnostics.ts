@@ -1,3 +1,4 @@
+// Rút trích mã lỗi có cấu trúc để ghi chẩn đoán backend.
 const MACHINE_CODE = /^[A-Z][A-Z0-9_]{2,79}$/;
 const HISTORICAL_NONCE_MISSING = 'column "verified_historical_nonce" does not exist';
 const POSTGRES_IDENTIFIER = /^[a-zA-Z_][a-zA-Z0-9_]{0,62}$/;
@@ -13,16 +14,19 @@ const PROJECTION_RAISES = new Map([
 ]);
 const KEY_TRUST_TRANSITION = /^Invalid activation key trust transition: (?:PENDING_FINALITY|TRUSTED|UNTRUSTED_REORG) -> (?:PENDING_FINALITY|TRUSTED|UNTRUSTED_REORG)$/;
 
+/** Đọc mã PostgreSQL từ lỗi có cấu trúc. */
 export function postgresErrorCode(error: unknown): string | undefined {
   if (!(error instanceof Error) || !('code' in error)) return undefined;
   return typeof error.code === 'string' && /^[0-9A-Z]{5}$/.test(error.code) ? error.code : undefined;
 }
 
+/** Nhận diện lỗi thiếu cột nonce lịch sử để chẩn đoán schema. */
 export function historicalNonceSchemaMissing(error: unknown): boolean {
   return error instanceof Error && postgresErrorCode(error) === '42703' &&
     error.message === HISTORICAL_NONCE_MISSING;
 }
 
+/** Rút trích các trường chẩn đoán từ lỗi backend. */
 export function errorDiagnostics(error: unknown) {
   if (!(error instanceof Error)) return {};
   const cause = error.cause instanceof Error ? error.cause : error;

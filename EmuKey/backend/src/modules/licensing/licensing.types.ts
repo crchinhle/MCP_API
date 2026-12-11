@@ -1,3 +1,4 @@
+// Khai báo trạng thái lệnh và dữ liệu dùng chung cho lịch sử license và bằng chứng thiết bị.
 export const LICENSE_LIFECYCLE_COMMANDS = ['SUSPEND_LICENSE', 'RESUME_LICENSE', 'REVOKE_LICENSE'] as const;
 export type LicenseLifecycleCommand = (typeof LICENSE_LIFECYCLE_COMMANDS)[number];
 

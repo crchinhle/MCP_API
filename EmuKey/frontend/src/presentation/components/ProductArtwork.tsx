@@ -1,3 +1,6 @@
+/**
+ * Tầng presentation: hiển thị ảnh minh họa sản phẩm và tự động fallback sang thẻ monogram chữ cái khi không có ảnh hoặc ảnh lỗi.
+ */
 import type { ProductTone } from '../../domain/product';
 import { useState } from 'react';
 
@@ -17,6 +20,7 @@ interface ProductArtworkProps {
   readonly variant?: 'monogram' | 'auto';
 }
 
+/** Suy ra cấp độ hiển thị (starter/professional/business) và nhãn tier từ tên sản phẩm, tone hoặc nhãn tường minh. */
 function resolveProductTier(
   productName: string,
   tone: ProductTone,
@@ -37,6 +41,7 @@ function resolveProductTier(
   return { tier: 'starter', label: explicitLabel ?? null };
 }
 
+/** Tạo monogram 2 ký tự đại diện từ tên sản phẩm (bỏ qua các từ chỉ bậc gói như Starter/Pro/Business), fallback `'EK'`. */
 function computeProductMonogram(productName: string): string {
   const words = productName
     .trim()
@@ -55,6 +60,7 @@ function computeProductMonogram(productName: string): string {
   return letters || 'EK';
 }
 
+/** Hiển thị ảnh sản phẩm (`variant="auto"`) hoặc thẻ monogram kèm nhãn phân khúc sản phẩm. */
 export function ProductArtwork({
   imageUrl,
   tone,
@@ -63,6 +69,7 @@ export function ProductArtwork({
   tierLabel,
   variant = 'auto',
 }: ProductArtworkProps) {
+  // Lưu đúng URL ảnh bị lỗi thay vì cờ boolean để tự thử tải lại nếu prop imageUrl thay đổi sang ảnh khác.
   const [failedImage, setFailedImage] = useState<string | null>(null);
   const { tier, label } = resolveProductTier(productName, tone, tierLabel);
   const monogram = computeProductMonogram(productName);

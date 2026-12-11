@@ -1,3 +1,4 @@
+// Đăng ký API, service và repository phục vụ thông báo vận hành.
 import { forwardRef, Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { BrevoClient } from '@getbrevo/brevo';
@@ -23,6 +24,7 @@ import { IdentityModule } from '../identity-access/identity.module.js';
 import { OperationsHealthController } from './presentation/operations-health.controller.js';
 
 
+/** Đăng ký API, service và repository phục vụ thông báo vận hành. */
 @Module({
   imports: [forwardRef(() => IdentityModule)],
   controllers: [NotificationController, OperationsHealthController],

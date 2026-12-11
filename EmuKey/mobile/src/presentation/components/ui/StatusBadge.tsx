@@ -1,3 +1,4 @@
+// UI primitive nhãn trạng thái dạng pill theo bảng màu SemanticTone trong tầng presentation.
 import { StyleSheet, View } from 'react-native';
 
 import { radius, sizes, spacing, toneColors, type SemanticTone } from '../../theme/tokens';
@@ -18,6 +19,10 @@ export interface StatusBadgeProps {
   readonly icon?: AppIconName;
 }
 
+/**
+ * Hiển thị badge trạng thái có icon tuỳ chọn và màu đồng bộ theo `tone`;
+ * bật `singleLineSafe` trên `AppText` để tránh ngắt dòng bất thường cho nhãn ngắn trên Android.
+ */
 export function StatusBadge({ label, tone = 'neutral', icon }: StatusBadgeProps) {
   const palette = toneColors[tone];
   const textTone = textToneBySemantic[tone];

@@ -1,3 +1,7 @@
+/**
+ * Tầng presentation: thành phần gốc khởi tạo font, các context provider và `RootNavigator`.
+ * Đồng thời re-export danh sách màn hình và helper cần thiết cho bộ test và các module tích hợp.
+ */
 import {
   BricolageGrotesque_600SemiBold,
   BricolageGrotesque_700Bold,
@@ -54,6 +58,10 @@ export { ConversationThreadScreen } from './screens/assistance/ConversationThrea
 export { HelpListScreen } from './screens/help/HelpListScreen';
 export { HelpDetailScreen } from './screens/help/HelpDetailScreen';
 
+/**
+ * Component cấp cao nhất của ứng dụng mobile EmuKey.
+ * Tải bộ font tùy biến, bọc `SafeAreaProvider` cùng các provider phiên/thông báo/giỏ hàng theo đúng thứ tự phụ thuộc.
+ */
 export function EmuKeyMobileApp() {
   const [fontsLoaded, fontError] = useFonts({
     Inter_400Regular,
@@ -65,6 +73,7 @@ export function EmuKeyMobileApp() {
     IBMPlexMono_400Regular,
   });
 
+  // Cho phép render app ngay cả khi tải font lỗi để tránh kẹt vĩnh viễn ở màn hình bootstrap.
   const fontsReady = Boolean(fontsLoaded || fontError);
 
   return (

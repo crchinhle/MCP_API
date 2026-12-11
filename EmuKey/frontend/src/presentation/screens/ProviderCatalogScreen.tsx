@@ -1,3 +1,7 @@
+/**
+ * Màn hình quản trị danh mục sản phẩm và gói bán của nhà cung cấp (tầng presentation).
+ * Cho phép tạo, chỉnh sửa, công bố, lưu trữ và xóa nháp sản phẩm cùng các gói bản quyền đi kèm.
+ */
 import { paginationTextControls } from '../theme';
 import { LoadingOverlay } from '../components/WorkspacePrimitives';
 import { Button, Collapse, Form, Input, InputNumber, Modal, Pagination, Popconfirm, Select, Switch, Table, message, Dropdown } from 'antd';
@@ -35,9 +39,14 @@ function productStatusLabel(status: string) {
   return status === 'PUBLISHED' ? 'Đã công bố' : status === 'DRAFT' ? 'Bản nháp' : 'Đã lưu trữ';
 }
 
+// Giới hạn trang hiện tại trong khoảng hợp lệ để tránh trang trống sau khi lọc hoặc xóa mục.
 const cardPageSize = 10;
 const clampPage = (page: number, total: number) => Math.min(page, Math.max(1, Math.ceil(total / cardPageSize)));
 
+/**
+ * Màn hình danh mục sản phẩm và gói bán của nhà cung cấp.
+ * Đồng bộ bộ lọc trạng thái và thao tác mở nhanh form tạo sản phẩm (?create=product) qua URL search params.
+ */
 export function ProviderCatalogScreen() {
   const [searchParams, setSearchParams] = useSearchParams();
   const createRequested = searchParams.get('create') === 'product';
@@ -78,6 +87,7 @@ export function ProviderCatalogScreen() {
   const mutationError = Object.values(mutations).find((mutation) => mutation.error)?.error;
   const mutationPending = Object.values(mutations).some((mutation) => mutation.isPending);
 
+  // Tự động mở hoặc đóng modal tạo sản phẩm theo query param ?create=product sau khi dữ liệu danh mục tải xong.
   useEffect(() => {
     if (products.isPending || plans.isPending) return;
     if (createRequested) {
@@ -93,10 +103,12 @@ export function ProviderCatalogScreen() {
     previousCreate.current = createRequested;
   }, [createRequested, productForm, resetCreateProduct, resetUpdateProduct, products.isPending, plans.isPending]);
 
+  // Đồng bộ thời hạn mặc định theo chu kỳ thanh toán (1 tháng cho MONTHLY, 12 tháng cho YEARLY).
   useEffect(() => {
     if (billingCycle) planForm.setFieldValue('durationMonths', billingCycle === 'MONTHLY' ? 1 : 12);
   }, [billingCycle, planForm]);
 
+  // Chặn đóng modal khi đang gửi mutation và hỏi xác nhận nếu form có thay đổi chưa lưu.
   const closeProduct = (force = false) => {
     if (!force && (mutations.createProduct.isPending || mutations.updateProduct.isPending)) return;
     if (!force && productDirty) {
@@ -155,6 +167,7 @@ export function ProviderCatalogScreen() {
       : mutations.createProduct.mutateAsync({ code: values.code.trim(), ...common });
     void request.then(() => { closeProduct(true); void messageApi.success(editingProduct ? 'Đã cập nhật sản phẩm.' : 'Đã tạo sản phẩm nháp.'); }).catch(() => undefined);
   };
+  // Kiểm tra ràng buộc nghiệp vụ trước khi gửi: thời hạn khớp chu kỳ, số nguyên dương và JSON quyền lợi hợp lệ.
   const submitPlan = (values: PlanFormValues) => {
     const expectedDuration = values.billingCycle === 'MONTHLY' ? 1 : 12;
     if (values.durationMonths !== expectedDuration) {
@@ -177,6 +190,7 @@ export function ProviderCatalogScreen() {
     const request = editingPlan ? mutations.updatePlan.mutateAsync({ id: editingPlan.id, input: updateInput }) : mutations.createPlan.mutateAsync(createInput);
     void request.then(() => { closePlan(true); void messageApi.success(editingPlan ? 'Đã cập nhật gói.' : 'Đã tạo gói nháp.'); }).catch(() => undefined);
   };
+  // Thực thi mutation chuyển trạng thái (công bố/lưu trữ) và chặn thao tác trùng khi có mutation khác đang chạy.
   const run = useCallback((action: 'publishProduct' | 'archiveProduct' | 'publishPlan' | 'archivePlan', id: string) => {
     if (mutationPending) return;
     const mutation = mutations[action];
@@ -198,6 +212,7 @@ export function ProviderCatalogScreen() {
     }
     return map;
   }, [plans.data]);
+  // Lọc theo trạng thái và khớp từ khóa trên cả thông tin sản phẩm lẫn các gói con thuộc sản phẩm đó.
   const visibleProducts = useMemo(() => {
     const normalized = query.trim().toLocaleLowerCase('vi');
     const matchesQuery = (value: string) => value.toLocaleLowerCase('vi').includes(normalized);

@@ -1,3 +1,4 @@
+// Nạp dữ liệu nền cho cơ sở dữ liệu và tùy chọn dữ liệu demo.
 import { hash } from 'argon2';
 import type { Client } from 'pg';
 
@@ -54,6 +55,7 @@ const USERS: readonly SeedUser[] = [
   },
 ];
 
+/** Nạp tài khoản mẫu với mật khẩu đã băm. */
 async function seedUsers(database: DatabaseClient, passwordHash: string): Promise<void> {
   for (const user of USERS) {
     await database.query(
@@ -80,6 +82,7 @@ async function seedUsers(database: DatabaseClient, passwordHash: string): Promis
   }
 }
 
+/** Nạp danh mục và các gói mẫu phục vụ demo. */
 async function seedCatalog(database: DatabaseClient): Promise<void> {
   const productId = '00000000-0000-4000-8000-000000000200';
   const providerChainAddress = '0x0000000000000000000000000000000000000002';
@@ -155,6 +158,7 @@ async function seedCatalog(database: DatabaseClient): Promise<void> {
   );
 }
 
+/** Ghi dữ liệu nền và dữ liệu demo được yêu cầu vào PostgreSQL. */
 export async function seedBaseline(
   database: DatabaseClient,
   seedPassword: string,

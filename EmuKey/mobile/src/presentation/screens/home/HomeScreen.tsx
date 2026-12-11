@@ -1,3 +1,7 @@
+/**
+ * Màn hình Trang chủ của ứng dụng khách hàng trong tầng presentation.
+ * Tổng hợp tìm kiếm nhanh, sản phẩm đang phát hành, chỉ số bản quyền, đơn hàng gần đây và lối tắt trợ giúp.
+ */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, TextInput, View } from 'react-native';
 
@@ -45,6 +49,10 @@ interface SectionState<T> {
   error: string | null;
 }
 
+/**
+ * Tải độc lập dữ liệu sản phẩm, bản quyền và đơn hàng để hiển thị tổng quan trên Trang chủ.
+ * Tự động làm mới nền khi màn hình được focus, đồng thời ẩn các khối cá nhân khi người dùng chưa đăng nhập.
+ */
 export function HomeScreen({
   onOpenNotifications,
   onOpenCatalog,
@@ -77,6 +85,7 @@ export function HomeScreen({
     error: null,
   });
 
+  // Bộ đếm generation cho từng section giúp bỏ qua kết quả từ request cũ hoặc sau khi unmount.
   const licensesGenRef = useRef(0);
   const ordersGenRef = useRef(0);
   const productsGenRef = useRef(0);
@@ -163,6 +172,7 @@ export function HomeScreen({
     };
   }, [loadLicenses, loadOrders, loadProducts]);
 
+  // Làm mới âm thầm khi quay lại màn hình để dữ liệu luôn sát thực tế mà không bật loading che nội dung.
   useSafeFocusRefresh(() => {
     void loadLicenses(true);
     void loadOrders(true);
@@ -209,6 +219,7 @@ export function HomeScreen({
     [licensesState.data],
   );
 
+  // Ưu tiên nhắc hoàn tất đơn hàng đang chờ thanh toán/điều khoản trước cảnh báo bản quyền sắp hết hạn.
   const priorityAction = pendingOrders[0]
     ? {
         title: 'Việc cần xử lý',

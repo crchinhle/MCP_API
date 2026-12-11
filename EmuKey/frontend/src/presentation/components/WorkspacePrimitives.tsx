@@ -1,3 +1,7 @@
+/**
+ * Thư viện các thành phần giao diện nền tảng (primitives) dùng chung trong tầng presentation:
+ * bố cục trang/mục, thẻ chỉ số, bảng cuộn ngang, hiển thị tiền/mã, trạng thái tải/rỗng/lỗi và hộp thoại chờ.
+ */
 import {
   AppstoreOutlined,
   CheckCircleOutlined,
@@ -22,6 +26,7 @@ import { formatVnd } from '../formatters';
 
 export type ExtendedStatusTone = StatusTone | 'primary';
 
+/** Trì hoãn cập nhật chuỗi giá trị sau khoảng `delay` ms để tránh gọi API liên tục khi người dùng đang gõ. */
 export function useDebouncedValue(value: string, delay = 300): string {
   const [debounced, setDebounced] = useState(value);
   useEffect(() => {
@@ -31,6 +36,7 @@ export function useDebouncedValue(value: string, delay = 300): string {
   return debounced;
 }
 
+/** Hiển thị mã định danh có tooltip và hỗ trợ sao chép nhanh; tự rơi về ô nhập chỉ đọc nếu Clipboard API không khả dụng. */
 export function CopyableId({
   value,
   copyLabel = 'Nhấn để sao chép ID',
@@ -111,6 +117,7 @@ export function ModalFocusBoundary({ children }: { readonly children: ReactNode 
   }}>{children}</div>;
 }
 
+// Quản lý tập overlay đang chờ ở mức module để nhiều request đồng thời chỉ hiển thị một hộp thoại tải duy nhất.
 const pendingOverlays = new Set<string>();
 const overlayListeners = new Set<() => void>();
 const subscribeToOverlays = (listener: () => void) => {
@@ -120,6 +127,10 @@ const subscribeToOverlays = (listener: () => void) => {
 const firstOverlay = () => pendingOverlays.values().next().value ?? '';
 const notifyOverlays = () => { overlayListeners.forEach((listener) => listener()); };
 
+/**
+ * Hộp thoại chặn tương tác toàn màn hình khi tác vụ kéo dài hơn 200ms.
+ * Dùng `useSyncExternalStore` để đảm bảo tại một thời điểm chỉ có overlay đầu tiên được mở.
+ */
 export function LoadingOverlay({ active = true, label = 'Đang xử lý yêu cầu' }: {
   readonly active?: boolean;
   readonly label?: string;
@@ -145,6 +156,7 @@ export function LoadingOverlay({ active = true, label = 'Đang xử lý yêu c�
   </Modal>;
 }
 
+/** Trạng thái chờ toàn trang có spinner lớn và thông báo accessibility (`aria-busy`). */
 export function PageLoading({ label = 'Đang tải nội dung' }: { readonly label?: string }) {
   return (
     <div className="page-loading-state" role="status" aria-label={label} aria-busy="true">
@@ -156,6 +168,7 @@ export function PageLoading({ label = 'Đang tải nội dung' }: { readonly lab
   );
 }
 
+/** Định dạng số tiền VND thông qua hàm `formatVnd` dùng chung. */
 export function formatMoney(value: number): string {
   return formatVnd(value);
 }
@@ -164,6 +177,7 @@ export const paymentClassificationLabels: Record<string, string> = {
   MATCHED: 'Đã khớp', DUPLICATE: 'Giao dịch trùng', UNMATCHED: 'Chưa khớp đơn hàng', AMOUNT_MISMATCH: 'Số tiền không khớp', INVALID: 'Không hợp lệ',
 };
 
+/** Ánh xạ phân loại đối soát thanh toán sang tông màu ngữ nghĩa của `StatusChip`. */
 export function paymentClassificationTone(classification: string): StatusTone {
   if (classification === 'MATCHED') return 'success';
   if (classification === 'AMOUNT_MISMATCH' || classification === 'INVALID') return 'error';
@@ -507,6 +521,7 @@ export interface CodeValueProps {
   readonly className?: string;
 }
 
+/** Rút gọn phần giữa của chuỗi mã dài nhưng vẫn giữ `head` ký tự đầu và `tail` ký tự cuối để dễ đối chiếu. */
 function truncateMiddle(value: string | undefined, head: number, tail: number): string {
   const normalized = value ?? '';
   if (normalized.length <= head + tail + 3) return normalized;
@@ -654,6 +669,7 @@ export function MoneyValue({
   );
 }
 
+/** Chọn biểu tượng tương ứng cho từng tông màu trạng thái để không phụ thuộc duy nhất vào màu sắc. */
 function statusChipIcon(tone: ExtendedStatusTone): ReactNode {
   if (tone === 'success') return <CheckCircleOutlined aria-hidden="true" />;
   if (tone === 'warning') return <ExclamationCircleOutlined aria-hidden="true" />;
@@ -684,6 +700,7 @@ export function StatusChip({
   );
 }
 
+/** Thẻ chỉ số gọn hiển thị `StatusChip`, giá trị chính và ghi chú phụ trợ từ `MetricRecord`. */
 export function MetricCard({ metric }: { readonly metric: MetricRecord }) {
   return (
     <article className="metric-card">
@@ -694,6 +711,7 @@ export function MetricCard({ metric }: { readonly metric: MetricRecord }) {
   );
 }
 
+/** Danh sách cặp nhãn – giá trị đơn giản dùng cho khối thông tin tóm tắt. */
 export function FactList({
   facts,
 }: {
@@ -714,6 +732,7 @@ export function FactList({
   );
 }
 
+/** Danh sách các bước tiến trình theo thứ tự, mỗi mục đi kèm một `StatusChip`. */
 export function ProgressList({
   items,
 }: {

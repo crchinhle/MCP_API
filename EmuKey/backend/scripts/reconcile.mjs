@@ -1,3 +1,4 @@
+// Chạy tác vụ đối soát thông qua context của worker.
 const { createWorkerContext } = await import('../dist/entrypoints/worker/create-worker-context.js');
 const { BlockchainReconciliationService } = await import('../dist/modules/blockchain/application/blockchain-reconciliation.service.js');
 

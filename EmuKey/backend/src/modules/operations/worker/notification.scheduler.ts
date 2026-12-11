@@ -1,3 +1,4 @@
+// Lập lịch xử lý, khôi phục lượt gửi và tạo nhắc hết hạn.
 import { InjectQueue } from '@nestjs/bullmq';
 import {
   Injectable,
@@ -11,6 +12,7 @@ import { Redis } from 'ioredis';
 import { NOTIFICATION_QUEUE } from './notification.processor.js';
 import { NotificationRepository } from '../infrastructure/notification.repository.js';
 
+/** Lập lịch xử lý, khôi phục lượt gửi và tạo nhắc hết hạn. */
 @Injectable()
 export class NotificationScheduler implements OnModuleInit, OnModuleDestroy {
   private repairTimer?: ReturnType<typeof setInterval>;
@@ -30,6 +32,7 @@ export class NotificationScheduler implements OnModuleInit, OnModuleDestroy {
     private readonly redis: Redis,
   ) {}
 
+  /** Khởi động lịch xử lý nền khi module sẵn sàng. */
   async onModuleInit(): Promise<void> {
     this.redis.on('ready', this.recoverPoller);
     this.remindExpiry();
@@ -71,6 +74,7 @@ export class NotificationScheduler implements OnModuleInit, OnModuleDestroy {
       },
     );
   }
+  /** Dừng lịch xử lý nền khi module được hủy. */
   onModuleDestroy() {
     this.redis.off('ready', this.recoverPoller);
     if (this.timer) clearInterval(this.timer);

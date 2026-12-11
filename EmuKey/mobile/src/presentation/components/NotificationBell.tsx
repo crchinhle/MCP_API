@@ -1,3 +1,4 @@
+// Domain component nút chuông thông báo kèm badge số chưa đọc trên thanh header thuộc tầng presentation.
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { useNotifications } from '../../application/notifications/notificationContext';
@@ -11,6 +12,10 @@ export interface NotificationBellProps {
   readonly visible?: boolean;
 }
 
+/**
+ * Đọc `unreadCount` từ `useNotifications`, hiển thị badge định dạng qua `formatUnreadBadge`
+ * và cập nhật `accessibilityLabel` theo số thông báo chưa đọc; trả về `null` khi `visible` là `false`.
+ */
 export function NotificationBell({ onPress, visible = true }: NotificationBellProps) {
   const { unreadCount } = useNotifications();
   if (!visible) return null;

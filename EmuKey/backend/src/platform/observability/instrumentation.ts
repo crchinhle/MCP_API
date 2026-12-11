@@ -1,3 +1,4 @@
+// Khởi tạo và đóng telemetry theo cấu hình tiến trình.
 import { getNodeAutoInstrumentations } from '@opentelemetry/auto-instrumentations-node';
 import { NodeSDK } from '@opentelemetry/sdk-node';
 
@@ -16,6 +17,7 @@ function createTelemetrySdk(): TelemetrySdk {
   return new NodeSDK({ instrumentations: [getNodeAutoInstrumentations()] });
 }
 
+/** Bật telemetry khi cấu hình cho phép và trả handle để đóng SDK. */
 export function startTelemetry(
   environment: Record<string, string | undefined>,
   factory: TelemetrySdkFactory = createTelemetrySdk,

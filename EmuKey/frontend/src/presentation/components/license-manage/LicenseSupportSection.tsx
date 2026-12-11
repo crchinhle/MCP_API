@@ -1,6 +1,10 @@
+/**
+ * Mục điều hướng nhanh sang trang hỗ trợ gắn sẵn ngữ cảnh bản quyền trong tầng presentation.
+ */
 import { Button } from 'antd';
 import { useNavigate } from 'react-router-dom';
 
+/** Hiển thị nút mở trang hỗ trợ người mua với `licenseId` được truyền qua query string. */
 export function LicenseSupportSection({ licenseId }: { readonly licenseId: string }) {
   const navigate = useNavigate();
 

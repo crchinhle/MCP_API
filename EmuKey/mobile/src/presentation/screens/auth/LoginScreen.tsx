@@ -1,3 +1,7 @@
+/**
+ * Màn hình đăng nhập trong tầng presentation: xác thực tài khoản khách hàng,
+ * hiển thị lỗi chi tiết theo mã nghiệp vụ và cung cấp lối vào các tính năng công khai.
+ */
 import { useState } from 'react';
 import { Platform, StyleSheet, View } from 'react-native';
 
@@ -23,6 +27,7 @@ export interface LoginScreenProps {
   readonly onDismissExternalError?: () => void;
 }
 
+/** Ánh xạ lỗi API đăng nhập (tài khoản không phải khách hàng, chưa xác minh, bị khóa, rate limit) sang thông báo hiển thị. */
 function describeLoginError(cause: unknown): string {
   if (cause instanceof MobileApiError) {
     if (cause.status === 403 || cause.code === 'CUSTOMER_ACCOUNT_REQUIRED') {
@@ -43,6 +48,10 @@ function describeLoginError(cause: unknown): string {
   return 'Không thể đăng nhập. Vui lòng kiểm tra tài khoản và mật khẩu.';
 }
 
+/**
+ * Quản lý luồng đăng nhập email/mật khẩu, gọi `onAuthenticated` để kích hoạt phiên
+ * khi thành công và cho phép điều hướng tới quên mật khẩu, đăng ký hoặc các màn hình công khai.
+ */
 export function LoginScreen({
   onAuthenticated,
   onForgotPassword,
@@ -66,6 +75,7 @@ export function LoginScreen({
     if (pending || !email.trim() || !password) return;
     setPending(true);
     setError(null);
+    // Xóa lỗi bên ngoài (ví dụ phiên hết hạn) trước khi thử đăng nhập mới.
     onDismissExternalError?.();
     try {
       const session = await login(email, password);

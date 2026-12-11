@@ -1,3 +1,7 @@
+/**
+ * Màn hình quản lý danh sách thiết bị liên kết với một bản quyền trong tầng presentation.
+ * Hỗ trợ đổi tên gợi nhớ cho thiết bị và gửi email xác nhận thu hồi quyền truy cập từ xa.
+ */
 import { memo, useCallback, useEffect, useState } from 'react';
 import { FlatList, RefreshControl, StyleSheet, View } from 'react-native';
 
@@ -28,6 +32,9 @@ interface DeviceCardProps {
   readonly onRequestRevoke: (target: { id: string; label: string }) => void;
 }
 
+/**
+ * Thẻ hiển thị một thiết bị đã kích hoạt kèm form đổi tên và nút yêu cầu thu hồi từ xa, được memo hóa cho FlatList.
+ */
 const DeviceCard = memo(function DeviceCard({
   device,
   isSavingThis,
@@ -38,6 +45,7 @@ const DeviceCard = memo(function DeviceCard({
 }: DeviceCardProps) {
   const [draftName, setDraftName] = useState(device.displayName ?? '');
 
+  // Đồng bộ lại giá trị ô nhập khi tên thiết bị được cập nhật từ server sau lần làm mới hoặc đổi tên.
   useEffect(() => {
     setDraftName(device.displayName ?? '');
   }, [device.displayName, device.id]);
@@ -105,6 +113,10 @@ export interface DevicesScreenProps {
   readonly onBack: () => void;
 }
 
+/**
+ * Hiển thị danh sách thiết bị đang liên kết của `licenseId`, cho phép đổi tên hoặc gửi email thu hồi thiết bị.
+ * Nếu bản quyền thuộc chế độ `PROVIDER_HANDOFF`, hiển thị thông báo chuyển quyền quản lý sang nhà cung cấp thay vì gọi danh sách thiết bị.
+ */
 export function DevicesScreen({ licenseId, onBack }: DevicesScreenProps) {
   const {
     license,
@@ -118,6 +130,7 @@ export function DevicesScreen({ licenseId, onBack }: DevicesScreenProps) {
     reload: reloadLicense,
   } = useLicenseDetail(licenseId);
 
+  // Bỏ qua truy vấn danh sách thiết bị khi nhà cung cấp tự quản lý thiết bị bên ngoài hệ thống.
   const isProviderManaged = license?.fulfillmentMode === 'PROVIDER_HANDOFF';
   const devicesState = useLicenseDevicesList(licenseId, !isProviderManaged);
 

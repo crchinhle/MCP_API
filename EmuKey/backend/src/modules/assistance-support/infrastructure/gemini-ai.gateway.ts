@@ -1,3 +1,4 @@
+// Gọi Gemini với schema đầu ra, deadline và retry theo loại lỗi.
 import { GoogleGenAI } from '@google/genai';
 import { Logger } from '@nestjs/common';
 
@@ -93,6 +94,7 @@ const dataInstructions = [
   'Understand meaning in Vietnamese and English, including missing accents, informal slang, abbreviations, aliases, synonyms and spelling mistakes. Do not depend on literal keyword matches.',
 ].join('\n');
 
+/** Gọi Gemini với schema đầu ra, deadline và retry theo loại lỗi. */
 export class GeminiAiGateway implements AiGatewayPort {
   private readonly logger = new Logger(GeminiAiGateway.name);
   private readonly client: GoogleGenAI;
@@ -114,9 +116,11 @@ export class GeminiAiGateway implements AiGatewayPort {
         const invalid = error instanceof Error && error.message === 'GEMINI_INVALID_RESPONSE';
         const timeout = error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError');
         const transient = status !== null && [408, 429, 500, 502, 503, 504].includes(status);
+        // Giới hạn retry theo loại lỗi và deadline còn hiệu lực để tránh kéo dài yêu cầu.
         const retrying = !signal.aborted && (invalid ? attempt === 0 : transient && attempt < 2);
         // Spread transient retries apart so they do not hit the same overload
         // window. All attempts still share the original request deadline.
+        // Thêm jitter vào backoff để các yêu cầu lỗi không retry đồng thời.
         const retryDelayMs = retrying && !invalid
           ? Math.round(Math.min(1000, this.options.timeoutMs / 8) * 2 ** attempt * (0.8 + Math.random() * 0.4))
           : 0;
@@ -135,6 +139,7 @@ export class GeminiAiGateway implements AiGatewayPort {
     return run(0);
   }
 
+  /** Trích xuất ý định và yêu cầu từ câu hỏi qua Gemini. */
   async understandQuestion(input: Parameters<NonNullable<AiGatewayPort['understandQuestion']>>[0]): Promise<QuestionUnderstanding> {
     return this.withStructuredRetry('understanding', async signal => {
       const response = await this.client.models.generateContent({
@@ -171,6 +176,7 @@ export class GeminiAiGateway implements AiGatewayPort {
     }, input.signal);
   }
 
+  /** Dùng Gemini để chọn dữ liệu danh mục từ các ứng viên đã truy xuất. */
   async selectCatalog(input: GroundedQuestion): Promise<CatalogSelection> {
     if (input.sources.length === 0) return { sourceIds: [], ambiguous: false, clarification: null };
     return this.withStructuredRetry('catalog-selection', async signal => {
@@ -205,6 +211,7 @@ export class GeminiAiGateway implements AiGatewayPort {
     }, input.signal);
   }
 
+  /** Tạo câu trả lời dựa trên nguồn tham chiếu được truyền vào. */
   async answerGrounded(input: GroundedQuestion): Promise<GroundedAnswer> {
     return this.withStructuredRetry('grounded-answer', async signal => {
     const started = Date.now();

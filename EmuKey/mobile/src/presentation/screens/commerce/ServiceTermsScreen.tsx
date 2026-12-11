@@ -1,3 +1,7 @@
+/**
+ * Màn hình hiển thị và xác nhận điều khoản dịch vụ cho đơn hàng trong tầng presentation.
+ * Là bước trung gian bắt buộc trước khi mở trang thanh toán đối với các đơn ở trạng thái chờ đồng ý điều khoản.
+ */
 import { useCheckoutOrder } from '../../../application/orders/useCheckout';
 import { orderStatusLabel } from '../../../application/orders/orderPresentation';
 import { TermsAcceptance } from '../../components/TermsAcceptance';
@@ -17,6 +21,10 @@ export interface ServiceTermsScreenProps {
   readonly onAccepted: (orderId: string) => void;
 }
 
+/**
+ * Tải nội dung điều khoản dịch vụ của đơn hàng và yêu cầu người dùng xác nhận trước khi thanh toán.
+ * Nếu đơn hàng đã xác nhận điều khoản trước đó, cho phép chuyển thẳng sang bước thanh toán.
+ */
 export function ServiceTermsScreen({
   orderId,
   onBack,
@@ -61,6 +69,7 @@ export function ServiceTermsScreen({
     order?.orderStatus === 'WAITING_PAYMENT' ||
     order?.orderStatus === 'PAYMENT_ACCEPTED';
 
+  // Bỏ qua bước gọi API chấp nhận điều khoản nếu đơn đã chuyển sang chờ thanh toán hoặc đã thanh toán.
   const handleConfirm = async () => {
     if (payableOrPaid && order) {
       onAccepted(order.id);

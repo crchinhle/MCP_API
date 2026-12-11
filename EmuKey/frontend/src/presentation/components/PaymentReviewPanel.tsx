@@ -1,3 +1,7 @@
+/**
+ * Tầng presentation: panel rà soát các giao dịch thanh toán ngoại lệ/chưa khớp dành cho quản trị viên hệ thống,
+ * hỗ trợ phân trang vô hạn, xem chi tiết bằng Drawer và ghi kết luận nghiệp vụ qua Modal.
+ */
 import { Alert, Button, Drawer, Form, Input, Modal, Select, Table } from 'antd';
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
@@ -7,6 +11,10 @@ import type { PaymentReviewDto, ReviewPaymentDto } from '../../infrastructure/ap
 import { paginationTextControls } from '../theme';
 import { CodeValue, DataTableFrame, EmptyState, ErrorState, KeyValueList, LoadingState, MoneyValue, Section, StatusChip, ModalFocusBoundary, paymentClassificationLabels, paymentClassificationTone, paymentReviewLabels } from './WorkspacePrimitives';
 
+/**
+ * Hiển thị danh sách giao dịch cần kiểm tra (`OPEN`) và lịch sử kết quả rà soát đã lưu,
+ * đồng thời gọi mutation `useReviewPayment` để xác nhận kết luận (đóng, hoàn tiền, ghép lại đơn hoặc chấp nhận cấp quyền).
+ */
 export function PaymentReviewPanel() {
   const reviews = useInfinitePaymentReviews();
   const reviewItems = useMemo(
@@ -29,10 +37,12 @@ export function PaymentReviewPanel() {
   const [refundReference, setRefundReference] = useState('');
   const [orderId, setOrderId] = useState('');
   const [attemptId, setAttemptId] = useState('');
+  // Xóa lựa chọn thủ công khi URL có transactionId để ưu tiên mở đúng giao dịch từ đường dẫn.
   useLayoutEffect(() => {
     if (urlTransactionId) setManualSelectedId(undefined);
   }, [urlTransactionId]);
 
+  // Cập nhật ref theo giao dịch đang mở và reset form để tránh callback onSuccess của request cũ đóng nhầm giao dịch mới.
   useLayoutEffect(() => {
     activeReviewId.current = activeId;
     if (activeId) setReviewSaved(false);
@@ -51,6 +61,7 @@ export function PaymentReviewPanel() {
   const awaitingSourcesForUrl = Boolean(
     urlTransactionId && !selected && (reviews.isLoading || payments.isLoading),
   );
+  // Nếu transactionId trên URL chỉ nằm trong lịch sử thanh toán thường (không thuộc hàng đợi rà soát) thì nhường cho PaymentHistorySection mở Drawer.
   const ownedByHistoryOnly = Boolean(
     activeId &&
       activeId === urlTransactionId &&
@@ -87,6 +98,7 @@ export function PaymentReviewPanel() {
     if (urlTransactionId) removeTransactionFromUrl();
   };
 
+  // Chỉ gửi kết luận khi giao dịch còn OPEN, lý do >= 3 ký tự; đính kèm trường phụ tùy theo loại kết luận nghiệp vụ.
   const submitReview = () => {
     if (selected?.reviewStatus !== 'OPEN' || reason.trim().length < 3 || review.isPending) return;
     const input: ReviewPaymentDto = { resolution, reason: reason.trim() };

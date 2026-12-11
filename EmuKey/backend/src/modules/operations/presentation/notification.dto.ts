@@ -1,5 +1,7 @@
+// Khai báo phản hồi hộp thư và chuyển bản ghi lưu trữ thành dữ liệu API.
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
+/** Khai báo phản hồi hộp thư và chuyển bản ghi lưu trữ thành dữ liệu API. */
 export class NotificationTargetDto {
   @ApiProperty({ enum: ['LICENSE', 'ORDER', 'CONVERSATION', 'PAYMENT', 'SYSTEM'] })
   kind!: 'LICENSE' | 'ORDER' | 'CONVERSATION' | 'PAYMENT' | 'SYSTEM';
@@ -62,6 +64,7 @@ const KNOWN_TARGET_TYPES: Record<string, (data: Record<string, unknown>) => Noti
   ORDER_PAYMENT_REVIEW_RESOLVED: (data) => ({ kind: 'ORDER', id: typeof data.orderId === 'string' ? data.orderId : null }),
 };
 
+/** Chuyển bản ghi thông báo thành dữ liệu phản hồi API. */
 export function mapNotification(row: {
   id: unknown;
   title: unknown;

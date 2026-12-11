@@ -1,3 +1,4 @@
+// Đăng ký các phụ thuộc hạ tầng dùng chung cho các module backend.
 import { Global, Module } from '@nestjs/common';
 import { BullModule } from '@nestjs/bullmq';
 import { ConfigModule, ConfigService } from '@nestjs/config';
@@ -31,6 +32,7 @@ const queueImports =
         }),
       ];
 
+/** Đưa cấu hình và dịch vụ hạ tầng vào dependency injection. */
 @Global()
 @Module({
   imports: [

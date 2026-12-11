@@ -1,3 +1,4 @@
+// Tính và chụp lại dữ liệu giá cho lựa chọn mua.
 export const PURCHASE_MONTHS = [1, 2, 3, 6, 12] as const;
 
 export interface PurchaseSelection {
@@ -16,6 +17,7 @@ export interface PurchaseSnapshot {
 }
 
 /** Integer arithmetic rounds only the final VND total, never the unit rate. */
+/** Tạo snapshot mua hàng từ giá gói và dữ liệu khuyến mãi áp dụng. */
 export function calculatePurchase(
   base: { priceVnd: number; deviceQuantity: number; durationMonths: number },
   selection: PurchaseSelection,

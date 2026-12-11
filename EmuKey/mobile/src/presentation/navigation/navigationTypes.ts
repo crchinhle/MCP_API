@@ -1,8 +1,13 @@
+/**
+ * Tầng presentation/navigation: định nghĩa kiểu tham số (ParamList) cho toàn bộ stack và tab navigator.
+ * Bao gồm 4 tab stack của khách hàng, `RootStackParamList` (đã đăng nhập) và `PublicStackParamList` (chưa đăng nhập).
+ */
 import type { NavigatorScreenParams } from '@react-navigation/native';
 
 import type { SupportContextType } from '../../application/assistance/useSupportRequests';
 import type { MobileCheckoutSession } from '../../infrastructure/api/client';
 
+/** Các màn hình trong stack thuộc tab Trang chủ (Home, danh mục, chi tiết và so sánh gói). */
 export type HomeStackParamList = {
   Home: undefined;
   Catalog: { initialQuery?: string } | undefined;
@@ -10,16 +15,19 @@ export type HomeStackParamList = {
   ComparePlans: { ids: string[] };
 };
 
+/** Stack đơn cho tab Giỏ hàng. */
 export type CartStackParamList = {
   Cart: undefined;
 };
 
+/** Các màn hình trong stack thuộc tab Đơn hàng và lịch sử thanh toán. */
 export type OrdersStackParamList = {
   Orders: undefined;
   OrderDetail: { id: string };
   PaymentHistory: undefined;
 };
 
+/** Các màn hình trong stack thuộc tab Tài khoản, bản quyền, hỗ trợ và trợ giúp. */
 export type AccountStackParamList = {
   Account: undefined;
   Licenses: { licenseId?: string; filter?: string } | undefined;
@@ -38,6 +46,7 @@ export type AccountStackParamList = {
   VerifyLicense: undefined;
 };
 
+/** Tham số lồng nhau cho 4 tab đáy của phiên khách hàng đã đăng nhập. */
 export type CustomerTabParamList = {
   HomeTab: NavigatorScreenParams<HomeStackParamList>;
   CartTab: NavigatorScreenParams<CartStackParamList>;
@@ -45,6 +54,7 @@ export type CustomerTabParamList = {
   AccountTab: NavigatorScreenParams<AccountStackParamList>;
 };
 
+/** Stack gốc sau đăng nhập: chứa `CustomerTabs` cùng các luồng toàn màn hình (mua hàng, bản quyền, hỗ trợ, thông báo). */
 export type RootStackParamList = {
   CustomerTabs: NavigatorScreenParams<CustomerTabParamList> | undefined;
   PurchaseConfiguration: {
@@ -98,6 +108,7 @@ export type RootStackParamList = {
   VerifyLicense: undefined;
 };
 
+/** Stack công khai trước khi đăng nhập (xác thực, xem danh mục, trợ giúp và trợ lý AI cho khách). */
 export type PublicStackParamList = {
   Login: undefined;
   Register: undefined;

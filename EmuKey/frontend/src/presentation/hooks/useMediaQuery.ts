@@ -1,5 +1,12 @@
+/**
+ * Tầng presentation: Custom hook theo dõi trạng thái CSS media query theo thời gian thực.
+ */
 import { useCallback, useSyncExternalStore } from 'react';
 
+/**
+ * Trả về `true` nếu viewport hiện tại khớp với CSS media query truyền vào.
+ * Dùng `useSyncExternalStore` để tránh rách trạng thái khi concurrent render và fallback `false` ở môi trường không có `window.matchMedia`.
+ */
 export function useMediaQuery(query: string): boolean {
   const subscribe = useCallback(
     (notify: () => void) => {

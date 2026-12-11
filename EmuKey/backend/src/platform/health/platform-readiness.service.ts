@@ -1,3 +1,4 @@
+// Tổng hợp kết quả kiểm tra các phụ thuộc hạ tầng của backend.
 import { withDeadline } from '../lifecycle/with-deadline.js';
 
 const PROBE_TIMEOUT_MS = 3_000;
@@ -13,6 +14,7 @@ export interface ReadinessResult {
   dependencies: Record<string, 'up' | 'down'>;
 }
 
+/** Gom các probe thành kết quả readiness dùng chung cho API. */
 export class PlatformReadinessService {
   private readonly activeProbes = new Map<ReadinessProbe, Promise<void>>();
   private inFlight: Promise<ReadinessResult> | undefined;
@@ -20,6 +22,7 @@ export class PlatformReadinessService {
 
   constructor(private readonly probes: readonly ReadinessProbe[]) {}
 
+  /** Kiểm tra quyền truy cập hiện tại theo thiết bị đã liên kết. */
   check(): Promise<ReadinessResult> {
     if (this.cache && performance.now() < this.cache.expiresAt) {
       return Promise.resolve(this.cache.result);

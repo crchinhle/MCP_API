@@ -1,6 +1,8 @@
+// Đếm lượt theo cửa sổ thời gian cố định trong Redis.
 import { HttpException, HttpStatus } from '@nestjs/common';
 import type { Redis } from 'ioredis';
 
+// Tăng bộ đếm và gắn TTL trong cùng script Lua để các request đồng thời không tách rời hai thao tác.
 const incrementWindow = `
 local count = redis.call('INCR', KEYS[1])
 if redis.call('TTL', KEYS[1]) < 0 then
@@ -14,6 +16,7 @@ function validateWindow(windowSeconds: number): void {
   }
 }
 
+/** Ghi nhận lượt sử dụng và trả kết quả theo hạn mức của cửa sổ. */
 export async function consumeFixedWindow(
   redis: Pick<Redis, 'eval'>,
   key: string,
@@ -32,6 +35,7 @@ local ttl_ms = redis.call('PTTL', KEYS[1])
 return { count, math.max(1, math.ceil(ttl_ms / 1000)) }
 `;
 
+/** Lấy cả số lượt và TTL để tính thời điểm có thể thử lại. */
 export async function consumeFixedWindowWithTtl(
   redis: Pick<Redis, 'eval'>,
   key: string,
@@ -49,6 +53,7 @@ export async function consumeFixedWindowWithTtl(
   return { count, ttl };
 }
 
+/** Từ chối thao tác đã vượt hạn mức Redis. */
 export async function enforceFixedWindowRateLimit(
   redis: Pick<Redis, 'eval'>,
   key: string,

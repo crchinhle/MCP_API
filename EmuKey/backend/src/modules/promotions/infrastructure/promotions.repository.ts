@@ -1,3 +1,4 @@
+// Lưu cấu hình khuyến mãi và truy vấn lượt sử dụng phục vụ tính giá.
 import { Injectable } from '@nestjs/common';
 import { Pool, type PoolClient } from 'pg';
 import type { PromotionOffer } from '../domain/promotion-pricing.js';
@@ -74,6 +75,7 @@ const TOTALS = `
   SELECT count(*) AS used_count, COALESCE(sum(discount_vnd), 0) AS discount_total_vnd
   ${REDEMPTIONS}`;
 
+/** Tra ưu đãi theo nhà cung cấp và mã, có thể khóa hàng để tính giá. */
 export async function findPromotionForPricing(
   database: PoolClient, providerUserId: string, code: string, lock: boolean,
 ): Promise<PromotionOffer | undefined> {
@@ -83,6 +85,7 @@ export async function findPromotionForPricing(
   return row && offerFields(row);
 }
 
+/** Đếm lượt sử dụng toàn ưu đãi và của khách đang tính giá. */
 export async function promotionUsage(database: PoolClient, promotionId: string | null, customerUserId: string) {
   const { rows: [row] } = await database.query<{ now: Date; total: string; customer: string }>(`
     SELECT clock_timestamp() AS now, count(*) AS total,
@@ -113,10 +116,12 @@ interface PromotionWrite {
 
 type PromotionPatch = { [Key in keyof PromotionWrite]?: PromotionWrite[Key] | undefined };
 
+/** Lưu cấu hình khuyến mãi và truy vấn lượt sử dụng phục vụ tính giá. */
 @Injectable()
 export class PromotionsRepository {
   constructor(private readonly pool: Pool) {}
 
+  /** Lấy các ưu đãi công khai áp dụng cho sản phẩm. */
   async listForProduct(productId: string) {
     const { rows } = await this.pool.query<PromotionRow>(`
       SELECT p.*
@@ -134,6 +139,7 @@ export class PromotionsRepository {
     return rows.map(publicFields);
   }
 
+  /** Lấy các chương trình thuộc nhà cung cấp đang thao tác. */
   async listForProvider(providerUserId: string) {
     const { rows } = await this.pool.query<PromotionRow>(`
       SELECT p.*, totals.* FROM (
@@ -143,6 +149,7 @@ export class PromotionsRepository {
     return rows.map(managementFields);
   }
 
+  /** Lấy danh sách khuyến mãi phục vụ quản trị toàn hệ thống. */
   async listForAdmin() {
     const { rows } = await this.pool.query<PromotionRow>(`
       SELECT p.*, totals.*, COALESCE(u.organization_name, u.display_name) AS provider_name FROM (
@@ -152,6 +159,7 @@ export class PromotionsRepository {
     return rows.map((row) => ({ ...managementFields(row), providerName: row.provider_name }));
   }
 
+  /** Ghi cấu hình ưu đãi gắn với nhà cung cấp. */
   async create(providerUserId: string, input: PromotionPatch) {
     const fields = Object.entries(input).filter(([, value]) => value !== undefined);
     const columns = fields.map(([column]) => column);
@@ -162,10 +170,12 @@ export class PromotionsRepository {
     return managementFields(row!);
   }
 
+  /** Ghi các trường thay đổi theo phạm vi nhà cung cấp nếu được chỉ định. */
   async update(id: string, providerUserId: string | null, input: PromotionPatch) {
     const fields = Object.entries(input).filter(([, value]) => value !== undefined);
     const assignments = fields.map(([column], index) => `, ${column} = $${index + 3}`).join('');
     const owner = providerUserId === null ? '$2::uuid IS NULL' : 'provider_user_id = $2';
+    // Chỉ cập nhật các bản ghi còn thỏa điều kiện trạng thái và phạm vi truy vấn.
     const { rows: [row] } = await this.pool.query<PromotionRow>(`
       WITH p AS (
         UPDATE promotions SET updated_at = statement_timestamp()${assignments}

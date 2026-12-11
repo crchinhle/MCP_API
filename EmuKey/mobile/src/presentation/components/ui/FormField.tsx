@@ -1,3 +1,4 @@
+// UI primitive trường nhập liệu có nhãn, vòng focus, thông báo lỗi và nút ẩn/hiện mật khẩu trong tầng presentation.
 import { useState } from 'react';
 import {
   Pressable,
@@ -19,6 +20,10 @@ export interface FormFieldProps extends TextInputProps {
   readonly required?: boolean;
 }
 
+/**
+ * Bọc `TextInput` cùng nhãn (kèm dấu `*` khi `required`), `helperText`/`errorText`
+ * và nút bật/tắt hiển thị nội dung khi `secureTextEntry` và `passwordToggle` cùng bật.
+ */
 export function FormField({
   label,
   helperText,
@@ -117,6 +122,7 @@ const styles = StyleSheet.create({
   field: {
     gap: spacing.xs,
   },
+  // Dùng margin âm bù đúng bằng padding để tạo quầng focus bên ngoài viền mà không làm lệch layout.
   focusRing: {
     borderRadius: radius.control + 3,
     margin: -3,

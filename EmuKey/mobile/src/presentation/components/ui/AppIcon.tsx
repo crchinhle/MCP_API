@@ -1,3 +1,5 @@
+// UI primitive hiển thị icon vector trong tầng presentation,
+// ánh xạ tên icon ngữ nghĩa sang glyph AntDesign và màu theo TextTone.
 import AntDesign from '@expo/vector-icons/AntDesign';
 import type { ComponentProps } from 'react';
 
@@ -97,6 +99,10 @@ export interface AppIconProps {
   readonly color?: string;
 }
 
+/**
+ * Hiển thị icon trang trí theo tên ngữ nghĩa `AppIconName` và tông màu `tone`;
+ * luôn ẩn khỏi screen reader vì nhãn accessibility do nút hoặc thành phần bọc ngoài đảm nhiệm.
+ */
 export function AppIcon({
   name,
   size = sizes.iconMd,

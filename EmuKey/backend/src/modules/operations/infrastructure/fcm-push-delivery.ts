@@ -1,3 +1,4 @@
+// Xác thực với Google và gửi thông báo qua FCM.
 import { createSign } from 'node:crypto';
 
 import type { DeliveryReceipt } from '../application/ports/email-delivery.port.js';
@@ -15,15 +16,18 @@ interface TokenState {
   expiresAt: number;
 }
 
+/** Xác thực với Google và gửi thông báo qua FCM. */
 export class FcmPushDelivery implements PushDeliveryPort {
   private tokenState: TokenState | undefined;
 
   constructor(private readonly options: FcmOptions) {}
 
+  /** Kiểm tra khả năng lấy thông tin xác thực để gọi FCM. */
   async verifyProvider(): Promise<void> {
     await this.accessToken();
   }
 
+  /** Gửi thông báo tới token thiết bị qua FCM. */
   async deliver(input: PushDeliveryInput): Promise<DeliveryReceipt> {
     const accessToken = await this.accessToken();
     const controller = new AbortController();

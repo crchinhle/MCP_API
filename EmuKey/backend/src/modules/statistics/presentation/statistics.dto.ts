@@ -1,5 +1,7 @@
+// Khai báo cấu trúc báo cáo doanh thu và số liệu xếp hạng cho API.
 import { ApiProperty } from '@nestjs/swagger';
 
+/** Khai báo cấu trúc báo cáo doanh thu và số liệu xếp hạng cho API. */
 export class StatisticsSummaryDto {
   @ApiProperty() revenueVnd!: number;
   @ApiProperty() paidOrders!: number;

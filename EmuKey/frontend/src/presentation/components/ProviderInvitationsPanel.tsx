@@ -1,3 +1,6 @@
+/**
+ * Tầng presentation: panel quản lý lời mời nhà cung cấp (gửi lời mời mới, gửi lại lời mời và xem chi tiết).
+ */
 import { paginationTextControls } from '../theme';
 import { Alert, Button, Drawer, Form, Input, Modal, Table } from 'antd';
 import { useRef, useState } from 'react';
@@ -8,14 +11,20 @@ import { useProviderInvitations } from '../../application/auth/identityQueries';
 import type { InviteProviderDto, ProviderInvitationDto } from '../../infrastructure/api/generated/types.gen';
 import { DataTableFrame, EmptyState, ErrorState, FormActions, KeyValueList, LoadingState, Section, StatusChip } from './WorkspacePrimitives';
 
+// Query key khớp với useProviderInvitations để invalidateQueries làm mới danh sách sau khi gửi lời mời.
 const invitationKey = ['identity', 'provider-invitations'] as const;
 const formatDate = (value: string | null) => value ? new Date(value).toLocaleString('vi-VN') : 'Chưa xác nhận';
 const statusLabel = (row: ProviderInvitationDto) => row.status === 'ACCEPTED' ? 'Đã chấp nhận' : row.status === 'EXPIRED' ? 'Hết hạn' : row.sentAt ? 'Đang chờ chấp nhận' : 'Chưa xác nhận gửi email';
 
+/**
+ * Hiển thị bảng lời mời nhà cung cấp, Drawer chi tiết và Modal mời mới (hỗ trợ cả chế độ controlled và uncontrolled).
+ * Gọi API `POST /auth/provider-invitations` và `invalidateQueries` để đồng bộ danh sách sau mỗi lần gửi.
+ */
 export function ProviderInvitationsPanel({ open: controlledOpen, onOpenChange }: { readonly open?: boolean; readonly onOpenChange?: (open: boolean) => void } = {}) {
   const queryClient = useQueryClient();
   const [localOpen, setLocalOpen] = useState(false);
   const [selectedId, setSelectedId] = useState<string>();
+  // Dùng ref đồng bộ để chặn gửi trùng ngay lập tức trước khi trạng thái isPending của mutation kịp re-render.
   const submitting = useRef(false);
   const open = controlledOpen ?? localOpen;
   const setOpen = (value: boolean) => { setLocalOpen(value); onOpenChange?.(value); };
@@ -28,6 +37,7 @@ export function ProviderInvitationsPanel({ open: controlledOpen, onOpenChange }:
       setOpen(false); form.resetFields();
       await queryClient.invalidateQueries({ queryKey: invitationKey });
     },
+    // Vẫn invalidateQueries khi lỗi vì lời mời có thể đã được lưu trên backend dù bước gửi email thất bại.
     onError: () => { void queryClient.invalidateQueries({ queryKey: invitationKey }); },
     onSettled: () => { submitting.current = false; },
   });

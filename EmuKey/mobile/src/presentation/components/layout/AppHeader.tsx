@@ -1,3 +1,5 @@
+// Component layout thanh tiêu đề đầu màn hình trong tầng presentation,
+// hỗ trợ nút quay lại, wordmark thương hiệu, chuông thông báo và hành động bổ sung.
 import type { ReactNode } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -18,6 +20,10 @@ export interface AppHeaderProps {
   readonly includeTopInset?: boolean;
 }
 
+/**
+ * Hiển thị thanh header thống nhất giữa các màn hình; tự cộng safe-area top inset
+ * khi `includeTopInset` bật và chuyển sang wordmark thương hiệu khi `brand` là `true`.
+ */
 export function AppHeader({
   title,
   brand = false,
@@ -29,6 +35,7 @@ export function AppHeader({
   includeTopInset = true,
 }: AppHeaderProps) {
   const insets = useSafeAreaInsets();
+  // Cho phép tắt top inset khi header nằm trong modal hoặc container đã xử lý safe area.
   const paddingTop = includeTopInset ? insets.top : 0;
 
   return (

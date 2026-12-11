@@ -1,3 +1,4 @@
+// Domain component thẻ chọn gói bản quyền của sản phẩm trong tầng presentation.
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import type { PublicCatalogPlanDto } from '../../infrastructure/api/generated';
@@ -16,6 +17,10 @@ export interface PlanOptionCardProps {
   readonly onToggleCompare?: (planId: string) => void;
 }
 
+/**
+ * Hiển thị tên gói, giới hạn thiết bị, thời hạn và giá; hỗ trợ thêm chip chọn so sánh dạng checkbox
+ * khi có `onToggleCompare` (vẫn cho bỏ chọn gói đã nằm trong danh sách khi đạt giới hạn so sánh).
+ */
 export function PlanOptionCard({
   plan,
   selected,

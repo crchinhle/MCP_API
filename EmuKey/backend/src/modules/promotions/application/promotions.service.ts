@@ -1,3 +1,4 @@
+// Điều phối các thao tác quản lý và tra cứu chương trình khuyến mãi.
 import { ConflictException, Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
 import { postgresErrorCode } from '../../../platform/observability/error-diagnostics.js';
 import { normalizePromotionCode } from '../domain/promotion-pricing.js';
@@ -25,22 +26,27 @@ function writeFields(dto: UpdatePromotionDto) {
   };
 }
 
+/** Điều phối các thao tác quản lý và tra cứu chương trình khuyến mãi. */
 @Injectable()
 export class PromotionsService {
   constructor(private readonly repository: PromotionsRepository) {}
 
+  /** Lấy các ưu đãi công khai áp dụng cho sản phẩm. */
   listForProduct(productId: string) {
     return this.repository.listForProduct(productId);
   }
 
+  /** Lấy các chương trình thuộc nhà cung cấp đang thao tác. */
   listForProvider(providerUserId: string) {
     return this.repository.listForProvider(providerUserId);
   }
 
+  /** Lấy danh sách khuyến mãi phục vụ quản trị toàn hệ thống. */
   listForAdmin() {
     return this.repository.listForAdmin();
   }
 
+  /** Tạo chương trình và chuyển lỗi ghi dữ liệu thành lỗi nghiệp vụ. */
   async create(providerUserId: string, dto: CreatePromotionDto) {
     try {
       return await this.repository.create(providerUserId, writeFields(dto));
@@ -49,6 +55,7 @@ export class PromotionsService {
     }
   }
 
+  /** Cập nhật ưu đãi thuộc nhà cung cấp và xử lý lỗi ghi dữ liệu. */
   async update(id: string, providerUserId: string, dto: UpdatePromotionDto) {
     try {
       return this.requirePromotion(await this.repository.update(id, providerUserId, writeFields(dto)));
@@ -57,6 +64,7 @@ export class PromotionsService {
     }
   }
 
+  /** Đổi trạng thái vận hành của chương trình khuyến mãi. */
   async updateStatus(id: string, status: UpdatePromotionStatusDto['status']) {
     return this.requirePromotion(await this.repository.update(id, null, { status }));
   }

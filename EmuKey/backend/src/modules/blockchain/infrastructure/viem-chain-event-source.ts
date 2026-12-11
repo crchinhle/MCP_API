@@ -1,3 +1,4 @@
+// Đọc block, log và receipt qua viem để indexer đối chiếu dữ liệu blockchain.
 import {
   createPublicClient,
   defineChain,
@@ -28,14 +29,20 @@ export interface RpcContractEvent {
 }
 
 export interface ChainEventRpcPort {
+  /** Đọc hash của block để nhận diện thay đổi canonical. */
   blockHash(blockNumber: number): Promise<Hex>;
+  /** Đọc thời gian block dùng trong đối soát finality. */
   blockTimestamp(blockNumber: number): Promise<Date>;
+  /** Đọc hash và thời gian của cùng block qua RPC. */
   blockMetadata?(blockNumber: number): Promise<{ hash: Hex; timestamp: Date }>;
+  /** Đọc event hợp đồng trong phạm vi block được yêu cầu. */
   contractEvents(
     fromBlock: number,
     toBlock: number,
   ): Promise<RpcContractEvent[]>;
+  /** Đọc log phục vụ đối soát event của các transaction trong block receipt. */
   receiptBlockEvents(blockNumber: number, blockHash: Hex): Promise<RpcContractEvent[] | null>;
+  /** Lấy chiều cao mới nhất để xác định biên quét. */
   latestBlock(): Promise<number>;
 }
 
@@ -47,6 +54,7 @@ export interface ViemChainEventSourceOptions {
   rpcUrl: string;
 }
 
+/** Chuẩn hóa dữ liệu RPC cho các bước quét và xác nhận canonical. */
 export class ViemChainEventSource implements ChainEventRpcPort {
   private static readonly blockReads = new Map<string, Promise<{ hash: Hex; timestamp: Date }>>();
   private readonly client;
@@ -66,6 +74,7 @@ export class ViemChainEventSource implements ChainEventRpcPort {
     });
   }
 
+  /** Lấy chiều cao mới nhất để xác định biên quét. */
   async latestBlock(): Promise<number> {
     try {
       return Number(await this.client.getBlockNumber());
@@ -74,6 +83,7 @@ export class ViemChainEventSource implements ChainEventRpcPort {
     }
   }
 
+  /** Đọc hash của block để nhận diện thay đổi canonical. */
   async blockHash(blockNumber: number): Promise<Hex> {
     try {
       return (await this.blockMetadata(blockNumber)).hash;
@@ -82,6 +92,7 @@ export class ViemChainEventSource implements ChainEventRpcPort {
     }
   }
 
+  /** Đọc thời gian block dùng trong đối soát finality. */
   async blockTimestamp(blockNumber: number): Promise<Date> {
     try {
       return (await this.blockMetadata(blockNumber)).timestamp;
@@ -90,6 +101,7 @@ export class ViemChainEventSource implements ChainEventRpcPort {
     }
   }
 
+  /** Đọc hash và thời gian của cùng block qua RPC. */
   blockMetadata(blockNumber: number): Promise<{ hash: Hex; timestamp: Date }> {
     const key = `${this.options.network.toLowerCase()}:${this.options.chainId}:${blockNumber}`;
     const pending = ViemChainEventSource.blockReads.get(key);
@@ -111,6 +123,7 @@ export class ViemChainEventSource implements ChainEventRpcPort {
     }
   }
 
+  /** Đọc event hợp đồng trong phạm vi block được yêu cầu. */
   contractEvents(
     fromBlock: number,
     toBlock: number,
@@ -118,6 +131,7 @@ export class ViemChainEventSource implements ChainEventRpcPort {
     return this.readContractEvents({ fromBlock: BigInt(fromBlock), toBlock: BigInt(toBlock) });
   }
 
+  /** Đọc log phục vụ đối soát event của các transaction trong block receipt. */
   async receiptBlockEvents(blockNumber: number, blockHash: Hex): Promise<RpcContractEvent[] | null> {
     // Use a fresh numbered read under this tick's deadline, independent of
     // checkpoint reads. Even an orphan's hash may still be served by getLogs.

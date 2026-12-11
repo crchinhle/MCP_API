@@ -1,3 +1,4 @@
+// Đánh giá và chuẩn bị lại việc phát hành các license từ dữ liệu seed.
 import { parseArgs } from 'node:util';
 import type { Client } from 'pg';
 import { createPublicClient, formatEther, keccak256, parseAbi, stringToHex } from 'viem';
@@ -21,6 +22,7 @@ const CHECKPOINT_FIXTURES = `
     AND c.locked_by IS NULL AND c.locked_at IS NULL AND c.created_at=c.updated_at`;
 const ACCESS_CONTROL_ABI = parseAbi(['function hasRole(bytes32 role, address account) view returns (bool)']);
 
+/** Dọn dữ liệu fixture cũ liên quan đến lệnh và sự kiện phát hành. */
 async function removeLegacyFixtures(database: Client, commandIds: string[], eventIds: string[]) {
   const guards = await database.query<{ ready: boolean }>(
     `SELECT count(*)=2 AS ready FROM pg_trigger
@@ -52,6 +54,7 @@ async function removeLegacyFixtures(database: Client, commandIds: string[], even
   await database.query('SET CONSTRAINTS ALL DEFERRED');
 }
 
+/** Đánh giá lại license seed và chỉ lưu kết quả khi có cờ áp dụng. */
 async function run(apply: boolean) {
   const chain = seedIssueRegistry();
   const signer = new LocalPrivateKeyChainSigner(requiredEnvironment('EVM_RELAYER_PRIVATE_KEY'));
@@ -145,6 +148,7 @@ async function run(apply: boolean) {
         if (deleted.rowCount !== checkpoints.length) throw new Error('SEED_CHECKPOINT_PLAN_CHANGED');
       }
       await database.query('SET CONSTRAINTS ALL IMMEDIATE');
+      // Chỉ ghi kết quả khi người vận hành yêu cầu áp dụng rõ ràng.
       await database.query(apply ? 'COMMIT' : 'ROLLBACK');
       logger.info({ event: 'database.seed-license-reissue', status: apply ? 'COMMITTED' : 'REHEARSAL_ROLLED_BACK' });
     } catch (error) {

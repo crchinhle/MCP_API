@@ -1,3 +1,7 @@
+/**
+ * Modal điều phối toàn bộ quy trình mua bản quyền nhiều bước trong tầng presentation:
+ * chọn cấu hình gói -> đọc & chấp thuận điều khoản -> khởi tạo thanh toán SePay/VietQR hoặc khôi phục đơn cũ.
+ */
 import {
   ArrowLeftOutlined,
   ArrowRightOutlined,
@@ -78,6 +82,7 @@ export function submitSignedCheckout(session: CheckoutSessionDto): HTMLFormEleme
   return form;
 }
 
+/** Tạo chuỗi tóm tắt nhanh số thiết bị, thời hạn và đơn giá của một gói. */
 function offerDetails(offer: DevicePlan): string {
   const parts = [`${offer.devices} thiết bị`];
   if (offer.durationMonths) parts.push(`${offer.durationMonths} tháng`);
@@ -101,6 +106,10 @@ function snapshotConflict(order: OrderDetail | undefined, offer: DevicePlan | un
   return null;
 }
 
+/**
+ * Modal mua bản quyền theo 3 bước: `configuration`, `terms`, và `status`.
+ * Tác dụng phụ: tạo đơn hàng, lưu/xóa checkout intent, chấp thuận điều khoản và điều hướng sang VietQR hoặc POST sang SePay.
+ */
 export function PurchaseFlowModal({
   open,
   product,
@@ -133,6 +142,7 @@ export function PurchaseFlowModal({
   const intentRef = useRef<CheckoutIntent | null>(null);
   const [intentOrderId, setIntentOrderId] = useState('');
   const [ignoredResumeOrderId, setIgnoredResumeOrderId] = useState<string>();
+  // Ưu tiên đơn hàng truyền qua deep link (?orderId=) trước checkout intent lưu cục bộ.
   const requestedResumeId = resumeOrderId !== ignoredResumeOrderId ? resumeOrderId : undefined;
   const resumableOrderId = requestedResumeId ?? intentOrderId;
   const effectiveIntent = requestedResumeId
@@ -165,6 +175,7 @@ export function PurchaseFlowModal({
   const needsConsent = orderStatus === 'WAITING_SERVICE_TERMS_ACCEPTANCE';
   const waitingPayment = orderStatus === 'WAITING_PAYMENT';
   const retryDecision = usePaymentRetryDecision(order?.id ?? '', open && waitingPayment);
+  // Chỉ cho phép thanh toán khi retryDecision xác nhận an toàn, tránh tạo phiên trả tiền trùng.
   const paymentBlocked =
     waitingPayment &&
     (retryDecision.isError ||
@@ -238,6 +249,7 @@ export function PurchaseFlowModal({
     );
   }, [order?.id, order?.orderStatus, order?.serviceTermsAcceptedAt]);
 
+  /** Hủy liên kết đơn cũ khỏi phiên hiện tại để người mua chọn cấu hình và tạo đơn mới. */
   function startNewOrder() {
     clearCheckoutIntent(user?.id, order?.id);
     setIgnoredResumeOrderId(resumeOrderId);
@@ -265,6 +277,7 @@ export function PurchaseFlowModal({
     setError(null);
   }
 
+  /** Tái sử dụng đơn đã tạo nếu cấu hình không đổi, ngược lại gọi mutation tạo đơn mới và lưu checkout intent. */
   async function continueToTerms() {
     if (!selectedOffer || pending || actionInFlight.current || !validConfiguration) return;
     const sameConfiguration =
@@ -318,6 +331,10 @@ export function PurchaseFlowModal({
     }
   }
 
+  /**
+   * Chấp thuận điều khoản (nếu chưa), kiểm tra lại điều kiện retry thanh toán và chuyển sang bước trả tiền.
+   * Phân nhánh giữa trang VietQR nội bộ hoặc submit form POST có chữ ký sang cổng SePay.
+   */
   async function payThroughSePay() {
     if (
       !order ||
@@ -350,6 +367,7 @@ export function PurchaseFlowModal({
         payable = await mutations.acceptServiceTerms.mutateAsync({ order, terms: terms.data });
         setOrder(payable);
       }
+      // Luôn kiểm tra lại retryDecision sát lúc thanh toán để đảm bảo không có phiên đang chờ đối soát.
       const decision = await retryDecision.refetch();
       if (decision.isError || (!decision.data?.allowed && !decision.data?.canResume)) {
         setError(
@@ -766,6 +784,7 @@ function OfferEntitlements({ offer }: { readonly offer: DevicePlan }) {
   return <OrderEntitlements entitlements={offer.entitlements} />;
 }
 
+/** Chuyển đổi dữ liệu `OrderDetail` (snapshot lúc tạo đơn) sang cấu trúc hiển thị cho `OrderSummary`. */
 function orderSummaryOf(
   order: OrderDetail | undefined,
   buyer: { displayName: string; email: string } | null,

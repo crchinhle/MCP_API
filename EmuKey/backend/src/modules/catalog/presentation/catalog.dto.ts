@@ -1,3 +1,4 @@
+// Định nghĩa dữ liệu sản phẩm, gói và kết quả so sánh cho API danh mục.
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
@@ -14,6 +15,7 @@ import {
 export const BILLING_CYCLES = ['MONTHLY', 'YEARLY'] as const;
 export type BillingCycle = (typeof BILLING_CYCLES)[number];
 
+/** Định nghĩa dữ liệu sản phẩm, gói và kết quả so sánh cho API danh mục. */
 export class CreateProductDto {
   @ApiProperty({ example: 'EMUKEY_DESKTOP' })
   @IsString()

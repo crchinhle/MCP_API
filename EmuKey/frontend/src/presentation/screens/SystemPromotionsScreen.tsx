@@ -1,3 +1,6 @@
+/**
+ * Màn hình giám sát và điều tiết mã khuyến mãi toàn hệ thống dành cho quản trị viên (tầng presentation).
+ */
 import { SearchOutlined, TagOutlined } from '@ant-design/icons';
 import { Button, Input, Select, Table, message } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
@@ -31,10 +34,15 @@ import {
   promotionStatusTone,
 } from './ProviderPromotionsScreen';
 
+// Lấy nhãn hiển thị của nhà cung cấp theo thứ tự ưu tiên: tên tổ chức, tên hiển thị, email, hoặc dấu gạch ngang.
 function providerLabel(record: AdminPromotion): string {
   return record.providerName || record.providerDisplayName || record.providerEmail || '—';
 }
 
+/**
+ * Màn hình quản trị khuyến mãi toàn hệ thống.
+ * Cho phép tìm kiếm/lọc mã giảm giá của tất cả nhà cung cấp và tạm dừng hoặc kích hoạt lại khi cần.
+ */
 export function SystemPromotionsScreen() {
   const isMobile = useMediaQuery('(max-width: 767px)');
   const promotionsQuery = useAdminPromotions();

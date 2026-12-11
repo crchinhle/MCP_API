@@ -1,3 +1,7 @@
+/**
+ * Màn hình xem chi tiết tài liệu hướng dẫn công khai trong tầng presentation.
+ * Hỗ trợ hiển thị nội dung theo từng mục, mục lục cuộn nhanh và điều hướng tới sản phẩm/hỗ trợ liên quan.
+ */
 import { useRef, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -22,6 +26,9 @@ export interface HelpDetailScreenProps {
   readonly onOpenSupport: (productId: string, productName: string) => void;
 }
 
+/**
+ * Phân tích và render một đoạn văn bản hướng dẫn thành danh sách gạch đầu dòng, danh sách đánh số hoặc đoạn văn thường.
+ */
 function renderParagraph(paragraph: string, key: string) {
   const trimmed = paragraph.trim();
   if (!trimmed) return null;
@@ -65,6 +72,10 @@ function renderParagraph(paragraph: string, key: string) {
   );
 }
 
+/**
+ * Tải và hiển thị chi tiết một bài viết hướng dẫn theo `documentId`.
+ * Ghi nhận vị trí layout của từng mục để hỗ trợ nhảy nhanh từ bottom sheet mục lục và mở sản phẩm/hỗ trợ liên quan.
+ */
 export function HelpDetailScreen({
   documentId,
   onBack,
@@ -79,6 +90,7 @@ export function HelpDetailScreen({
   const contentTopRef = useRef(0);
   const chunkOffsetsRef = useRef<Record<string, number>>({});
 
+  // Cộng vị trí khối nội dung với tọa độ tương đối của từng chunk để cuộn chính xác tới mục được chọn.
   const jumpToHeading = (chunkId: string) => {
     setTocOpen(false);
     const relativeY = chunkOffsetsRef.current[chunkId];

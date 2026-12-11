@@ -1,3 +1,7 @@
+/**
+ * Mục nhận mã bản quyền một lần, xác nhận đã lưu mã và khôi phục mã qua email
+ * trong trang quản lý bản quyền của người mua (tầng presentation).
+ */
 import { Alert, Button, Input } from 'antd';
 import { useState } from 'react';
 
@@ -12,6 +16,10 @@ import { LicenseRecoveryPanel } from '../LicenseRecoveryPanel';
 import { ProviderHandoffNotice } from '../ProviderHandoffNotice';
 import { LoadingOverlay } from '../WorkspacePrimitives';
 
+/**
+ * Quản lý hiển thị mã bản quyền trong bộ nhớ tạm (không lưu xuống storage), xác nhận đã lưu mã
+ * và nhúng `LicenseRecoveryPanel` khi người mua cần khôi phục mã qua email.
+ */
 export function LicenseKeySection({
   license,
   licenseRefreshing,
@@ -36,6 +44,7 @@ export function LicenseKeySection({
   const [copyStatus, setCopyStatus] = useState('');
   const [recoveryOpen, setRecoveryOpen] = useState(false);
 
+  // Chỉ cho phép xem mã trong bộ nhớ tạm khi trạng thái tin cậy là TRUSTED và khớp đúng keyVersion hiện tại.
   const activationKey =
     receipt && license.activationKeyTrustStatus === 'TRUSTED' && receipt.keyVersion === license.keyVersion
       ? receipt.value
@@ -44,12 +53,14 @@ export function LicenseKeySection({
   const showRecovery = recoveryFocused || openRecovery || recoveryOpen;
   const showKey = Boolean(keyOpen && activationKey);
 
+  /** Lưu tạm mã bản quyền vừa nhận/khôi phục vào state cục bộ và mở khung hiển thị mã. */
   function receiveKey(value: string, keyVersion: number, commandId?: string) {
     setReceipt({ value, keyVersion, ...(commandId ? { recoveryCommandId: commandId } : {}) });
     setCopyStatus('');
     setKeyOpen(true);
   }
 
+  /** Xác nhận người mua đã lưu mã để backend đóng quyền nhận một lần, sau đó xóa mã khỏi state và tải lại bản quyền. */
   function acknowledgeKey() {
     acknowledge.mutate(license.id, {
       onSuccess: () => {
@@ -60,6 +71,7 @@ export function LicenseKeySection({
     });
   }
 
+  /** Sao chép mã bản quyền vào clipboard và cập nhật thông báo trạng thái cho người dùng. */
   function copyKey() {
     if (!activationKey) return;
     if (!navigator.clipboard) {

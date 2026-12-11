@@ -1,3 +1,7 @@
+/**
+ * Bảng điều khiển giám sát worker, tình trạng đồng bộ blockchain và phục hồi lệnh dead-letter
+ * dành cho quản trị hệ thống trong tầng presentation.
+ */
 import { Alert, Button, Form, Input, Modal, Select, Table, Tooltip, message } from 'antd';
 import { BellOutlined, CloudServerOutlined, SafetyCertificateOutlined, SyncOutlined } from '@ant-design/icons';
 import { useCallback, useMemo, useRef, useState } from 'react';
@@ -59,6 +63,7 @@ const commandStatusMeta: Record<
   SUPERSEDED: { label: 'Đã thay thế', tone: 'neutral' },
 };
 
+/** Chuyển đổi mã lỗi đặc thù của tầng blockchain/RPC sang thông báo tiếng Việt dễ hiểu cho vận hành. */
 function describeBlockchainError(error: unknown, fallback: string): string {
   if (error instanceof ApiRequestError) {
     if (error.code === 'CHAIN_DB_MIGRATION_REQUIRED') {
@@ -80,6 +85,7 @@ function describeBlockchainError(error: unknown, fallback: string): string {
   return describeApiError(error, fallback);
 }
 
+/** Định dạng thời điểm cập nhật theo locale `vi-VN`, giữ nguyên chuỗi gốc nếu không parse được. */
 function formatUpdatedAt(value: string): string {
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString('vi-VN');
@@ -93,10 +99,16 @@ const recoveryModes: { value: DeadLetterRecoveryDto['mode']; label: string }[] =
 ];
 const noEffectLabel = recoveryModes.find((item) => item.value === 'ABANDON_NO_EFFECT')?.label ?? 'ABANDON_NO_EFFECT';
 
+/** Hiển thị nhãn trạng thái heartbeat của worker (`UP`, `DOWN`, `UNKNOWN`). */
 function WorkerStatus({ value }: { readonly value: string }) {
   return <StatusChip tone={value === 'UP' ? 'success' : value === 'DOWN' ? 'error' : 'warning'}>{value}</StatusChip>;
 }
 
+/**
+ * Màn hình đối soát blockchain của System Console:
+ * theo dõi hàng đợi thông báo/worker, chỉ số đồng bộ chuỗi, đối soát toàn hệ thống hoặc theo từng lệnh/bản quyền,
+ * và gửi yêu cầu phục hồi lệnh `DEAD_LETTER`.
+ */
 export function SystemBlockchainPanel() {
   const blockchainStatus = useBlockchainStatus();
   const reconciliation = useBlockchainReconciliation();
@@ -121,6 +133,8 @@ export function SystemBlockchainPanel() {
   const [evidence, setEvidence] = useState('');
   const [recoveryInput, setRecoveryInput] = useState<{ commandId: string; input: DeadLetterRecoveryDto }>();
   const [inputError, setInputError] = useState('');
+  // Kiểm tra định dạng JSON object của bằng chứng trước khi mở hộp thoại xác nhận phục hồi;
+  // chế độ ABANDON_NO_EFFECT bắt buộc phải có bằng chứng đi kèm.
   const prepareRecovery = () => {
     setInputError('');
     try {

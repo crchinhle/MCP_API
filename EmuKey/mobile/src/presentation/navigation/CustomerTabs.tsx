@@ -1,3 +1,7 @@
+/**
+ * Tầng presentation/navigation: định nghĩa thanh tab đáy (`CustomerTabs`) và 4 nested stack cho phiên khách hàng.
+ * Kết nối các màn hình con trong từng tab với `RootStack` khi cần mở luồng toàn màn hình (mua hàng, bản quyền, thông báo).
+ */
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { useIsFocused, useNavigation } from '@react-navigation/native';
 import {
@@ -43,6 +47,7 @@ const CartStack = createNativeStackNavigator<CartStackParamList>();
 const OrdersStack = createNativeStackNavigator<OrdersStackParamList>();
 const AccountStack = createNativeStackNavigator<AccountStackParamList>();
 
+/** Trả về navigation handle của `RootStack` để màn hình trong tab có thể mở các route toàn màn hình. */
 function useRootNavigation() {
   return useNavigation<NativeStackNavigationProp<RootStackParamList>>();
 }
@@ -149,6 +154,7 @@ function HomeCompareRoute({ navigation, route }: NativeStackScreenProps<HomeStac
   );
 }
 
+/** Nested stack của tab Trang chủ: Home, Catalog, chi tiết sản phẩm và so sánh gói. */
 function HomeStackNavigator() {
   return (
     <HomeStack.Navigator screenOptions={{ headerShown: false }}>
@@ -204,6 +210,7 @@ function CartRoute() {
   );
 }
 
+/** Nested stack của tab Giỏ hàng. */
 function CartStackNavigator() {
   return (
     <CartStack.Navigator screenOptions={{ headerShown: false }}>
@@ -270,6 +277,7 @@ function OrdersPaymentHistoryRoute({ navigation }: NativeStackScreenProps<Orders
   );
 }
 
+/** Nested stack của tab Đơn hàng: danh sách đơn, chi tiết đơn và lịch sử thanh toán. */
 function OrdersStackNavigator() {
   return (
     <OrdersStack.Navigator screenOptions={{ headerShown: false }}>
@@ -377,6 +385,7 @@ function AccountVerifyLicenseRoute({ navigation }: NativeStackScreenProps<Accoun
   return <VerifyLicenseScreen onBack={() => navigation.goBack()} />;
 }
 
+/** Nested stack của tab Tài khoản: hồ sơ, bản quyền, hỗ trợ, tài liệu trợ giúp và kiểm tra bản quyền. */
 function AccountStackNavigator() {
   return (
     <AccountStack.Navigator
@@ -394,10 +403,15 @@ function AccountStackNavigator() {
   );
 }
 
+/**
+ * Thanh điều hướng 4 tab chính cho khách hàng đã đăng nhập (`HomeTab`, `CartTab`, `OrdersTab`, `AccountTab`).
+ * Tự điều chỉnh chiều cao và cỡ chữ tab bar theo màn hình hẹp hoặc cài đặt phóng to chữ (accessibility `fontScale`).
+ */
 export function CustomerTabs() {
   const insets = useSafeAreaInsets();
   const { width, fontScale } = useWindowDimensions();
   const { count } = useCart();
+  // Chuyển sang chế độ nhãn gọn và tăng chiều cao tab bar khi màn hình hẹp hoặc người dùng bật cỡ chữ lớn.
   const compactTabBar = width < 360 || fontScale > 1.15;
   const extraLabelHeight = compactTabBar ? Math.round(18 * Math.min(fontScale, 2)) : 0;
 

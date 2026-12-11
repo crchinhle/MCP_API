@@ -1,3 +1,4 @@
+// Áp dụng quy tắc miền cho điều kiện sử dụng mã và tính giá sau giảm.
 export const DISCOUNT_TYPES = ['PERCENT', 'FIXED'] as const;
 export const PROMOTION_STATUSES = ['ACTIVE', 'PAUSED', 'ARCHIVED'] as const;
 export const PROMOTION_APPLIES_TO = ['ALL', 'NEW_PURCHASE', 'RENEWAL'] as const;
@@ -37,18 +38,21 @@ const messages = {
   PROMOTION_CUSTOMER_LIMIT: 'Bạn đã dùng hết số lượt cho mã khuyến mãi này.',
 } as const;
 
+/** Mang mã lỗi nghiệp vụ khi điều kiện dùng ưu đãi không hợp lệ. */
 export class PromotionError extends Error {
   constructor(readonly code: keyof typeof messages) {
     super(messages[code]);
   }
 }
 
+/** Chuẩn hóa mã để so khớp khi tra cứu ưu đãi. */
 export function normalizePromotionCode(code: string): string {
   const trimmed = code.trim();
   if (!/^[A-Za-z0-9_-]{1,32}$/.test(trimmed)) throw new PromotionError('PROMOTION_NOT_FOUND');
   return trimmed.toUpperCase();
 }
 
+/** Kiểm tra điều kiện sử dụng và tính giá phải trả bằng VND. */
 export function calculatePromotion(
   offer: PromotionOffer | undefined,
   { productId, planId, orderType, listPriceVnd }: PromotionContext,
@@ -68,6 +72,7 @@ export function calculatePromotion(
     throw new PromotionError('PROMOTION_CUSTOMER_LIMIT');
   }
 
+  // Giữ giá thanh toán tối thiểu 1.000 VND và dùng phép chia nguyên để phần trăm không tạo tiền lẻ.
   const discountVnd = offer.discountType === 'FIXED'
     ? Math.min(offer.discountValue, listPriceVnd - 1000)
     : Math.min(Number(BigInt(listPriceVnd) * BigInt(offer.discountValue) / 100n),

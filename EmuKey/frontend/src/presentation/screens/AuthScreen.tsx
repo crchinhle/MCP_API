@@ -1,3 +1,7 @@
+/**
+ * Màn hình xác thực hợp nhất (tầng presentation): đăng nhập, đăng ký, quên/đặt lại mật khẩu,
+ * xác minh email, nhận lời mời nhà cung cấp và xác nhận thao tác bản quyền từ email.
+ */
 import {
   ArrowLeftOutlined,
   BlockOutlined,
@@ -56,10 +60,12 @@ const authCopy: Record<AuthMode, { title: string; subtitle: string }> = {
 type AuthLayoutSide = 'form-left' | 'form-right';
 type AuthTransition = 'swap-to-right' | 'swap-to-left' | 'fade' | null;
 
+/** Quyết định vị trí cột form trái/phải theo chế độ auth để tạo hiệu ứng chuyển đổi mượt mà. */
 function resolveAuthLayoutSide(mode: AuthMode): AuthLayoutSide {
   return mode === 'login' || mode === 'licensing-action' ? 'form-left' : 'form-right';
 }
 
+/** Chuẩn hóa query param `mode` sang `AuthMode` hợp lệ, fallback về `login` nếu giá trị lạ. */
 function resolveAuthMode(value: string | null): AuthMode {
   return value === 'forgot' ||
     value === 'provider-invite' ||
@@ -71,6 +77,10 @@ function resolveAuthMode(value: string | null): AuthMode {
     : 'login';
 }
 
+/**
+ * Điều phối toàn bộ luồng xác thực và điều hướng sau khi đăng nhập theo vai trò/query params.
+ * Tác dụng phụ: gọi các API auth (`login`, `register`, `verifyEmail`, `resendVerification`, `logout`) và điều hướng bằng `navigate`.
+ */
 export function AuthScreen() {
   const {
     forgotPassword,
@@ -86,6 +96,7 @@ export function AuthScreen() {
   const [searchParams, setSearchParams] = useSearchParams();
   const mode = resolveAuthMode(searchParams.get('mode'));
   const redirectTarget = searchParams.get('redirect');
+  // Chống lỗ hổng Open Redirect: chỉ cho phép điều hướng tới đường dẫn nội bộ bắt đầu bằng một dấu `/` duy nhất.
   const safeRedirect =
     redirectTarget?.startsWith('/') && !redirectTarget.startsWith('//') ? redirectTarget : null;
   const [verification, setVerification] = useState<'failed' | 'pending' | 'verified' | null>(null);
@@ -94,6 +105,7 @@ export function AuthScreen() {
   const verificationToken = searchParams.get('token');
   const verifyEmailParam = searchParams.get('email');
 
+  // Nếu người dùng đã đăng nhập mà truy cập trang login/register, tự động chuyển về trang đích (Customer) hoặc trang chủ theo vai trò.
   useEffect(() => {
     if (user && (mode === 'login' || mode === 'register')) {
       void navigate(
@@ -103,6 +115,7 @@ export function AuthScreen() {
     }
   }, [mode, navigate, safeRedirect, user]);
 
+  // Dùng ref theo dõi token đã gửi và trạng thái mount để tránh gọi `verifyEmail` 2 lần (StrictMode) và chặn race condition khi đổi token.
   const mountedRef = useRef(true);
   const verifiedTokenRef = useRef<string | null>(null);
   const activeVerificationTokenRef = useRef<string | null>(null);
@@ -114,6 +127,7 @@ export function AuthScreen() {
     };
   }, []);
 
+  // Tự động kích hoạt xác minh email ngay khi mở liên kết `?mode=verify&token=...`.
   useEffect(() => {
     activeVerificationTokenRef.current = mode === 'verify' ? verificationToken : null;
     if (mode !== 'verify' || !verificationToken) return;
@@ -134,6 +148,7 @@ export function AuthScreen() {
       });
   }, [mode, verificationToken, verifyEmail]);
 
+  // Luồng thao tác license từ email: nếu khách hàng đã đăng nhập sẵn thì chuyển thẳng sang trang quản lý kèm `actionToken`.
   useEffect(() => {
     if (mode === 'licensing-action' && verificationToken && user?.role === 'CUSTOMER') {
       void navigate(`/buyer/licenses?actionToken=${encodeURIComponent(verificationToken)}`, {
@@ -164,6 +179,7 @@ export function AuthScreen() {
     titleRef.current?.focus();
   }, [mode]);
 
+  // Chuyển chế độ auth qua URL search params, giữ lại `redirect` để không mất trang đích sau khi đăng nhập.
   const selectMode = (nextMode: AuthMode) => {
     const next =
       nextMode === 'login' ? new URLSearchParams() : new URLSearchParams({ mode: nextMode });
@@ -274,6 +290,7 @@ export function AuthScreen() {
                 onForgotPassword={() => selectMode('forgot')}
                 onLogin={login}
                 onSuccess={(loggedInUser) => {
+                  // Thứ tự ưu tiên đích đến sau đăng nhập: `safeRedirect` (Customer) -> luồng `licensing-action` -> trang chủ theo vai trò.
                   const destination =
                     safeRedirect && loggedInUser.role === 'CUSTOMER'
                       ? safeRedirect

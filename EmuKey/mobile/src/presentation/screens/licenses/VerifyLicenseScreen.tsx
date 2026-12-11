@@ -1,3 +1,7 @@
+/**
+ * Màn hình xác minh bản quyền công khai trên Blockchain trong tầng presentation.
+ * Cho phép tra cứu trạng thái xác thực on-chain và lịch sử sự kiện từ mã công khai mà không lộ danh tính người mua.
+ */
 import { useRef, useState } from 'react';
 import { Linking, Pressable, StyleSheet, View } from 'react-native';
 
@@ -28,6 +32,10 @@ export interface VerifyLicenseScreenProps {
   readonly onBack?: () => void;
 }
 
+/**
+ * Cho phép nhập mã bản quyền công khai (EMU-...) để truy vấn API xác minh on-chain và xem lịch sử sự kiện Blockchain.
+ * Tự động hủy kết quả truy vấn cũ khi mã thay đổi và chỉ mở liên kết trình duyệt khối sử dụng giao thức HTTPS.
+ */
 export function VerifyLicenseScreen({ onBack }: VerifyLicenseScreenProps = {}) {
   const [code, setCode] = useState('');
   const [result, setResult] = useState<MobileLicenseVerification | null>(null);
@@ -36,6 +44,7 @@ export function VerifyLicenseScreen({ onBack }: VerifyLicenseScreenProps = {}) {
   const [expandedEventId, setExpandedEventId] = useState<string | null>(null);
   const requestGenRef = useRef(0);
 
+  // Tăng requestGenRef khi sửa mã để bỏ qua kết quả trả về muộn của truy vấn trước đó.
   const handleChangeCode = (next: string) => {
     requestGenRef.current += 1;
     setCode(next);
@@ -63,6 +72,7 @@ export function VerifyLicenseScreen({ onBack }: VerifyLicenseScreenProps = {}) {
     }
   };
 
+  // Chỉ cho phép mở URL bắt đầu bằng https:// để tránh mở các scheme không an toàn từ dữ liệu ngoài.
   const openExplorer = (url: string | null | undefined) => {
     if (!url || !url.startsWith('https://')) return;
     void Linking.openURL(url).catch(() => undefined);

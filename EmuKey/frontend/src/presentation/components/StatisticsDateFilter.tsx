@@ -1,3 +1,7 @@
+/**
+ * Thanh bộ lọc khoảng thời gian cho các màn hình thống kê trong tầng presentation.
+ * Hỗ trợ chọn nhanh theo preset (7d/30d/90d/ytd) hoặc chọn khoảng ngày tùy chỉnh có kiểm tra hợp lệ.
+ */
 import { Alert, Button, DatePicker } from 'antd';
 import type { ComponentProps } from 'react';
 import { useState } from 'react';
@@ -33,6 +37,10 @@ export interface StatisticsDateFilterProps {
   readonly isFetching?: boolean;
 }
 
+/**
+ * Bộ lọc thời gian thống kê kết hợp các nút preset và `DatePicker.RangePicker`.
+ * Chỉ gọi `onChange` khi khoảng ngày tùy chỉnh vượt qua `validateDateRange`.
+ */
 export function StatisticsDateFilter({
   preset,
   range,
@@ -68,6 +76,7 @@ export function StatisticsDateFilter({
     onChange('custom', { from: nextFrom, to: nextTo });
   };
 
+  // Ưu tiên hiển thị lỗi kiểm tra phía client trước lỗi trả về từ server.
   const rangeError = clientError ?? serverError ?? null;
 
   return (

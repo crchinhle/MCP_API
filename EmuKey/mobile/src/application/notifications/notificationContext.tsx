@@ -1,3 +1,4 @@
+// Quản lý ngữ cảnh thông báo khách hàng: tải phân trang, polling định kỳ, đồng bộ số chưa đọc và đánh dấu đã đọc ở tầng application.
 import {
   createContext,
   useCallback,
@@ -19,6 +20,7 @@ import {
 import { useCustomerSession } from '../auth/useCustomerSession';
 import { describeRequestError } from '../requestError';
 
+// Chu kỳ polling thông báo mới (15 giây) khi ứng dụng đang mở trên foreground.
 const POLL_INTERVAL_MS = 15_000;
 
 export interface NotificationContextValue {
@@ -39,6 +41,7 @@ export interface NotificationContextValue {
 
 const NotificationContext = createContext<NotificationContextValue | null>(null);
 
+/** Chuẩn hóa phản hồi API (mảng cũ hoặc trang có cursor) về cùng cấu trúc `MobileNotificationPage`. */
 function normalizePage(
   result: MobileNotificationPage | MobileNotification[],
 ): MobileNotificationPage {
@@ -52,6 +55,7 @@ function normalizePage(
   return result;
 }
 
+/** Loại bỏ thông báo trùng `id` nhưng vẫn giữ nguyên thứ tự xuất hiện đầu tiên. */
 function dedupById(items: readonly MobileNotification[]): MobileNotification[] {
   const seen = new Set<string>();
   const out: MobileNotification[] = [];
@@ -64,6 +68,7 @@ function dedupById(items: readonly MobileNotification[]): MobileNotification[] {
   return out;
 }
 
+/** So sánh sâu danh sách thông báo để tránh re-render không cần thiết sau mỗi lượt polling. */
 function notificationsEqual(
   left: readonly MobileNotification[],
   right: readonly MobileNotification[],
@@ -88,6 +93,10 @@ function notificationsEqual(
   return true;
 }
 
+/**
+ * Provider quản lý danh sách thông báo theo tài khoản đang đăng nhập, tự reset khi đổi người dùng,
+ * polling nền và cung cấp các thao tác làm mới, tải thêm, đánh dấu đã đọc.
+ */
 export function NotificationProvider({ children }: { readonly children: ReactNode }) {
   const { user, isAuthenticated } = useCustomerSession();
   const userId = isAuthenticated ? user?.id ?? null : null;
@@ -130,6 +139,7 @@ export function NotificationProvider({ children }: { readonly children: ReactNod
       try {
         const page = normalizePage(await listNotifications());
         if (gen !== generationRef.current || seq < appliedSeqRef.current) return;
+        // Bỏ qua response đến trễ hơn một bản cập nhật mới hơn để không ghi đè trạng thái đã đọc hoặc trang mới.
         appliedSeqRef.current = seq;
         setItems((current) => {
           const next =
@@ -305,6 +315,9 @@ export function NotificationProvider({ children }: { readonly children: ReactNod
   );
 }
 
+/**
+ * Hook truy cập ngữ cảnh thông báo; trả về fallback rỗng an toàn nếu dùng ngoài NotificationProvider.
+ */
 export function useNotifications(): NotificationContextValue {
   const ctx = useContext(NotificationContext);
   if (!ctx) {

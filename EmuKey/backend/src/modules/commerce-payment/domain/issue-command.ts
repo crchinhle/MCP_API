@@ -1,3 +1,4 @@
+// Tạo payload cấp license từ dữ liệu phát hành đã chốt.
 import type { Hex } from 'viem';
 import { providerNamespaceDigest } from '../../../platform/crypto/license-crypto.js';
 
@@ -23,6 +24,7 @@ export interface IssueSnapshot {
   providerNamespace: string | null;
 }
 
+/** Ánh xạ snapshot đơn và thông tin registry thành đầu vào lệnh cấp license. */
 export function buildIssueCommand(snapshot: IssueSnapshot, chain: IssueRegistry) {
   const {
     providerAddress, providerNamespace, expiresAt, ...payload

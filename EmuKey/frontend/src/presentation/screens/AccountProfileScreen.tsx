@@ -1,3 +1,7 @@
+/**
+ * Màn hình hồ sơ tài khoản dùng chung cho mọi vai trò trong tầng presentation.
+ * Cho phép cập nhật thông tin liên hệ và đổi mật khẩu bảo mật.
+ */
 import { LockOutlined } from '@ant-design/icons';
 import { Alert, Button, Form, Input, Modal } from 'antd';
 import { useEffect, useState } from 'react';
@@ -32,6 +36,7 @@ const breadcrumbRootLabels: Record<AppShellRole, string> = {
   SYSTEM_ADMIN: 'Tổng quan',
 };
 
+// Quy tắc kiểm tra độ mạnh mật khẩu đồng bộ với chính sách bảo mật phía backend.
 const strongPasswordRules = [
   { min: 12, message: 'Mật khẩu phải có ít nhất 12 ký tự.' },
   { max: 128, message: 'Mật khẩu không được quá 128 ký tự.' },
@@ -41,6 +46,10 @@ const strongPasswordRules = [
   },
 ];
 
+/**
+ * Hiển thị và cập nhật hồ sơ cá nhân, đồng thời hỗ trợ modal đổi mật khẩu.
+ * Tác dụng phụ: gọi `updateProfile` để cập nhật ngữ cảnh auth, và gọi `PUT /auth/password` rồi `logout` sau khi đổi mật khẩu.
+ */
 export function AccountProfileScreen() {
   const [searchParams, setSearchParams] = useSearchParams();
   const { logout, updateProfile, user } = useAuth();
@@ -55,6 +64,7 @@ export function AccountProfileScreen() {
   const [passwordSaved, setPasswordSaved] = useState(false);
   const [passwordOpen, setPasswordOpen] = useState(searchParams.get('password') === 'change');
 
+  // Hỗ trợ deep-link `?password=change` để mở sẵn modal đổi mật khẩu, rồi xóa param bằng `replace` tránh mở lại khi tải lại trang.
   useEffect(() => {
     if (searchParams.get('password') === 'change') {
       setPasswordOpen(true);
@@ -81,6 +91,7 @@ export function AccountProfileScreen() {
   if (!user) return null;
 
   const isSystem = user.role === 'SYSTEM_ADMIN';
+  // So sánh từng trường sau khi trim để khóa nút Lưu khi SYSTEM_ADMIN chưa thực sự thay đổi dữ liệu.
   const dirty = (
     ['displayName', 'phone', 'address', ...(user.role === 'PROVIDER_ADMIN' ? ['organizationName'] : [])] as (keyof ProfileInput)[]
   ).some((key) => (profileValues?.[key] ?? '').trim() !== (user[key] ?? '').trim());
@@ -95,6 +106,7 @@ export function AccountProfileScreen() {
       } as Record<string, string>
     )[user.status] ?? 'Chưa xác định';
 
+  /** Gửi yêu cầu cập nhật hồ sơ cá nhân lên server và đồng bộ lại thông tin user trong auth context. */
   const submit = async (values: ProfileInput) => {
     if (isSystem && (!dirty || saving)) return;
     setError(null);
@@ -117,6 +129,7 @@ export function AccountProfileScreen() {
     }
   };
 
+  /** Gửi yêu cầu đổi mật khẩu; sau khi thành công sẽ tự động đăng xuất để thu hồi phiên cũ. */
   const submitPassword = async (values: { currentPassword: string; password: string; confirm: string }) => {
     setPasswordError(null);
     setPasswordSaved(false);
@@ -130,6 +143,7 @@ export function AccountProfileScreen() {
       setPasswordSaved(true);
       setPasswordOpen(false);
       passwordForm.resetFields();
+      // Đăng xuất ngay sau khi đổi mật khẩu vì phiên/token cũ không còn hợp lệ.
       await logout();
     } catch (cause) {
       setPasswordError(describeApiError(cause, 'Không thể đổi mật khẩu. Vui lòng thử lại.'));

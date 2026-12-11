@@ -1,3 +1,4 @@
+// Quản lý phiên hỏi đáp trợ lý AI công khai dành cho khách chưa đăng nhập ở tầng application.
 import * as Crypto from 'expo-crypto';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
@@ -7,6 +8,10 @@ import {
 } from '../../infrastructure/api/client';
 import { describeRequestError } from '../requestError';
 
+/**
+ * Hook quản lý hội thoại AI chế độ khách (guest): giữ sessionId tạm, gửi câu hỏi tới API công khai,
+ * cập nhật tin nhắn cục bộ và hỗ trợ reset phiên.
+ */
 export function useGuestAssistant() {
   const [sessionId, setSessionId] = useState<string | undefined>(undefined);
   const [messages, setMessages] = useState<MobileConversationMessage[]>([]);
@@ -29,6 +34,7 @@ export function useGuestAssistant() {
       if (!question || question.length > 4000 || lockRef.current) return false;
 
       const gen = generationRef.current;
+      // Giữ nguyên clientMessageId nếu người dùng thử gửi lại đúng câu hỏi trước đó bị lỗi để đảm bảo idempotency.
       const intent =
         failedIntentRef.current?.question === question
           ? failedIntentRef.current
@@ -80,6 +86,7 @@ export function useGuestAssistant() {
           aiMessage,
         ]);
         if (result.outcome === 'PROVIDER_UNAVAILABLE') {
+          // Giữ lại failedIntentRef và bản nháp khi AI tạm ngưng để người dùng có thể bấm gửi lại ngay.
           setError('Dịch vụ AI tạm thời không khả dụng. Bạn có thể thử gửi lại.');
         } else {
           failedIntentRef.current = undefined;
@@ -105,6 +112,7 @@ export function useGuestAssistant() {
   );
 
   const reset = useCallback(() => {
+    // Tăng generation để hủy hiệu lực các request đang chờ phản hồi trước khi reset.
     generationRef.current += 1;
     lockRef.current = false;
     setSessionId(undefined);

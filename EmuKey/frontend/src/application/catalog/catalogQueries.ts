@@ -1,3 +1,7 @@
+/**
+ * Tầng application (module catalog): các React Query hook đọc danh mục sản phẩm/gói bản quyền
+ * (công khai & quản trị), tìm kiếm ngữ nghĩa, so sánh gói và bộ mutation CRUD danh mục.
+ */
 import type { Product } from '../../domain/product';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
@@ -17,6 +21,7 @@ import { requestJson } from '../auth/authContext';
 export type AdminProduct = AdminProductDto;
 export type AdminPlan = AdminPlanDto;
 
+/** Ánh xạ DTO sản phẩm công khai từ API sang mô hình domain `Product` dùng trong UI. */
 function mapProduct(product: PublicCatalogProductDto): Product {
   return {
     id: product.id,
@@ -37,6 +42,7 @@ function mapProduct(product: PublicCatalogProductDto): Product {
   };
 }
 
+/** Lấy toàn bộ danh mục sản phẩm công khai đã được ánh xạ sang domain `Product`. */
 export function useProducts(enabled = true) {
   return useQuery({
     enabled,
@@ -46,6 +52,10 @@ export function useProducts(enabled = true) {
   });
 }
 
+/**
+ * Tìm kiếm danh mục bằng ngữ nghĩa qua trợ lý AI công khai; chỉ kích hoạt khi chuỗi có 3–160 ký tự
+ * và chứa ít nhất một chữ cái Unicode, tắt `retry` và giữ cache 60 giây để tránh gọi AI thừa.
+ */
 export function useSemanticCatalogSearch(query: string, enabled: boolean) {
   return useQuery({
     queryKey: ['products', 'public', 'semantic', query],
@@ -59,6 +69,7 @@ export function useSemanticCatalogSearch(query: string, enabled: boolean) {
   });
 }
 
+/** Lấy chi tiết một sản phẩm công khai theo `productId` (ưu tiên nếu có) hoặc `slug`. */
 export function useProduct(slug: string, productId?: string) {
   return useQuery({
     queryKey: ['products', 'public', productId ?? slug],
@@ -70,6 +81,7 @@ export function useProduct(slug: string, productId?: string) {
   });
 }
 
+/** So sánh thông số giữa 2 đến 4 gói bản quyền theo danh sách `ids`; chỉ gọi API khi số lượng hợp lệ. */
 export function useComparePlans(ids: readonly string[]) {
   const comparisonKey = ids.join(',');
   return useQuery({
@@ -82,6 +94,7 @@ export function useComparePlans(ids: readonly string[]) {
   });
 }
 
+/** Lấy danh sách sản phẩm trong khu vực quản trị/nhà cung cấp (bao gồm cả bản nháp/lưu trữ). */
 export function useAdminProducts(enabled = true) {
   return useQuery({
     enabled,
@@ -90,6 +103,7 @@ export function useAdminProducts(enabled = true) {
   });
 }
 
+/** Lấy danh sách gói bản quyền quản trị, có thể lọc theo `productId` (mặc định `'all'` trong query key). */
 export function useAdminPlans(productId?: string, enabled = true) {
   return useQuery({
     enabled,
@@ -106,6 +120,7 @@ export type ProductUpdateInput = UpdateProductDto;
 export type PlanInput = CreatePlanDto;
 export type PlanUpdateInput = UpdatePlanDto;
 
+/** Helper gửi mutation JSON cho các endpoint quản trị sản phẩm và gói bản quyền. */
 async function mutateCatalog<T>(
   path: string,
   method: string,
@@ -117,6 +132,10 @@ async function mutateCatalog<T>(
   });
 }
 
+/**
+ * Tập hợp các mutation CRUD và vòng đời (publish/archive) cho sản phẩm và gói bản quyền;
+ * mọi thao tác thành công đều `invalidateQueries` cả cache quản trị và cache công khai.
+ */
 export function useCatalogMutations() {
   const queryClient = useQueryClient();
   const refresh = () => {

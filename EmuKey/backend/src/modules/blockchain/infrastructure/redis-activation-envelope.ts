@@ -1,3 +1,4 @@
+// Lưu envelope mã hóa có thời hạn trong Redis để giao khóa kích hoạt.
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 
 import type { Redis } from 'ioredis';
@@ -31,6 +32,7 @@ export async function existingActivationEnvelopes(
   return new Set(commandIds.filter((_, index) => typeof values[index] === 'string'));
 }
 
+/** Gắn envelope với ID lệnh và quản lý thời hạn giao khóa. */
 export class RedisActivationEnvelope implements ActivationEnvelopePort {
   private readonly key: Buffer;
 
@@ -44,6 +46,7 @@ export class RedisActivationEnvelope implements ActivationEnvelopePort {
     this.key = Buffer.from(keyHex, 'hex');
   }
 
+  /** Mã hóa và ghi envelope trong khoảng thời gian cho phép. */
   async prepare(
     data: ActivationEnvelopeData,
     ttlSeconds: number,
@@ -74,12 +77,15 @@ export class RedisActivationEnvelope implements ActivationEnvelopePort {
     );
   }
 
+  /** Kiểm tra còn dữ liệu envelope cho lệnh giao khóa. */
   async exists(commandId: string): Promise<boolean> {
     return (await this.redis.get(envelopeKey(commandId))) !== null;
   }
 
+  /** Đọc hạn còn lại từ Redis để ràng buộc luồng giao. */
   async remainingTtl(commandId: string): Promise<number> { return this.redis.ttl(envelopeKey(commandId)); }
 
+  /** Loại bỏ envelope theo ID lệnh khi hoàn tất bàn giao. */
   async consume(commandId: string): Promise<ActivationEnvelopeData | null> {
     const raw = await this.redis.eval(
       "local v=redis.call('GET',KEYS[1]); if v then redis.call('DEL',KEYS[1]); end; return v",
@@ -89,6 +95,7 @@ export class RedisActivationEnvelope implements ActivationEnvelopePort {
     return typeof raw === 'string' ? this.decrypt(commandId, raw) : null;
   }
 
+  /** Đọc và giải mã envelope của lệnh nếu dữ liệu còn dùng được. */
   async read(commandId: string): Promise<ActivationEnvelopeData | null> {
     const raw = await this.redis.get(envelopeKey(commandId));
     return raw === null ? null : this.decrypt(commandId, raw);

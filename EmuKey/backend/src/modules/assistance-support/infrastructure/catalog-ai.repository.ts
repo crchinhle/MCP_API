@@ -1,3 +1,4 @@
+// Tìm nguồn danh mục và cập nhật chỉ mục embedding cho trợ lý AI.
 import { Logger, ServiceUnavailableException } from '@nestjs/common';
 import type { QueryResult, QueryResultRow } from 'pg';
 import type { CatalogSearchInput } from '../application/ai-advisor.service.js';
@@ -74,6 +75,7 @@ function nameFilter(literalParameter: number): string {
       OR lower(d.product_code) = $${literalParameter} OR lower(d.plan_name) = $${literalParameter})`;
 }
 
+/** Tìm nguồn danh mục và cập nhật chỉ mục embedding cho trợ lý AI. */
 export class CatalogAiRepository {
   private readonly logger = new Logger(CatalogAiRepository.name);
   constructor(
@@ -87,6 +89,7 @@ export class CatalogAiRepository {
   ) {}
 
   /** SELECT only: use a reader pool/transaction, never the trusted indexer's pool in inference. */
+  /** Truy xuất ứng viên danh mục theo câu hỏi và điều kiện tìm kiếm. */
   async search(input: CatalogSearchInput): Promise<GroundingSource[]> {
     this.validate(input);
     const parameters = [
@@ -103,6 +106,7 @@ export class CatalogAiRepository {
       const reference = input.productReference
         .replace(/[^\p{L}\p{N}]/gu, '')
         .toLowerCase();
+      // Truy xuất ứng viên danh mục theo câu hỏi và điều kiện tìm kiếm.
       const named = await this.pool.query<CatalogRow>(
         `SELECT d.* FROM ai_public_catalog d WHERE ${filters}
         AND (regexp_replace(lower(d.product_name),'[^[:alnum:]]','','g') = $6
@@ -146,6 +150,7 @@ export class CatalogAiRepository {
       if (vector) {
         try {
           // Exact cosine search keeps structured filters complete; no approximate-index recall loss.
+          // Truy xuất ứng viên danh mục theo câu hỏi và điều kiện tìm kiếm.
           const result = await this.pool.query<CatalogRow>(
             `${namedScope(9, 10)} SELECT d.*, 1 - (e.embedding <=> $6::vector) AS similarity FROM ai_public_catalog d
             JOIN ai_public_catalog_embeddings e ON e.plan_id = d.plan_id AND e.content_hash = d.content_hash
@@ -197,6 +202,7 @@ export class CatalogAiRepository {
       }
       return [];
     }
+    // Truy xuất ứng viên danh mục theo câu hỏi và điều kiện tìm kiếm.
     const result = await this.pool.query<CatalogRow>(
       `${namedScope(7, 8)} SELECT d.* FROM ai_public_catalog d
       WHERE ${filters} AND ${nameFilter(8)} AND (
@@ -219,6 +225,7 @@ export class CatalogAiRepository {
   }
 
   /** Explicit trusted writer operation. No DDL or business-table updates; safe to repeat. */
+  /** Cập nhật embedding danh mục trong thời gian worker còn giữ lease. */
   async reindex(ownsLease: () => boolean | Promise<boolean> = () => true): Promise<{
     indexed: number;
     superseded: number;
@@ -235,6 +242,7 @@ export class CatalogAiRepository {
     let superseded = 0;
     let failed = 0;
     while (await ownsLease()) {
+      // Cập nhật embedding danh mục trong thời gian worker còn giữ lease.
       const page = await this.pool.query<Pick<CatalogRow, 'plan_id' | 'content' | 'content_hash'>>(
         `SELECT d.plan_id, d.content, d.content_hash FROM ai_public_catalog d
          LEFT JOIN catalog_ai_embeddings e ON e.plan_id = d.plan_id AND e.model = $1 AND e.dimensions = $2
@@ -251,6 +259,7 @@ export class CatalogAiRepository {
             dimensions,
           );
           // Publication may change while generating an embedding.
+          // Xử lý trùng khóa ngay trong câu ghi để các lần gửi lại không tạo thêm bản ghi.
           const written = await this.pool.query(
             `INSERT INTO catalog_ai_embeddings
              (plan_id, model, dimensions, content_hash, embedding, indexed_at)
@@ -284,6 +293,7 @@ export class CatalogAiRepository {
   }
 
   /** Trusted operational diagnostics; stale hashes are intentionally invisible to inference views. */
+  /** Đọc trạng thái chỉ mục danh mục theo điều kiện truy vấn. */
   async status(
     space = {
       model: this.embedding?.model ?? 'gemini-embedding-001',
@@ -297,6 +307,7 @@ export class CatalogAiRepository {
       space.dimensions > 3072
     )
       throw new Error('EMBEDDING_INVALID_OPTIONS');
+    // Đọc trạng thái chỉ mục danh mục theo điều kiện truy vấn.
     const result = await this.pool.query<{
       published_plans: string;
       indexed_plans: string;

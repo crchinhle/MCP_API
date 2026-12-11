@@ -1,3 +1,7 @@
+/**
+ * Tầng domain (workspace): định nghĩa các kiểu dữ liệu dùng chung cho khung làm việc theo vai trò
+ * và các hàm ánh xạ đường dẫn mặc định (`roleHomePath`, `roleSettingsPath`) theo role người dùng.
+ */
 export type StatusTone =
   | 'neutral'
   | 'info'
@@ -24,6 +28,7 @@ export interface RoleShellConfig {
   readonly items: readonly NavigationItem[];
 }
 
+/** Trả về đường dẫn trang hồ sơ/cài đặt tài khoản tương ứng với vai trò người dùng (mặc định là `/buyer/profile`). */
 export function roleSettingsPath(role: string): string {
   if (role === 'PROVIDER_ADMIN') return '/provider/profile';
   if (role === 'SUPPORT_STAFF') return '/support/profile';
@@ -31,6 +36,7 @@ export function roleSettingsPath(role: string): string {
   return '/buyer/profile';
 }
 
+/** Trả về đường dẫn trang chủ không gian làm việc theo vai trò (dùng cho điều hướng sau đăng nhập và route guard). */
 export function roleHomePath(role: string): string {
   if (role === 'PROVIDER_ADMIN') return '/provider';
   if (role === 'SUPPORT_STAFF') return '/support';

@@ -1,3 +1,7 @@
+/**
+ * Tầng application (module assistance): các React Query hook phục vụ quy trình hàng đợi
+ * và xử lý hội thoại của nhân viên hỗ trợ (claim, release, trả lời, đóng phiên).
+ */
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { getPage, requestJson, useOptionalAuth } from '../auth/authContext';
 import {
@@ -6,7 +10,12 @@ import {
   type MessageDto,
 } from './assistanceQueries';
 
+/**
+ * Lấy hàng đợi hội thoại cần hỗ trợ (`resolved = false`) hoặc danh sách hội thoại đã xử lý (`resolved = true`),
+ * tự polling mỗi 3 giây khi tab đang hiển thị để nhân viên nắm bắt yêu cầu mới.
+ */
 export function useSupportQueue(resolved = false) {
+  // Đưa `resolved` và `account` vào query key để tách cache giữa 2 tab hàng đợi và giữa các tài khoản.
   const account = useOptionalAuth()?.user?.id;
   return useInfiniteQuery({
     queryKey: ['assistance', 'support-queue', 'infinite', resolved, account],
@@ -24,6 +33,10 @@ export function useSupportQueue(resolved = false) {
   });
 }
 
+/**
+ * Khách hàng yêu cầu chuyển hội thoại từ AI sang nhân viên hỗ trợ;
+ * sau khi thành công sẽ làm mới cache hội thoại, tin nhắn và hàng đợi hỗ trợ.
+ */
 export function useRequestSupport() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -37,6 +50,10 @@ export function useRequestSupport() {
   });
 }
 
+/**
+ * Nhân viên hỗ trợ nhận xử lý (claim) một hội thoại từ hàng đợi.
+ * Nếu lỗi (ví dụ đã bị nhân viên khác claim trước), vẫn `invalidateQueries` hàng đợi để đồng bộ lại trạng thái mới nhất.
+ */
 export function useClaimConversation() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -48,6 +65,10 @@ export function useClaimConversation() {
   });
 }
 
+/**
+ * Lấy tin nhắn của hội thoại cho giao diện nhân viên hỗ trợ; hỗ trợ chế độ `preview`
+ * (xem trước hàng đợi không phân trang) và polling trang mới nhất qua `useLatestMessagePolling`.
+ */
 export function useSupportConversationMessages(
   conversationId: string | undefined,
   preview = false,
@@ -90,6 +111,10 @@ export function useSupportConversationMessages(
   return query;
 }
 
+/**
+ * Trả lại hội thoại về hàng đợi chung kèm `claimVersion` (khóa lạc quan tránh ghi đè xung đột);
+ * làm mới hàng đợi ngay cả khi lỗi để phản ánh đúng chủ sở hữu hiện tại.
+ */
 export function useReleaseSupportConversation() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -105,6 +130,10 @@ export function useReleaseSupportConversation() {
   });
 }
 
+/**
+ * Nhân viên hỗ trợ gửi tin nhắn phản hồi kèm `claimVersion` để đảm bảo vẫn đang giữ quyền xử lý;
+ * làm mới cache tin nhắn và hàng đợi sau khi gửi.
+ */
 export function useAppendSupportMessage() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -121,6 +150,10 @@ export function useAppendSupportMessage() {
   });
 }
 
+/**
+ * Đóng hội thoại hỗ trợ kèm `claimVersion`; sau khi đóng sẽ làm mới cache hội thoại,
+ * hàng đợi và tin nhắn (đồng thời dừng polling ở phía đọc).
+ */
 export function useCloseSupportConversation() {
   const queryClient = useQueryClient();
   return useMutation({

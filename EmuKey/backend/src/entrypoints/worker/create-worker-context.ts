@@ -1,3 +1,4 @@
+// Lắp ráp context NestJS và tài nguyên riêng cho tiến trình worker.
 import { Global, Module, type INestApplicationContext } from '@nestjs/common';
 import { DiscoveryModule, NestFactory } from '@nestjs/core';
 import { Logger } from 'nestjs-pino';
@@ -5,6 +6,7 @@ import { Logger } from 'nestjs-pino';
 import { USE_WORKER_POOL } from '../../platform/database/database-pool.js';
 import { WorkerModule } from '../../worker.module.js';
 
+/** Cung cấp cấu hình tài nguyên đặc thù cho tiến trình worker. */
 @Global()
 @Module({
   imports: [WorkerModule, DiscoveryModule],
@@ -17,6 +19,7 @@ export interface CreateWorkerContextOptions {
   logger?: false;
 }
 
+/** Khởi tạo context NestJS cho tác vụ nền không cần máy chủ HTTP. */
 export async function createWorkerContext(
   options: CreateWorkerContextOptions = {},
 ): Promise<INestApplicationContext> {

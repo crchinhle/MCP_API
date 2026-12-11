@@ -1,3 +1,4 @@
+// Các hook quản lý danh sách bản quyền, chi tiết bản quyền, truy xuất mã kích hoạt an toàn và quản lý thiết bị ở tầng application.
 import { NavigationContext } from '@react-navigation/native';
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
@@ -17,6 +18,9 @@ import { markFocusRefreshStale, useSafeIsFocused } from '../navigation/useSafeFo
 import { describeRequestError } from '../requestError';
 import { activationKeyErrorLabel } from './licensePresentation';
 
+/**
+ * Hook tải danh sách bản quyền của khách hàng và tự làm mới khi ứng dụng quay lại foreground trong lúc màn hình đang focus.
+ */
 export function useLicensesList() {
   const isFocused = useSafeIsFocused();
   const [licenses, setLicenses] = useState<MobileLicense[]>([]);
@@ -47,6 +51,7 @@ export function useLicensesList() {
       if (gen !== generationRef.current) return;
       const message = describeRequestError(cause, 'Không thể tải danh sách bản quyền.');
       if (isRefresh && hasLoadedRef.current) {
+        // Giữ nguyên danh sách đã tải và chỉ báo lỗi làm mới nhẹ thay vì che toàn bộ dữ liệu.
         setRefreshError(message);
       } else {
         setError(message);
@@ -85,6 +90,10 @@ export function useLicensesList() {
   };
 }
 
+/**
+ * Hook tải chi tiết một bản quyền, tự làm mới khi app active trở lại và gửi yêu cầu xác nhận qua email
+ * cho các thao tác nhạy cảm (khôi phục mã, xoay mã, thu hồi thiết bị từ xa).
+ */
 export function useLicenseDetail(licenseId: string) {
   const isFocused = useSafeIsFocused();
   const [license, setLicense] = useState<MobileLicense | null>(null);
@@ -196,6 +205,10 @@ export function useLicenseDetail(licenseId: string) {
   };
 }
 
+/**
+ * Hook truy xuất và hiển thị mã kích hoạt (ưu tiên đọc cache cục bộ trước khi gọi API),
+ * tự ẩn mã dạng rõ khi rời màn hình hoặc đưa ứng dụng xuống nền để bảo mật.
+ */
 export function useActivationKeyAccess(license: MobileLicense | null) {
   const navigation = useContext(NavigationContext);
   const [keyState, setKeyState] = useState<{ licenseId: string; version: number; value: string } | null>(null);
@@ -209,6 +222,7 @@ export function useActivationKeyAccess(license: MobileLicense | null) {
   const trusted = license?.activationKeyTrustStatus === 'TRUSTED';
 
   useLayoutEffect(() => {
+    // Xóa mã khỏi bộ nhớ ngay trước khi paint nếu đổi bản quyền, phiên bản mã hoặc trạng thái tin cậy giảm.
     setKeyState(null);
     setRevealed(false);
     setBusy(false);
@@ -243,6 +257,7 @@ export function useActivationKeyAccess(license: MobileLicense | null) {
     try {
       const stored = await loadActivationKey(licenseId, keyVersion);
       if (activeRequest.current !== request) return null;
+      // Chỉ gọi API nhận mã một lần từ máy chủ nếu thiết bị chưa lưu bản sao cho phiên bản mã này.
       const value = stored ?? (await retrieveActivationKey(licenseId, keyVersion)).activationKey;
       if (activeRequest.current !== request) return null;
       setKeyState({ licenseId, version: keyVersion, value });
@@ -279,6 +294,9 @@ export function useActivationKeyAccess(license: MobileLicense | null) {
   };
 }
 
+/**
+ * Hook tải danh sách thiết bị đã kích hoạt của một bản quyền (khi `enabled` bật) và hỗ trợ đổi tên hiển thị thiết bị.
+ */
 export function useLicenseDevicesList(licenseId: string, enabled: boolean) {
   const isFocused = useSafeIsFocused();
   const [devices, setDevices] = useState<MobileDevice[]>([]);

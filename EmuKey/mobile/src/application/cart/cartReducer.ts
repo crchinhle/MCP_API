@@ -1,3 +1,4 @@
+// Định nghĩa state, action và reducer thuần cho giỏ hàng bản nháp ở tầng application.
 import type { CartDraft } from '../../infrastructure/cart-storage';
 
 export interface CartState {
@@ -25,6 +26,10 @@ export const initialCartState: CartState = {
   storageError: null,
 };
 
+/**
+ * Tìm bản nháp chưa gắn đơn hàng có cùng chủ sở hữu, sản phẩm, gói, số thiết bị và thời hạn
+ * để cập nhật thay vì tạo trùng mục giỏ hàng.
+ */
 export function findMatchingDraft(
   items: readonly CartDraft[],
   target: Pick<
@@ -43,6 +48,9 @@ export function findMatchingDraft(
   );
 }
 
+/**
+ * Reducer xử lý chuyển đổi trạng thái giỏ hàng (nạp từ storage, báo lỗi lưu trữ, thêm/sửa, gắn đơn hàng, xóa, reset).
+ */
 export function cartReducer(state: CartState, action: CartAction): CartState {
   switch (action.type) {
     case 'HYDRATE':

@@ -1,3 +1,5 @@
+// Repository quản lý "biên nhận giao mã kích hoạt" (bảng license_key_deliveries):
+// mỗi phiên bản key chỉ được giao cho khách trong một cửa sổ thử lại ngắn rồi khóa lại.
 import { ConflictException } from '@nestjs/common';
 import type { Pool } from 'pg';
 import type { LicenseProjectionRepository } from './license-projection.repository.js';
@@ -11,6 +13,10 @@ export class ActivationDeliveryRepository {
     >,
   ) {}
 
+  /**
+   * Mở (hoặc dùng lại) biên nhận giao key cho khách trong transaction.
+   * Ném ConflictException nếu nhà cung cấp chưa giao xong, key đã đổi, đã giao xong hoặc hết hạn thử lại.
+   */
   async claim(input: {
     licenseId: string;
     customerId: string;
@@ -27,6 +33,7 @@ export class ActivationDeliveryRepository {
         'SELECT id FROM licenses WHERE id=$1 AND customer_user_id=$2 FOR SHARE',
         [input.licenseId, input.customerId],
       );
+      // License giao qua nhà cung cấp (PROVIDER_HANDOFF) chỉ được nhận key khi bản giao đúng revision/key_version đã DELIVERED.
       const handoff = await client.query(`SELECT fulfillment_mode FROM licenses l WHERE id=$1 AND customer_user_id=$2
         AND (fulfillment_mode<>'PROVIDER_HANDOFF' OR EXISTS (SELECT 1 FROM provider_license_deliveries d
           WHERE d.license_id=l.id AND d.revision=l.provider_revision AND d.key_version=l.activation_key_version AND d.status='DELIVERED'))`,[input.licenseId,input.customerId]);
@@ -47,6 +54,7 @@ export class ActivationDeliveryRepository {
             'License or key state changed. Refresh the license before retrying.',
         });
       }
+      // Idempotent: mỗi (license, key_version) chỉ có một biên nhận; cửa sổ thử lại tối đa 300 giây.
       await client.query(
         `INSERT INTO license_key_deliveries
       (license_id,customer_user_id,command_id,key_version,delivery_id,retry_until)
@@ -94,6 +102,7 @@ export class ActivationDeliveryRepository {
     }
   }
 
+  /** True nếu key version này còn được giao (chưa xác nhận đã nhận và chưa hết cửa sổ thử lại). */
   async available(
     licenseId: string,
     keyVersion: number,
@@ -107,6 +116,7 @@ export class ActivationDeliveryRepository {
     return result.rows.length === 0;
   }
 
+  /** Khách xác nhận đã lưu key: đóng biên nhận (giữ thời điểm xác nhận đầu tiên) và trả về command_id. */
   async acknowledge(
     customerId: string,
     licenseId: string,

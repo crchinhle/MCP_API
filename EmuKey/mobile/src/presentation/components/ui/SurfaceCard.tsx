@@ -1,3 +1,5 @@
+// UI primitive thẻ bề mặt (card container) trong tầng presentation,
+// hỗ trợ 3 biến thể nền và trạng thái chọn/tương tác.
 import type { ReactNode } from 'react';
 import { Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 
@@ -17,6 +19,10 @@ export interface SurfaceCardProps {
   readonly testID?: string;
 }
 
+/**
+ * Render `Pressable` có ripple và `accessibilityRole="button"` khi có `onPress`,
+ * ngược lại render `View` tĩnh để không khai báo nhầm thành phần tương tác cho screen reader.
+ */
 export function SurfaceCard({
   children,
   onPress,

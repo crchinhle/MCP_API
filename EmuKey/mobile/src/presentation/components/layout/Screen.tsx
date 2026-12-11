@@ -1,3 +1,5 @@
+// Component layout khung màn hình chuẩn trong tầng presentation,
+// quản lý safe area, chế độ cuộn, pull-to-refresh và tránh bàn phím.
 import type { ReactNode, RefObject } from 'react';
 import {
   KeyboardAvoidingView,
@@ -29,6 +31,10 @@ export interface ScreenProps {
   readonly style?: StyleProp<ViewStyle>;
 }
 
+/**
+ * Khung màn hình dùng chung với `header`, vùng nội dung cuộn hoặc cố định và `footer`;
+ * bật `keyboardAware` để bọc `KeyboardAvoidingView` quanh thân trang và footer.
+ */
 export function Screen({
   children,
   scroll = 'scroll',
@@ -46,6 +52,7 @@ export function Screen({
 }: ScreenProps) {
   const paddingStyle = padded ? styles.padded : null;
 
+  // Dùng keyboardShouldPersistTaps="handled" để bấm nút trong form vẫn ăn ngay khi bàn phím đang mở.
   const body =
     scroll === 'scroll' ? (
       <ScrollView

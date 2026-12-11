@@ -1,3 +1,4 @@
+// Tập hợp kiểu dữ liệu nội bộ cho tài khoản, principal và lời mời nhà cung cấp.
 export const ROLES = ['SYSTEM_ADMIN', 'PROVIDER_ADMIN', 'CUSTOMER', 'SUPPORT_STAFF'] as const;
 export type Role = (typeof ROLES)[number];
 export const USER_STATES = ['PENDING_EMAIL_VERIFICATION', 'ACTIVE', 'LOCKED', 'DISABLED'] as const;

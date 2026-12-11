@@ -1,3 +1,4 @@
+// Điều phối đối soát receipt, event và projection giữa PostgreSQL và blockchain.
 import { randomUUID } from 'node:crypto';
 import { ConflictException, ForbiddenException, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { Pool } from 'pg';
@@ -18,6 +19,7 @@ const FAST_RECEIPT_CHECK_BATCH_SIZE = 5;
 const FAST_UNKNOWN_CHECK_BATCH_SIZE = 2;
 const FAST_RECHECK_INTERVAL_MS = 3_000;
 
+/** Kết hợp các bước đối soát cho vận hành thủ công và worker định kỳ. */
 export class BlockchainReconciliationService {
   private nextAutomaticPhase = 0;
   private lastFastHead: number | undefined;
@@ -34,6 +36,7 @@ export class BlockchainReconciliationService {
     >,
   ) {}
 
+  /** Tổng hợp số liệu sức khỏe của dữ liệu blockchain lưu cục bộ. */
   async getStatus(actor: AuthPrincipal) {
     if (actor.role !== 'SYSTEM_ADMIN') {
       throw new ForbiddenException();
@@ -41,6 +44,7 @@ export class BlockchainReconciliationService {
     return this.readHealth();
   }
 
+  /** Chạy đối soát và trả báo cáo cho thao tác vận hành. */
   async run(actor: AuthPrincipal) {
     if (actor.role !== 'SYSTEM_ADMIN' && actor.role !== 'SUPPORT_STAFF') {
       throw new ForbiddenException();
@@ -51,11 +55,13 @@ export class BlockchainReconciliationService {
     }));
   }
 
+  /** Đọc danh sách lệnh đang cần theo dõi. */
   listCommands(actor: AuthPrincipal, page: number, pageSize: number, licenseId?: string) {
     if (actor.role !== 'SYSTEM_ADMIN') throw new ForbiddenException();
     return this.commands.listOpen(page, pageSize, licenseId);
   }
 
+  /** Đối soát receipt và dữ liệu index liên quan đến lệnh được chọn. */
   reconcileCommand(actor: AuthPrincipal, commandId: string) {
     if (actor.role !== 'SYSTEM_ADMIN') throw new ForbiddenException();
     return this.withHttpErrors(async () => {
@@ -67,6 +73,7 @@ export class BlockchainReconciliationService {
     });
   }
 
+  /** Kiểm tra lịch sử một license và cập nhật projection theo dữ liệu canonical. */
   reconcileLicense(actor: AuthPrincipal, licenseId: string) {
     if (actor.role !== 'SYSTEM_ADMIN') throw new ForbiddenException();
     return this.withHttpErrors(async () => {
@@ -140,10 +147,12 @@ export class BlockchainReconciliationService {
     }
   }
 
+  /** Chạy đối soát định kỳ cho công việc blockchain còn tồn. */
   runAutomatic(workerId: string, deadline = AbortSignal.timeout(AUTOMATIC_BUDGET_MS)) {
     return chainRpcDeadline.run(deadline, () => this.reconcile(workerId, deadline));
   }
 
+  /** Ưu tiên đối soát công việc receipt cần xử lý nhanh. */
   async runFast(workerId: string): Promise<void> {
     if (!await this.commands.hasFastReceiptWork()) return;
     const latestBlock = await chainRpcDeadline.run(
@@ -182,6 +191,7 @@ export class BlockchainReconciliationService {
     }
   }
 
+  /** Yêu cầu đưa lệnh dead letter hợp lệ trở lại xử lý. */
   async recoverDeadLetter(
     actor: AuthPrincipal,
     commandId: string,

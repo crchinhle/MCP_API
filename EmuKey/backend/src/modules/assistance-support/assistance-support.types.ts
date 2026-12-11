@@ -1,3 +1,4 @@
+// Định nghĩa kiểu dữ liệu hội thoại, tin nhắn và tác nhân hỗ trợ.
 import type { Role } from '../identity-access/identity.types.js';
 import type { CitationDetail } from './application/ports/ai-gateway.port.js';
 import type { AdvisorAnswer } from './application/ai-advisor.service.js';

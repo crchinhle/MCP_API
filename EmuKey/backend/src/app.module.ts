@@ -1,3 +1,4 @@
+// Lắp ráp các module nghiệp vụ và hạ tầng của tiến trình API.
 import { Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
@@ -19,6 +20,7 @@ import { AssistanceSupportModule } from './modules/assistance-support/assistance
 import { OperationsModule } from './modules/operations/operations.module.js';
 import { LicensingModule } from './modules/licensing/licensing.module.js';
 
+/** Đăng ký các thành phần cần thiết để phục vụ API. */
 @Module({
   imports: [
     PlatformCoreModule,

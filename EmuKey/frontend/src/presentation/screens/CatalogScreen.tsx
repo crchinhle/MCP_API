@@ -1,3 +1,7 @@
+/**
+ * Màn hình danh mục phần mềm (tầng presentation), dùng chung cho trang công khai và workspace khách hàng đã đăng nhập.
+ * Hỗ trợ tìm kiếm văn bản kết hợp tìm kiếm ngữ nghĩa (semantic search), lọc khoảng giá, sắp xếp và mua nhanh.
+ */
 import {
   CloseOutlined,
   DownOutlined,
@@ -41,12 +45,17 @@ const priceBrackets = [
 
 type PriceBracket = (typeof priceBrackets)[number]['value'];
 
+/** Lấy giá gói thấp nhất của sản phẩm để lọc/sắp xếp; trả về `Number.MAX_SAFE_INTEGER` nếu sản phẩm chưa có gói. */
 function minPlanPrice(product: Product): number {
   return product.plans.length
     ? Math.min(...product.plans.map((plan) => plan.priceVnd))
     : Number.MAX_SAFE_INTEGER;
 }
 
+/**
+ * Hiển thị danh mục phần mềm với tìm kiếm đa tầng, bộ lọc khoảng giá (sidebar/drawer), sắp xếp và phân trang 12 sản phẩm/trang.
+ * Tác dụng phụ: đồng bộ từ khóa `q` lên URL search params và mở `PurchaseFlowModal` khi ở chế độ đã đăng nhập.
+ */
 export function CatalogScreen({ authenticated = false }: { readonly authenticated?: boolean }) {
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
@@ -59,6 +68,7 @@ export function CatalogScreen({ authenticated = false }: { readonly authenticate
   const [purchase, setPurchase] = useState<Product | null>(null);
   const { data: products = [], isLoading, isError, refetch } = useProducts();
   const textMatches = useMemo(() => rankCatalogProducts(products, search), [products, search]);
+  // Chỉ kích hoạt tìm kiếm ngữ nghĩa khi tìm văn bản không có kết quả và người dùng đã dừng gõ (tránh gọi API liên tục khi đang nhập).
   const canUseSemantic =
     !isLoading &&
     !isError &&

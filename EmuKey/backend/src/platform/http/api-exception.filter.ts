@@ -1,3 +1,4 @@
+// Chuẩn hóa ngoại lệ thành phản hồi HTTP và ghi chẩn đoán phía máy chủ.
 import {
   ArgumentsHost,
   Catch,
@@ -37,8 +38,10 @@ function errorPayload(exception: HttpException): { code?: string; details?: unkn
   return result;
 }
 
+/** Ánh xạ lỗi nội bộ sang phản hồi có thể trả cho client. */
 @Catch()
 export class ApiExceptionFilter implements ExceptionFilter {
+  /** Chọn mã HTTP, nội dung công khai và header phù hợp cho ngoại lệ. */
   catch(exception: unknown, host: ArgumentsHost): void {
     const context = host.switchToHttp();
     const request = context.getRequest<Request>();

@@ -1,3 +1,4 @@
+// Lập lịch cập nhật chỉ mục danh mục dùng cho truy xuất AI.
 import { randomUUID } from 'node:crypto';
 import {
   Logger,
@@ -8,6 +9,7 @@ import type { Redis } from 'ioredis';
 import type { CatalogAiRepository } from '../infrastructure/catalog-ai.repository.js';
 
 /** Trusted worker only. Publication changes are discovered by content hash; inference never indexes. */
+/** Lập lịch cập nhật chỉ mục danh mục dùng cho truy xuất AI. */
 export class AiCatalogIndexer implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(AiCatalogIndexer.name);
   private timer?: ReturnType<typeof setInterval>;
@@ -17,11 +19,13 @@ export class AiCatalogIndexer implements OnModuleInit, OnModuleDestroy {
     private readonly repository: CatalogAiRepository,
     private readonly redis: Redis,
   ) {}
+  /** Khởi động lịch xử lý nền khi module sẵn sàng. */
   onModuleInit() {
     void this.poll();
     this.timer = setInterval(() => void this.poll(), 60000);
     this.timer.unref();
   }
+  /** Kích hoạt một lượt công việc nền theo trạng thái hiện tại. */
   poll(): Promise<void> {
     if (this.stopped || this.inFlight) return Promise.resolve();
     this.inFlight = this.run().finally(() => {
@@ -68,6 +72,7 @@ export class AiCatalogIndexer implements OnModuleInit, OnModuleDestroy {
           );
     }
   }
+  /** Dừng lịch xử lý nền khi module được hủy. */
   async onModuleDestroy() {
     this.stopped = true;
     if (this.timer) clearInterval(this.timer);

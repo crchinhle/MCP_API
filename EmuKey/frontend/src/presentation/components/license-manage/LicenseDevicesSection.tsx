@@ -1,3 +1,7 @@
+/**
+ * Mục quản lý danh sách thiết bị kích hoạt trong trang chi tiết bản quyền của người mua (tầng presentation).
+ * Hỗ trợ cả bản quyền do EmuKey quản lý trực tiếp lẫn bản quyền bàn giao qua nhà cung cấp (`PROVIDER_HANDOFF`).
+ */
 import { Alert, Button, Input, Modal, Table } from 'antd';
 import { useState } from 'react';
 
@@ -21,7 +25,11 @@ import {
 } from '../WorkspacePrimitives';
 import { licenseDateLabel, licenseDeviceUsage, licenseStatusTone } from '../licenseDisplay';
 
+/**
+ * Hiển thị thiết bị đang sử dụng bản quyền, cho phép đổi tên thiết bị và gửi yêu cầu email xác nhận thu hồi từ xa.
+ */
 export function LicenseDevicesSection({ license }: { readonly license: LicenseProjectionDto }) {
+  // Tách luồng query theo chế độ cấp phát: bản quyền bàn giao đọc trạng thái từ phía nhà cung cấp thay vì bảng nội bộ.
   const providerManaged = license.fulfillmentMode === 'PROVIDER_HANDOFF';
   const handoffPending = licenseDeviceUsage(license) === 'HANDOFF_PENDING';
   const devices = useLicenseDevices(providerManaged ? undefined : license.id);
@@ -32,6 +40,7 @@ export function LicenseDevicesSection({ license }: { readonly license: LicensePr
   const [revokeDevice, setRevokeDevice] = useState<LicenseDeviceDto>();
   const activeDevices = devices.data?.filter((device) => device.status === 'ACTIVE').length;
 
+  /** Gửi PATCH cập nhật tên hiển thị thiết bị khi rời ô nhập và refetch lại danh sách thiết bị. */
   function renameDevice(device: LicenseDeviceDto, name: string) {
     if (name === (device.displayName ?? '')) return;
     setRenamesPending((count) => count + 1);

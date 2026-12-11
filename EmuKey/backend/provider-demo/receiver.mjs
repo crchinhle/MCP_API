@@ -1,3 +1,4 @@
+// Tiếp nhận dữ liệu license và phục vụ luồng kích hoạt, kiểm tra thiết bị của demo.
 import { Buffer } from 'node:buffer';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
@@ -12,9 +13,11 @@ const validInstallation = (value) => typeof value === 'string' && /^[a-f0-9]{64}
 const validKey = (value) => typeof value === 'string' && value.length <= 256 && Boolean(value.trim());
 const normalizeDeviceName = (value) =>
   typeof value === 'string' ? value.replace(/\p{Cc}/gu, '').trim().slice(0, 80) || null : null;
+// Khóa theo cặp nhà cung cấp và license để các cập nhật đồng thời được xử lý tuần tự trong transaction.
 const sameLicenseLock = (client, providerId, licenseId) =>
   client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [`${providerId}:${licenseId}`]);
 
+/** Suy ra trạng thái truy cập từ snapshot license và thời điểm kiểm tra. */
 function licenseStatus(snapshot, now) {
   if (!snapshot) return 'INVALID';
   if (snapshot.status === 'REVOKED' || snapshot.status === 'SUSPENDED') return snapshot.status;
@@ -23,6 +26,7 @@ function licenseStatus(snapshot, now) {
     ? 'ACTIVE' : 'NOT_READY';
 }
 
+/** Thực hiện thao tác receiver trong transaction và rollback khi có lỗi. */
 async function transaction(pool, work) {
   const client = await pool.connect();
   try {
@@ -38,6 +42,7 @@ async function transaction(pool, work) {
   }
 }
 
+/** Tạo receiver xử lý bàn giao license, kích hoạt và kiểm tra thiết bị. */
 export async function createProviderLicenseReceiver({
   pool, credentials, port = 0, host = '127.0.0.1', allowVerification = false, products = [], visibleProductIds = [],
   afterCommit = (_request, sendReceipt) => sendReceipt(),
@@ -76,6 +81,7 @@ export async function createProviderLicenseReceiver({
     FROM provider_licenses WHERE snapshot->>'keyVersion' ~ '^[1-9][0-9]{0,15}$'
     ON CONFLICT DO NOTHING`);
 
+  /** Tra cứu license theo digest, sản phẩm và nhà cung cấp rồi kiểm tra thời hạn. */
   async function verifyKey(licenseKey, productId) {
     if (!validKey(licenseKey) ||
         typeof productId !== 'string' || !uuid.test(productId)) return {valid: false};
@@ -109,9 +115,11 @@ export async function createProviderLicenseReceiver({
     );
   }
 
+  /** Kiểm tra license và ghi nhận thiết bị trong giới hạn của gói. */
   async function activateDevice({productId, licenseKey, installationSecret, deviceName, planId}) {
     const product = demoProducts.get(productId);
     if (!product || !validKey(licenseKey) || !validInstallation(installationSecret)) return {status: 'INVALID'};
+    // Tra cứu bằng digest của key đã chuẩn hóa để truy vấn không cần giá trị key gốc.
     const keyHash = hash(licenseKey.trim());
     const candidate = (await pool.query(
       'SELECT license_id FROM provider_licenses WHERE provider_id=$1 AND product_id=$2 AND key_hash=$3 LIMIT 2',
@@ -162,6 +170,7 @@ export async function createProviderLicenseReceiver({
     });
   }
 
+  /** Kiểm tra quyền hiện tại của thiết bị và cập nhật lần truy cập. */
   async function deviceAccess({productId, deviceId, installationSecret, deviceName}) {
     const product = demoProducts.get(productId);
     if (!product || !uuid.test(deviceId) || !validInstallation(installationSecret)) return {status: 'DEVICE_REMOVED'};
@@ -182,6 +191,7 @@ export async function createProviderLicenseReceiver({
     return seen.rowCount ? activeResult(row.snapshot, product, row, deviceId, Number(row.active_devices)) : {status: 'DEVICE_REMOVED'};
   }
 
+  /** Đọc trạng thái kích hoạt và danh sách thiết bị khi được yêu cầu. */
   async function activationStatus(providerId, items, includeDevices) {
     const {rows} = await pool.query(
       `SELECT a.license_id, a.key_version, a.first_activated_at, a.tracking_complete, l.revision,
@@ -205,6 +215,7 @@ export async function createProviderLicenseReceiver({
     }))};
   }
 
+  /** Gỡ thiết bị được chỉ định khỏi license của nhà cung cấp. */
   async function removeDevice(providerId, {licenseId, keyVersion, deviceId}) {
     return transaction(pool, async client => {
       await sameLicenseLock(client, providerId, licenseId);
@@ -333,6 +344,7 @@ export async function createProviderLicenseReceiver({
 
       const expected = tokenHashes.get(body.providerId);
       const provided = hash(request.headers.authorization ?? '');
+      // | !timingSafeEqual|So sánh digest với thời gian cố định để giảm rò rỉ qua thời gian phản hồi.
       if (!expected || !timingSafeEqual(Buffer.from(provided, 'hex'), Buffer.from(expected, 'hex'))) {
         reply(401, {code: 'UNAUTHORIZED'});
         return;

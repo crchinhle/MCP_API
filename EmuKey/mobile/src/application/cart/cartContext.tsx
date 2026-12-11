@@ -1,3 +1,4 @@
+// Quản lý ngữ cảnh giỏ hàng lưu cục bộ theo từng khách hàng và lựa chọn mua hàng tạm thời ở tầng application.
 import * as Crypto from 'expo-crypto';
 import {
   createContext,
@@ -56,6 +57,10 @@ export interface CartContextValue {
 
 const CartContext = createContext<CartContextValue | null>(null);
 
+/**
+ * Provider quản lý danh sách bản nháp giỏ hàng của khách hàng đang đăng nhập,
+ * đồng bộ xuống storage thiết bị và dọn dữ liệu cũ khi đổi hoặc đăng xuất tài khoản.
+ */
 export function CartProvider({ children }: { readonly children: ReactNode }) {
   const { user, isAuthenticated } = useCustomerSession();
   const userId = isAuthenticated ? user?.id ?? null : null;
@@ -82,6 +87,7 @@ export function CartProvider({ children }: { readonly children: ReactNode }) {
   useEffect(() => {
     const prevUserId = previousUserIdRef.current;
     if (prevUserId && prevUserId !== userId) {
+      // Xóa bản nháp giỏ hàng và checkout intent của tài khoản trước để tránh rò rỉ dữ liệu giữa các người dùng.
       setPendingSelection(null);
       void clearCartDrafts(prevUserId).catch(() => undefined);
       void clearCheckoutIntent(prevUserId).catch(() => undefined);
@@ -138,6 +144,7 @@ export function CartProvider({ children }: { readonly children: ReactNode }) {
         updatedAt: now,
       };
       const nextState = cartReducer(state, { type: 'UPSERT', draft });
+      // Chỉ cập nhật state trong bộ nhớ sau khi ghi storage thành công để tránh lệch dữ liệu.
       const saved = await persistNext(userId, nextState.items);
       if (!saved) return null;
       dispatch({ type: 'UPSERT', draft });
@@ -220,6 +227,9 @@ export function CartProvider({ children }: { readonly children: ReactNode }) {
   return <CartContext.Provider value={value}>{children}</CartContext.Provider>;
 }
 
+/**
+ * Hook truy cập ngữ cảnh giỏ hàng; trả về fallback rỗng an toàn nếu dùng ngoài CartProvider.
+ */
 export function useCart(): CartContextValue {
   const ctx = useContext(CartContext);
   if (!ctx) {

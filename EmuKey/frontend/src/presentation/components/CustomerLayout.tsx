@@ -1,3 +1,7 @@
+/**
+ * Tầng presentation: Layout khu vực người mua (`/buyer/*`), bọc `AppShell` với thanh tìm kiếm nhanh
+ * và danh sách mục điều hướng dành riêng cho vai trò `CUSTOMER`.
+ */
 import {
   AppstoreOutlined,
   ArrowRightOutlined,
@@ -21,6 +25,10 @@ const buyerNavDefinitions = [
   { label: 'Hỗ trợ', to: '/buyer/support', icon: <CustomerServiceOutlined aria-hidden="true" /> },
 ] as const;
 
+/**
+ * Khung trang cho toàn bộ các route dưới `/buyer`: hiển thị sidebar người mua,
+ * ô tìm kiếm cửa hàng trên top bar (ẩn khi đang ở trang danh mục) và `<Outlet />` cho màn hình con.
+ */
 export function CustomerLayout() {
   const location = useLocation();
   const navigate = useNavigate();
@@ -28,12 +36,15 @@ export function CustomerLayout() {
   const onCatalog = ['/catalog', '/products', '/buyer/products'].includes(
     location.pathname.replace(/\/$/, ''),
   );
+  // Chỉ gọi API tải danh sách sản phẩm gợi ý khi không ở trang danh mục và người dùng đã gõ từ khóa.
   const { data: searchProducts = [] } = useProducts(!onCatalog && Boolean(searchText.trim()));
 
+  // Xóa từ khóa tìm kiếm khi người dùng điều hướng sang route khác.
   useEffect(() => {
     setSearchText('');
   }, [location.pathname]);
 
+  // Mục "Sản phẩm" cũng được đánh dấu active khi người dùng đang ở bước thanh toán (`/buyer/checkout`).
   const isItemActive = (to: string, end?: boolean) => {
     if (end) return location.pathname === to;
     if (to === '/buyer/products') {

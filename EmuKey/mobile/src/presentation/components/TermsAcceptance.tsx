@@ -1,3 +1,4 @@
+// Domain component hiển thị điều khoản dịch vụ và hộp kiểm xác nhận đồng ý trong tầng presentation.
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import type { MobileOrderTerms } from '../../infrastructure/api/client';
@@ -18,6 +19,10 @@ export interface TermsAcceptanceProps {
   readonly onRetry: () => void;
 }
 
+/**
+ * Xử lý 4 trạng thái tải điều khoản (`idle`, `loading`, `ready`, `error`), hiển thị nội dung
+ * kèm phiên bản và mã hash đối chiếu, cùng checkbox xác nhận đồng ý cho người dùng.
+ */
 export function TermsAcceptance({
   title = 'Điều khoản dịch vụ',
   terms,

@@ -1,6 +1,12 @@
+/**
+ * Màn hình tra cứu lịch sử thanh toán chỉ đọc dành cho nhân viên hỗ trợ (tầng presentation).
+ */
 import { PaymentHistorySection } from '../components/PaymentHistorySection';
 import { PageHeader, Section } from '../components/WorkspacePrimitives';
 
+/**
+ * Bao bọc PaymentHistorySection ở chế độ chỉ đọc giúp nhân viên hỗ trợ đối chiếu mã đơn, số tiền và kết quả đối soát.
+ */
 export function SupportPaymentsScreen() {
   return (
     <div className="ops-screen ops-payments-screen">

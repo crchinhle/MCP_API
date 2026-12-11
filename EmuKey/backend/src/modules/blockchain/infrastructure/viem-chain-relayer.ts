@@ -1,3 +1,4 @@
+// Mã hóa lệnh registry, ký transaction và theo dõi gửi qua RPC EVM.
 import {
   BaseError,
   createPublicClient,
@@ -100,6 +101,7 @@ function bytes32(value: string, name: string): Hex {
   return value as Hex;
 }
 
+/** Chọn lời gọi hợp đồng và kiểm tra trường payload trước khi mã hóa. */
 export function encodeChainCommand(input: ChainCommandInput): Hex {
   const payload = input.payload;
   const commandId = uuidToBytes16(input.commandId);
@@ -186,6 +188,7 @@ export function encodeChainCommand(input: ChainCommandInput): Hex {
   }
 }
 
+/** Chuẩn bị transaction có thể gửi lại và phân biệt lỗi RPC với kết quả on-chain. */
 export class ViemChainRelayer implements ChainRelayerPort {
   private readonly rpc: ViemRelayerRpc;
   private readonly historyFallback?: Pick<ViemRelayerRpc, 'getTransaction' | 'getTransactionReceipt'>;
@@ -228,6 +231,7 @@ export class ViemChainRelayer implements ChainRelayerPort {
     }
   }
 
+  /** Kiểm tra chain ID và lấy ngữ cảnh nonce cho signer. */
   async getSubmissionContext(input: ChainCommandInput) {
     const relayerAddress = await this.getRelayerAddress(input);
     return {
@@ -239,6 +243,7 @@ export class ViemChainRelayer implements ChainRelayerPort {
     };
   }
 
+  /** Ước lượng gas và phí cho lời gọi registry. */
   async estimate(input: ChainCommandInput): Promise<ChainTransactionEstimate> {
     const relayerAddress = await this.getRelayerAddress(input);
     const to = getAddress(input.contractAddress);
@@ -272,6 +277,7 @@ export class ViemChainRelayer implements ChainRelayerPort {
     return signerAddress.toLowerCase() as Address;
   }
 
+  /** Ký transaction với nonce xác định và tính hash trước khi gửi. */
   async prepare(estimate: ChainTransactionEstimate, nonce: number): Promise<PreparedChainTransaction> {
     const { network, relayerAddress, ...estimated } = estimate;
     const transaction = {
@@ -293,6 +299,7 @@ export class ViemChainRelayer implements ChainRelayerPort {
     };
   }
 
+  /** Gửi bytes đã ký và nhận diện trường hợp RPC đã biết transaction. */
   async broadcast(transaction: PreparedChainTransaction): Promise<void> {
     try {
       const hash = await this.rpc.sendRawTransaction({
@@ -331,6 +338,7 @@ export class ViemChainRelayer implements ChainRelayerPort {
     return false;
   }
 
+  /** Tìm bằng chứng xác nhận nonce gắn với transaction trên chain. */
   async confirmedTransactionNonce(transactionHash: string, relayerAddress: string): Promise<number | null> {
     const hash = transactionHash as Hex;
     let rpcFailure: ChainRpcError | undefined;
@@ -358,6 +366,7 @@ export class ViemChainRelayer implements ChainRelayerPort {
     return null;
   }
 
+  /** Đọc và chuẩn hóa receipt theo hash transaction. */
   async receipt(transactionHash: string): Promise<ChainReceipt | null> {
     try {
       const receipt = await this.rpc.getTransactionReceipt({

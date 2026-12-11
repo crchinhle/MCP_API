@@ -1,3 +1,7 @@
+/**
+ * Màn hình theo dõi thanh toán đơn hàng và tiến trình cấp/gia hạn bản quyền trong tầng presentation.
+ * Kết nối với luồng polling trạng thái đơn hàng và nhúng `PaymentGatewayScreen` khi mở phiên thanh toán SePay.
+ */
 import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -33,6 +37,10 @@ export interface PaymentScreenProps {
   };
 }
 
+/**
+ * Hiển thị trạng thái thanh toán, timeline xử lý đơn hàng và hành động phù hợp theo trạng thái hiện tại.
+ * Tự động làm mới trạng thái khi màn hình đang focus và chuyển sang WebView SePay khi phiên checkout được kích hoạt.
+ */
 export function PaymentScreen({ navigation, route }: PaymentScreenProps) {
   const { orderId } = route.params;
   const isFocused = useSafeIsFocused();
@@ -63,6 +71,7 @@ export function PaymentScreen({ navigation, route }: PaymentScreenProps) {
     }
   };
 
+  // Hiển thị trực tiếp WebView cổng thanh toán ngay khi phiên checkout SePay đang hoạt động.
   if (checkout) {
     return (
       <PaymentGatewayScreen
@@ -107,6 +116,7 @@ export function PaymentScreen({ navigation, route }: PaymentScreenProps) {
     ? (order.listPriceVnd ?? order.priceVndSnapshot + discountVnd)
     : 0;
 
+  // Điều hướng lồng vào tab Tài khoản kèm mã đơn hàng để khách tạo yêu cầu hỗ trợ đối soát giao dịch.
   const openOrderSupport = () => {
     navigation.navigate('CustomerTabs', {
       screen: 'AccountTab',
@@ -179,6 +189,7 @@ export function PaymentScreen({ navigation, route }: PaymentScreenProps) {
       ]
     : [];
 
+  // Chọn thanh hành động đáy theo trạng thái đơn; khóa nút thanh toán khi có review mở để tránh chuyển tiền trùng.
   const bottomFooter =
     waitingPayment && !hasOpenReview && (decision?.allowed || decision?.canResume) ? (
       <BottomActionBar

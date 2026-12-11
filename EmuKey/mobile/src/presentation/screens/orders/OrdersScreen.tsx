@@ -1,3 +1,7 @@
+/**
+ * Màn hình danh sách đơn hàng của khách hàng trong tầng presentation.
+ * Hỗ trợ tìm kiếm, lọc theo trạng thái, tải thêm vô hạn, đối chiếu trạng thái cấp bản quyền và xuất file CSV.
+ */
 import { useCallback, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
@@ -66,6 +70,10 @@ export interface OrdersScreenProps {
   readonly onBrowseCatalog?: () => void;
 }
 
+/**
+ * Hiển thị danh sách đơn hàng từ `useOrders` và tự động làm mới khi màn hình được focus.
+ * Ghép nối thông tin bản quyền liên quan lên từng thẻ đơn, cung cấp menu xuất CSV và lối vào lịch sử thanh toán.
+ */
 export function OrdersScreen({
   onOpenNotifications,
   onOpenOrderDetail,
@@ -129,6 +137,7 @@ export function OrdersScreen({
     });
   }, [orders, query, statusFilter]);
 
+  // Lập chỉ mục bản quyền theo originOrderId (đơn mua mới) và id (đơn gia hạn) để tra cứu nhanh khi render từng thẻ đơn.
   const licenseMaps = useMemo(() => {
     const byOriginOrderId = new Map<string, MobileLicense>();
     const byId = new Map<string, MobileLicense>();
@@ -183,6 +192,7 @@ export function OrdersScreen({
     [handlePrimaryAction, licenseMaps, onOpenOrderDetail],
   );
 
+  // Xuất CSV dựa trên danh sách đã lọc hiện tại; giữ nguyên bộ lọc nếu quá trình xuất gặp lỗi.
   const handleExport = async () => {
     if (!filteredOrders.length || exportState.pending) return;
     setExportState({ pending: true, notice: null });

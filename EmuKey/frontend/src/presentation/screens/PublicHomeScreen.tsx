@@ -1,3 +1,7 @@
+/**
+ * Trang chủ công khai của EmuKey (tầng presentation).
+ * Giới thiệu sản phẩm nổi bật, danh sách phát hành, quy trình cấp phép và lợi ích nền tảng.
+ */
 import {
   ArrowRightOutlined,
   BlockOutlined,
@@ -25,6 +29,7 @@ import {
   StatusChip,
 } from '../components/WorkspacePrimitives';
 
+// Xác định số thẻ sản phẩm hiển thị trên mỗi trang carousel theo chiều rộng viewport.
 function cardsPerPage(): number {
   if (typeof window === 'undefined') return 3;
   const w = window.innerWidth;
@@ -33,6 +38,10 @@ function cardsPerPage(): number {
   return 3;
 }
 
+/**
+ * Carousel sản phẩm nổi bật hỗ trợ điều hướng bằng bàn phím (ArrowLeft/Right, Home, End)
+ * và tự điều chỉnh số thẻ mỗi trang khi thay đổi kích thước cửa sổ.
+ */
 function FeaturedCarousel({ products }: { readonly products: readonly Product[] }) {
   const [perPage, setPerPage] = useState(cardsPerPage);
   useEffect(() => {
@@ -138,6 +147,10 @@ function FeaturedCarousel({ products }: { readonly products: readonly Product[] 
   );
 }
 
+/**
+ * Màn hình trang chủ công khai.
+ * Hiển thị khu vực hero, thẻ sản phẩm tiêu điểm, carousel sản phẩm đang phát hành và quy trình cấp phép 3 bước.
+ */
 export function PublicHomeScreen() {
   const { data: products = [], isLoading, isError, refetch } = useProducts();
   const inAppLink = useInAppLinkClick();

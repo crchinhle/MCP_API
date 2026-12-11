@@ -1,3 +1,7 @@
+/**
+ * Tầng domain (product): định nghĩa mô hình sản phẩm (`Product`), gói thiết bị (`DevicePlan`)
+ * và quy tắc chọn gói mua hợp lệ mà không tự suy diễn giá/hạn mức phía client.
+ */
 export type ProductTone = 'brand' | 'module' | 'neutral';
 
 export interface DevicePlan {
@@ -26,6 +30,7 @@ export interface Product {
  * offer can be selected without another user decision; multiple offers require
  * an explicit plan ID so the client never invents a price/quota combination.
  */
+/** Chọn đúng gói đã phát hành từ backend theo `requestedPlanId`, hoặc tự chọn khi sản phẩm chỉ có duy nhất 1 gói. */
 export function resolvePurchasableOffer<T extends Pick<DevicePlan, 'id'>>(
   offers: readonly T[],
   requestedPlanId?: string,

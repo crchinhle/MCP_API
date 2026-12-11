@@ -1,3 +1,4 @@
+// Domain component thẻ sản phẩm dùng cho danh mục và khối nổi bật trong tầng presentation.
 import { memo, useState } from 'react';
 import { Image, StyleSheet, View } from 'react-native';
 
@@ -15,11 +16,16 @@ export interface ProductCardProps {
   readonly variant?: 'list' | 'featured';
 }
 
+/**
+ * Hiển thị thẻ sản phẩm theo hai biến thể (`list` và `featured`), tự tính giá khởi điểm thấp nhất
+ * từ các gói hiện có và fallback về chữ cái đầu tên sản phẩm nếu thiếu ảnh hoặc tải ảnh lỗi.
+ */
 export const ProductCard = memo(function ProductCard({ product, onOpen, compact = false, variant = 'list' }: ProductCardProps) {
   const [imageFailed, setImageFailed] = useState(false);
   const minPrice = product.plans.length
     ? Math.min(...product.plans.map((plan) => plan.priceVnd))
     : null;
+  // Chồng Image phủ lên khung chữ cái viết tắt để giữ fallback mượt khi ảnh đang tải hoặc lỗi mạng.
   const showImage = Boolean(product.imageUrl && !imageFailed);
 
   if (variant === 'featured') {

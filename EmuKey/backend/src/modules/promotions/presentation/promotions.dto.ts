@@ -1,3 +1,4 @@
+// Định nghĩa dữ liệu nhập, dữ liệu công khai và báo giá khuyến mãi.
 import { ApiProperty, ApiPropertyOptional, OmitType, PartialType, PickType } from '@nestjs/swagger';
 import { IsBoolean, IsIn, IsInt, IsISO8601, IsOptional, IsString, Matches, Max, MaxLength, Min, ValidateIf } from 'class-validator';
 import { CreateOrderDto } from '../../commerce-payment/presentation/commerce.dto.js';
@@ -8,6 +9,7 @@ const codePattern = /^\s*[A-Za-z0-9_-]{1,32}\s*$/;
 const dateOptions = { strict: true, strictSeparator: true };
 const zonedDateTime = /T.*(?:Z|[+-]\d{2}:\d{2})$/;
 
+/** Định nghĩa dữ liệu nhập, dữ liệu công khai và báo giá khuyến mãi. */
 export class CreatePromotionDto {
   @ApiProperty({ maxLength: 32, pattern: '^[A-Za-z0-9_-]{1,32}$' })
   @IsString() @Matches(codePattern)

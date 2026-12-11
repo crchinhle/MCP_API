@@ -1,3 +1,4 @@
+// Các hook điều phối quy trình checkout đơn hàng (khôi phục đơn dở, tạo đơn, tải và xác nhận điều khoản) và áp dụng mã khuyến mãi ở tầng application.
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import {
@@ -23,12 +24,17 @@ import { describeRequestError } from '../requestError';
 export type TermsLoadState = 'idle' | 'loading' | 'ready' | 'error';
 export type RecoveryResult = 'recovered' | 'none' | 'error';
 
+// Các trạng thái kết thúc luồng checkout; khi đạt tới các trạng thái này cần xóa checkout intent lưu trên thiết bị.
 const TERMINAL_CHECKOUT_STATUSES = new Set([
   'PAYMENT_ACCEPTED',
   'CANCELLED',
   'EXPIRED',
 ]);
 
+/**
+ * Hook quản lý vòng đời đơn hàng trong luồng checkout: khôi phục đơn chưa hoàn tất,
+ * tạo đơn mới, tải và xác nhận điều khoản dịch vụ có khóa chống thao tác đồng thời.
+ */
 export function useCheckoutOrder(initialOrderId?: string) {
   const { user } = useCustomerSession();
   const userId = user?.id;
@@ -67,6 +73,7 @@ export function useCheckoutOrder(initialOrderId?: string) {
       const loaded = await getOrderTerms(orderId);
       if (!mountedRef.current || gen !== termsGenerationRef.current) return null;
       const identity = `${orderId}:${loaded.version}:${loaded.hash}`;
+      // Đặt lại trạng thái đã tích đồng ý nếu phiên bản hoặc nội dung (hash) điều khoản thay đổi.
       if (lastTermsIdentityRef.current !== identity) {
         setAccepted(false);
         lastTermsIdentityRef.current = identity;
@@ -146,6 +153,7 @@ export function useCheckoutOrder(initialOrderId?: string) {
         const fetched = await getOrder(intent.orderId);
         if (recoveryGenerationRef.current !== gen) return 'none';
         if (fetched.orderType === 'RENEWAL') return 'none';
+        // Đơn đã kết thúc thì dọn checkout intent cũ để người dùng có thể tạo đơn mới sạch sẽ.
         if (TERMINAL_CHECKOUT_STATUSES.has(fetched.orderStatus)) {
           await clearCheckoutIntent(user.id, intent.orderId);
           return 'none';
@@ -157,6 +165,7 @@ export function useCheckoutOrder(initialOrderId?: string) {
         return 'recovered';
       } catch {
         if (recoveryGenerationRef.current !== gen) return 'none';
+        // Chặn tạo đơn mới khi chưa xác minh được intent cũ để tránh tạo trùng đơn hàng ngoài ý muốn.
         recoveryBlockedRef.current = true;
         setRecoveryError('Không thể kiểm tra đơn hàng chưa hoàn tất. Vui lòng thử lại.');
         return 'error';
@@ -252,6 +261,7 @@ export function useCheckoutOrder(initialOrderId?: string) {
     } catch (cause) {
       if (!mountedRef.current) return null;
       if (cause instanceof MobileApiError && cause.status === 409) {
+        // Xung đột trạng thái đơn hoặc phiên bản điều khoản: tải lại đơn và điều khoản mới nhất để đồng bộ UI.
         const refreshed = await getOrder(order.id).catch(() => null);
         if (!mountedRef.current) return null;
         let reloadedTerms: MobileOrderTerms | null = null;
@@ -321,6 +331,9 @@ export interface PromotionQuoteConfig {
   readonly durationMonths?: 1 | 2 | 3 | 6 | 12;
 }
 
+/**
+ * Hook quản lý nhập, báo giá (quote) và gỡ mã khuyến mãi; tự động reset mã khi cấu hình gói/số thiết bị/thời hạn thay đổi.
+ */
 export function usePromotionQuote(config: PromotionQuoteConfig | null) {
   const [codeInput, setCodeInputState] = useState('');
   const [quote, setQuote] = useState<MobilePromotionQuote | null>(null);
@@ -347,6 +360,7 @@ export function usePromotionQuote(config: PromotionQuoteConfig | null) {
   }, []);
 
   useEffect(() => {
+    // Khi thông số đơn hàng thay đổi, hủy báo giá cũ vì điều kiện áp dụng mã khuyến mãi có thể không còn khớp.
     if (prevConfigKeyRef.current !== configKey) {
       prevConfigKeyRef.current = configKey;
       quoteGenRef.current += 1;

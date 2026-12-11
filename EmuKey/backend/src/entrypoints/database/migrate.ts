@@ -1,3 +1,4 @@
+// Kiểm tra schema nền và áp dụng migration theo chế độ được chọn.
 import { parseArgs } from 'node:util';
 import { createHash } from 'node:crypto';
 import { canonicalCatalogSql, databaseCliLogger, readDatabaseSql, withDatabase } from '../../platform/database/database-cli.js';
@@ -8,6 +9,7 @@ const { values } = parseArgs({ options: { apply: { type: 'boolean', default: fal
 const baselineOptions = { checkManagedIndexes: false };
 const legacyChainCommandGuardHash = '15fa17e185c2c071250ae528fa507e0c14f83e23833ae10d810f48c62f002284';
 
+/** Lọc các sai khác schema cần xử lý trước bước nâng cấp khuyến mãi. */
 function driftBeforePromotions(report: BaselineDatabaseReport) {
   const missing = Object.entries(PROMOTIONS_V1_MISSING)
     .every(([key, names]) => names.every((name) => report[key as keyof typeof PROMOTIONS_V1_MISSING].includes(name)));
@@ -27,6 +29,7 @@ await withDatabase(async (database) => {
   await database.query('BEGIN');
   try {
     await database.query("SET LOCAL lock_timeout='5s'; SET LOCAL statement_timeout='30s'");
+    // Dùng chung khóa bảo trì với các lệnh schema khác để tránh cập nhật đồng thời.
     await database.query("SELECT pg_advisory_xact_lock(hashtext('emukey-schema-maintenance'))");
     let before = await verifyBaselineDatabase(database, baselineOptions);
     const schema = await readDatabaseSql();
@@ -125,6 +128,7 @@ await withDatabase(async (database) => {
     }
     const after = await verifyBaselineDatabase(database, baselineOptions);
     if (!after.matchesBaseline) throw new Error(`MIGRATION_TARGET_BASELINE_MISMATCH: ${JSON.stringify(after)}`);
+    // Rollback ở chế độ kiểm tra để đánh giá migration mà không lưu thay đổi.
     await database.query(values.apply ? 'COMMIT' : 'ROLLBACK');
     const statuses: Record<string, string> = {
       'verified-historical-nonce': 'HISTORICAL_NONCE_SCHEMA_UPGRADED',

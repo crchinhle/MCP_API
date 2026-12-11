@@ -1,3 +1,7 @@
+/**
+ * Thanh đầu trang (header) công khai dùng chung trong tầng presentation.
+ * Bao gồm thương hiệu, ô tìm kiếm nhanh phần mềm, điều hướng chính, thông báo, menu tài khoản và menu di động.
+ */
 import { AppstoreOutlined, LogoutOutlined, MenuOutlined, UserOutlined } from '@ant-design/icons';
 import { Button, Dropdown, type MenuProps } from 'antd';
 import { NavLink, useLocation, useMatch, useNavigate } from 'react-router-dom';
@@ -34,6 +38,7 @@ export function SiteHeader({ skipTargetId = 'main-content' }: { readonly skipTar
   const onCatalog = ['/catalog', '/products', '/buyer/products'].includes(location.pathname.replace(/\/$/, ''));
   const [menuOpen, setMenuOpen] = useState(false);
   const [searchText, setSearchText] = useState('');
+  // Chỉ tải danh sách gợi ý khi đang ở ngoài trang danh mục và người dùng đã nhập từ khóa.
   const { data: searchProducts = [] } = useProducts(!onCatalog && Boolean(searchText.trim()));
   const catalogPath = inBuyerWorkspace ? '/buyer/products' : '/catalog';
   const productPath = inBuyerWorkspace ? '/buyer/products/id/' : '/products/id/';
@@ -46,6 +51,7 @@ export function SiteHeader({ skipTargetId = 'main-content' }: { readonly skipTar
 
   useEffect(() => setSearchText(''), [location.pathname]);
 
+  // Khóa cuộn nền, bẫy focus (Tab/Shift+Tab) và hỗ trợ phím Escape khi mở menu di động.
   useEffect(() => {
     if (!menuOpen) return;
     const focusable = () => Array.from(mobileMenuRef.current?.querySelectorAll<HTMLElement>('a[href], button:not([disabled]), [tabindex="0"]') ?? []);

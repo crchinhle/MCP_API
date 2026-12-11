@@ -1,3 +1,4 @@
+// Các hook tải danh sách đơn hàng phân trang kèm danh sách bản quyền liên quan, xem chi tiết và hủy đơn hàng ở tầng application.
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import {
@@ -13,8 +14,12 @@ import {
 import { markFocusRefreshStale } from '../navigation/useSafeFocusRefresh';
 import { describeRequestError } from '../requestError';
 
+// Số lượng đơn hàng tải mỗi trang khi phân trang danh sách đơn.
 export const ORDERS_PAGE_LIMIT = 20;
 
+/**
+ * Hook tải danh sách đơn hàng theo cursor (hỗ trợ refresh, loadMore) cùng danh sách bản quyền để đối chiếu.
+ */
 export function useOrders() {
   const [orders, setOrders] = useState<MobileOrderSummary[]>([]);
   const [licenses, setLicenses] = useState<MobileLicense[]>([]);
@@ -48,6 +53,7 @@ export function useOrders() {
     try {
       const [orderPage, licenseRows] = await Promise.all([
         listOrdersPage({ limit: ORDERS_PAGE_LIMIT }),
+        // Nếu tải danh sách bản quyền lỗi vẫn cho phép hiển thị danh sách đơn hàng bình thường.
         listLicenses().catch(() => [] as MobileLicense[]),
       ]);
       if (gen !== generationRef.current) return;
@@ -129,6 +135,9 @@ export function useOrders() {
   };
 }
 
+/**
+ * Hook tải chi tiết một đơn hàng và hỗ trợ hủy đơn (tự tải lại nếu gặp lỗi 409 do trạng thái đơn đã đổi).
+ */
 export function useOrderDetail(orderId: string) {
   const [order, setOrder] = useState<MobileOrderDetail | null>(null);
   const [loading, setLoading] = useState(true);
@@ -171,6 +180,7 @@ export function useOrderDetail(orderId: string) {
       return updated;
     } catch (cause) {
       if (cause instanceof MobileApiError && cause.status === 409) {
+        // Đơn đã chuyển trạng thái trên máy chủ nên tải lại để hiển thị trạng thái mới nhất.
         setCancelError(
           'Trạng thái đơn hàng đã thay đổi. Đang cập nhật lại trạng thái mới nhất.',
         );

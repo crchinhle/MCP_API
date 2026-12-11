@@ -1,3 +1,6 @@
+/**
+ * Tiện ích hiển thị, tách và kiểm tra hợp lệ dữ liệu quyền lợi (`entitlements`) của gói bản quyền (tầng presentation).
+ */
 // Customer-facing labels for canonical entitlement keys. Kept in sync with the labels in
 // components/OrderSummary.tsx so a buyer sees the same wording on the product page and the order.
 // Unknown keys fall back to the raw key, so no entitlement is ever hidden.
@@ -10,6 +13,7 @@ const entitlementDisplayLabels: Record<string, string> = {
   demoSeed: 'Bộ dữ liệu demo',
 };
 
+/** Trả về nhãn tiếng Việt cho khóa quyền lợi chuẩn; dùng `hasOwnProperty` để tránh khớp thuộc tính kế thừa từ `Object.prototype`. */
 export function entitlementDisplayLabel(key: string): string {
   return Object.prototype.hasOwnProperty.call(entitlementDisplayLabels, key)
     ? entitlementDisplayLabels[key]!
@@ -21,6 +25,7 @@ export interface PlanEntitlementsEditorState {
   readonly advanced: Record<string, unknown>;
 }
 
+/** Tách cờ `desktop` ra khỏi phần JSON quyền lợi nâng cao để hiển thị riêng trên biểu mẫu cấu hình gói. */
 export function splitPlanEntitlements(
   entitlements: Record<string, unknown> | undefined,
 ): PlanEntitlementsEditorState {
@@ -32,6 +37,10 @@ export function splitPlanEntitlements(
   return { desktop, advanced };
 }
 
+/**
+ * Hợp nhất cờ `desktop` và chuỗi JSON quyền lợi nâng cao, đồng thời kiểm tra hợp lệ (object phẳng/lồng không chứa `NaN`/`Infinity`, khóa chuẩn, không ghi đè `desktop`).
+ * Ném `Error` nếu cú pháp JSON hoặc định dạng khóa/giá trị không hợp lệ.
+ */
 export function mergePlanEntitlements(
   desktop: boolean,
   advancedText: string,

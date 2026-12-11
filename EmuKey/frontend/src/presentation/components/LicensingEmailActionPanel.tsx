@@ -1,3 +1,7 @@
+/**
+ * Tầng presentation: panel xác nhận các thao tác bản quyền nhạy cảm được mở từ liên kết token trong email
+ * (đổi mã kích hoạt hoặc thu hồi thiết bị từ xa).
+ */
 import { Alert, Button, Input } from 'antd';
 import { useState } from 'react';
 
@@ -10,6 +14,10 @@ import type { LicensingActionResolutionDto } from '../../infrastructure/api/gene
 import { CodeValue, FormActions, KeyValueList, Section } from './WorkspacePrimitives';
 import { licenseManagePath } from './licenseDisplay';
 
+/**
+ * Xử lý hoàn tất thao tác đổi mã (`ROTATE_KEY`) hoặc thu hồi thiết bị từ xa theo token email.
+ * Gọi mutation đổi mã/thu hồi, theo dõi trạng thái lệnh (`usePhase6Command`) và xóa input nhạy cảm sau khi thành công.
+ */
 /** Completes the exact owner/action/device resolved by the backend email token. */
 export function LicensingEmailActionPanel({
   action,
@@ -25,6 +33,7 @@ export function LicensingEmailActionPanel({
   const rotate = useRotateActivationKey();
   const status = usePhase6Command(commandId);
 
+  // Thao tác REVOKE_DEVICE thông thường yêu cầu chữ ký trực tiếp từ thiết bị nên không thực hiện trên web.
   if (action.action === 'REVOKE_DEVICE') {
     return (
       <Section ariaLabel="Xác nhận thao tác từ email" className="licensing-email-action">
@@ -132,6 +141,7 @@ export function LicensingEmailActionPanel({
             danger
             loading={pending}
             disabled={
+              // Ngăn gửi trùng khi lệnh đã được tạo/hoàn tất; khóa đổi mã bắt buộc đúng định dạng 32-byte hex (0x + 64 ký tự).
               Boolean(commandId) ||
               revoke.isSuccess ||
               (rotating ? !/^0x[0-9a-fA-F]{64}$/.test(currentKey) : !password)

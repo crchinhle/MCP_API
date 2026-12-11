@@ -1,3 +1,7 @@
+/**
+ * Màn hình quản lý tài khoản người dùng và lời mời nhà cung cấp dành cho quản trị hệ thống
+ * trong tầng presentation.
+ */
 import { Alert, Button, Drawer, Dropdown, Input, Modal, Select, Skeleton, Table } from 'antd';
 import { DownOutlined } from '@ant-design/icons';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -14,8 +18,13 @@ export const accountStatusLabels: Record<string, string> = { ACTIVE: 'Đang ho�
 type AccountAction = 'lock' | 'unlock' | 'disable';
 const actionLabels = { lock: 'Khóa', unlock: 'Mở khóa', disable: 'Vô hiệu hóa' };
 
+/**
+ * Bảng quản lý người dùng hệ thống: tìm kiếm, lọc theo vai trò/trạng thái trên URL query,
+ * xem chi tiết tài khoản, khóa/mở khóa/vô hiệu hóa tài khoản và mời nhà cung cấp.
+ */
 export function SystemUsersPanel() {
   const { user } = useAuth();
+  // Chỉ kích hoạt các query và panel quản trị khi phiên hiện tại thuộc SYSTEM_ADMIN.
   const permitted = user?.role === 'SYSTEM_ADMIN';
   const client = useQueryClient();
   const [query, setQuery] = useState('');
@@ -41,6 +50,7 @@ export function SystemUsersPanel() {
   const [refreshing, setRefreshing] = useState(false);
   const accounts = useSystemUsers(search, permitted);
   const detail = useQuery({ queryKey: ['identity', 'user', accountId], queryFn: () => requestJson<AuthUser>(`/auth/users/${encodeURIComponent(accountId!)}`), enabled: permitted && Boolean(accountId) });
+  // Sau khi cập nhật trạng thái tài khoản thành công, invalidate toàn bộ cache `identity` để đồng bộ bảng và drawer.
   const mutation = useMutation({
     mutationFn: ({ account, action }: { account: AuthUser; action: AccountAction }) => requestJson(`/auth/users/${encodeURIComponent(account.id)}/${action}`, { method: 'POST' }),
     onSuccess: async () => { setConfirmation(undefined); await client.invalidateQueries({ queryKey: ['identity'] }); },
@@ -59,6 +69,7 @@ export function SystemUsersPanel() {
       ),
     [accounts.data, role, status],
   );
+  // Chặn thao tác trên chính tài khoản đang đăng nhập và khóa nút khi mutation trước lỗi cho đến khi làm mới trạng thái.
   const actions = useCallback((account: AuthUser) => {
     const allowed: AccountAction[] = account.status === 'ACTIVE' ? ['lock', 'disable'] : account.status === 'LOCKED' ? ['unlock', 'disable'] : [];
     if (!allowed.length) return null;

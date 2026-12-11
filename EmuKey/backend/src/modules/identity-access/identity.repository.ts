@@ -1,3 +1,4 @@
+// Thực thi các truy vấn PostgreSQL cho tài khoản, hồ sơ và lời mời nhà cung cấp.
 import { Pool } from 'pg';
 
 import { withTransaction } from '../../platform/database/with-transaction.js';
@@ -58,11 +59,13 @@ function dateValue(value: unknown): Date {
   return value instanceof Date ? value : new Date(String(value));
 }
 
+/** Lưu thay đổi tài khoản và các bản ghi liên quan theo transaction. */
 export class IdentityRepository {
   constructor(
     private readonly pool: Pool,
   ) {}
 
+  /** Ghi lời mời theo email và áp dụng điều kiện tạo lại. */
   async createProviderInvitation(actor: AuthPrincipal, input: ProviderInvitationInput, tokenHash: string): Promise<ProviderInvitation> {
     return withTransaction(this.pool, async (client) => {
       await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`identity-email:${input.email.trim().toLowerCase()}`]);
@@ -88,6 +91,7 @@ export class IdentityRepository {
     });
   }
 
+  /** Đọc danh sách lời mời theo cursor ổn định. */
   async listProviderInvitations(pagination: Pagination = parsePagination({})) {
     const { cursor, limit } = pagination;
     const result = await this.pool.query<CursorRow>(
@@ -101,13 +105,16 @@ export class IdentityRepository {
     return { items: items.map((row) => this.mapInvitation(row)), nextCursor };
   }
 
+  /** Ghi thời điểm gửi lời mời thành công. */
   async markProviderInvitationSent(id: string, tokenHash: string): Promise<boolean> {
     const result = await this.pool.query("UPDATE provider_invitations SET sent_at = now() WHERE id = $1 AND token_hash = decode($2, 'hex')", [id, tokenHash]);
     return result.rowCount === 1;
   }
 
+  /** Tạo tài khoản nhà cung cấp và đánh dấu đã dùng lời mời trong cùng transaction. */
   async acceptProviderInvitation(tokenHash: string, passwordHash: string, profile: ProviderOnboardingInput & { providerChainNamespace: string }): Promise<PublicIdentityUser | null> {
     return withTransaction(this.pool, async (client) => {
+      // Gom tạo tài khoản và xác nhận lời mời đã dùng để retry không để lại trạng thái dở dang.
       const target = await client.query<{ email: string }>("SELECT email FROM provider_invitations WHERE token_hash = decode($1, 'hex')", [tokenHash]);
       if (!target.rows[0]) return null;
       await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`identity-email:${target.rows[0].email.trim().toLowerCase()}`]);
@@ -133,6 +140,7 @@ export class IdentityRepository {
     });
   }
 
+  /** Tìm lời mời còn hiệu lực bằng hash của token. */
   async findPendingProviderInvitation(tokenHash: string): Promise<ProviderInvitationPreview | null> {
     const result = await this.pool.query<{ email: string; expires_at: Date }>(
       `SELECT i.email, i.expires_at FROM provider_invitations i JOIN users inviter ON inviter.id = i.invited_by_user_id
@@ -151,6 +159,7 @@ export class IdentityRepository {
     };
   }
 
+  /** Tạo tài khoản và hồ sơ khách hàng trong cùng transaction. */
   async createCustomer(input: {
     customerType: 'BUSINESS' | 'INDIVIDUAL' | 'STUDENT';
     displayName: string;
@@ -180,6 +189,7 @@ export class IdentityRepository {
     });
   }
 
+  /** Chuyển tài khoản khách hàng sang trạng thái hoạt động. */
   async activateCustomer(id: string): Promise<PublicIdentityUser | null> {
     return withTransaction(this.pool, async (client) => {
       const result = await client.query<Record<string, unknown>>(
@@ -195,6 +205,7 @@ export class IdentityRepository {
     });
   }
 
+  /** Tìm thông tin tài khoản qua email. */
   async findByEmail(email: string): Promise<PublicIdentityUser | null> {
     const result = await this.pool.query<Record<string, unknown>>(
       `SELECT ${publicUserColumns} FROM users WHERE email = $1 LIMIT 1`,
@@ -203,6 +214,7 @@ export class IdentityRepository {
     return result.rows[0] ? mapPublicUser(result.rows[0]) : null;
   }
 
+  /** Đọc thông tin tài khoản theo ID. */
   async findById(id: string): Promise<PublicIdentityUser | null> {
     const result = await this.pool.query<Record<string, unknown>>(
       `SELECT ${publicUserColumns} FROM users WHERE id = $1 LIMIT 1`, [id],
@@ -210,6 +222,7 @@ export class IdentityRepository {
     return result.rows[0] ? mapPublicUser(result.rows[0]) : null;
   }
 
+  /** Đọc thông tin xác thực cần thiết để kiểm tra lần đăng nhập. */
   async findByEmailForLogin(email: string): Promise<IdentityUser | null> {
     const result = await this.pool.query(
       `SELECT ${passwordUserColumns} FROM users WHERE email = $1 LIMIT 1`, [email],
@@ -217,6 +230,7 @@ export class IdentityRepository {
     return result.rows[0] ? mapUser(result.rows[0]) : null;
   }
 
+  /** Lấy hash mật khẩu để dịch vụ kiểm tra thông tin xác thực. */
   async findPasswordHash(id: string): Promise<string | null> {
     const { rows } = await this.pool.query<{ password_hash: string }>(
       'SELECT password_hash FROM users WHERE id = $1 LIMIT 1', [id],
@@ -224,6 +238,7 @@ export class IdentityRepository {
     return rows[0]?.password_hash ?? null;
   }
 
+  /** Đọc trạng thái và dữ liệu phân quyền của tài khoản. */
   async findPrincipal(id: string): Promise<PrincipalState | null> {
     const { rows: [row] } = await this.pool.query<{
       id: string; role: PrincipalState['role']; status: UserState; session_version: number;
@@ -231,6 +246,7 @@ export class IdentityRepository {
     return row ? { id: row.id, role: row.role, status: row.status, sessionVersion: row.session_version } : null;
   }
 
+  /** Phân trang tài khoản với các bộ lọc quản trị. */
   async listUsers(query?: string, pagination: Pagination = parsePagination({})) {
     const { cursor, limit } = pagination;
     const parameters: Array<string | number> = [limit + 1];
@@ -256,6 +272,7 @@ export class IdentityRepository {
     return { items: items.map(mapPublicUser), nextCursor };
   }
 
+  /** Lưu hash mới trong transaction cập nhật thông tin bảo mật. */
   async updatePassword(id: string, passwordHash: string): Promise<void> {
     await withTransaction(this.pool, async (client) => {
       const result = await client.query<{ role: string }>(
@@ -270,6 +287,7 @@ export class IdentityRepository {
     });
   }
 
+  /** Tăng số lần đăng nhập sai và áp dụng điều kiện khóa. */
   async recordFailedLogin(
     email: string,
     threshold: number,
@@ -277,6 +295,7 @@ export class IdentityRepository {
   ): Promise<void> {
     await withTransaction(this.pool, async (client) => {
       await client.query<{ id: string; role: string }>(
+        // Tăng bộ đếm và đánh giá khóa tài khoản trong một câu lệnh để không mất lần sai khi đăng nhập đồng thời.
         `UPDATE users
          SET failed_login_count = failed_login_count + 1,
              status = CASE
@@ -295,6 +314,7 @@ export class IdentityRepository {
     });
   }
 
+  /** Mở lại tài khoản có thời hạn khóa tự động đã qua. */
   async unlockExpired(id: string): Promise<IdentityUser | null> {
     const result = await this.pool.query(
       `UPDATE users
@@ -307,6 +327,7 @@ export class IdentityRepository {
     return result.rows[0] ? mapUser(result.rows[0]) : null;
   }
 
+  /** Ghi lần đăng nhập thành công và cập nhật dữ liệu bảo mật liên quan. */
   async touchLogin(id: string): Promise<void> {
     await withTransaction(this.pool, async (client) => {
       await client.query<{ role: string }>(
@@ -319,6 +340,7 @@ export class IdentityRepository {
     });
   }
 
+  /** Tăng phiên bản bảo mật để các phiên đã phát hành mất hiệu lực. */
   async bumpSessionVersion(id: string): Promise<void> {
     await withTransaction(this.pool, async (client) => {
       await client.query<{ role: string }>(
@@ -330,6 +352,7 @@ export class IdentityRepository {
     });
   }
 
+  /** Kiểm tra quyền và ghi chuyển trạng thái tài khoản trong transaction. */
   async changeStateByAdmin(
     targetId: string,
     status: UserState,
@@ -339,6 +362,7 @@ export class IdentityRepository {
         "SELECT pg_advisory_xact_lock(hashtext('emukey:user-admin-state'))",
       );
       const target = await client.query<{ role: IdentityUser['role']; status: UserState }>(
+        // Khóa tài khoản trước khi xét trạng thái để các thao tác quản trị không ghi đè kết quả của nhau.
         'SELECT role, status FROM users WHERE id = $1 LIMIT 1 FOR UPDATE', [targetId],
       );
       if (!target.rows[0]) throw new Error('USER_NOT_FOUND');
@@ -375,6 +399,7 @@ export class IdentityRepository {
     });
   }
 
+  /** Ghi hồ sơ và trả thông tin tài khoản sau cập nhật. */
   async updateProfile(
     id: string,
     fields: Record<string, string | null>,

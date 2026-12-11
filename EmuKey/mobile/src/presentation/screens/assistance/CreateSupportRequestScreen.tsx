@@ -1,3 +1,7 @@
+/**
+ * Màn hình tạo yêu cầu hỗ trợ trong tầng presentation: nhập chủ đề và mô tả vấn đề
+ * theo ngữ cảnh liên quan, cảnh báo khi rời màn hình có nội dung chưa gửi.
+ */
 import { useState } from 'react';
 import { Platform, StyleSheet } from 'react-native';
 
@@ -27,6 +31,10 @@ export interface CreateSupportRequestScreenProps {
   readonly onCreated: (conversationId: string) => void;
 }
 
+/**
+ * Hiển thị biểu mẫu gửi yêu cầu hỗ trợ mới, chặn thao tác quay lại nếu form đang bẩn
+ * và gọi `onCreated` để mở thẳng luồng hội thoại sau khi tạo thành công.
+ */
 export function CreateSupportRequestScreen({
   contextType = 'GENERAL',
   contextId,
@@ -78,6 +86,7 @@ export function CreateSupportRequestScreen({
       contextId,
     });
     if (created) {
+      // Điều hướng ngay vào chi tiết hội thoại vừa tạo để người dùng theo dõi phản hồi.
       onCreated(created.id);
     }
   };

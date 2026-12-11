@@ -1,3 +1,4 @@
+// Chuẩn hóa và kiểm tra cấu hình môi trường của backend.
 import { isIP } from 'node:net';
 
 const NODE_ENVIRONMENTS = ['development', 'test', 'production'] as const;
@@ -188,6 +189,7 @@ function rateLimitSetting(environment: Record<string, unknown>, name: string, fa
     parseNonNegativeInteger(requiredString(environment, name), name);
 }
 
+/** Đọc các giới hạn cấu hình cho bộ nhận tác vụ Argon2. */
 export function readArgon2Settings(
   environment: Record<string, unknown>,
 ): Pick<PlatformEnvironment, 'ARGON2_MAX_CONCURRENCY' | 'ARGON2_MAX_QUEUE'> {
@@ -267,6 +269,7 @@ function assertSepoliaRuntime(network: string, chainId: number): void {
   }
 }
 
+/** Kiểm tra kiểu, giá trị và sự tương thích giữa các thiết lập trước khi khởi động. */
 export function validateEnvironment(
   environment: Record<string, unknown>,
 ): PlatformEnvironment {
@@ -503,6 +506,7 @@ export function validateEnvironment(
   if (!/^[0-9a-fA-F]{64}$/.test(result.ACTIVATION_ENVELOPE_KEY)) {
     throw new Error('ACTIVATION_ENVELOPE_KEY must contain exactly 32 bytes');
   }
+  // Buộc production dùng cấu hình phù hợp với vận hành thật và loại các thiết lập dành cho demo.
   if (nodeEnvironment === 'production') {
     if (result.SEPAY_SANDBOX_CLOCK_OFFSET_SECONDS !== 0) {
       throw new Error('SEPAY_SANDBOX_CLOCK_OFFSET_SECONDS must be 0 in production');

@@ -1,11 +1,14 @@
+// Chuẩn hóa danh sách gói và dựng kết quả so sánh cho danh mục công khai.
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 
 import { CatalogRepository } from '../infrastructure/catalog.repository.js';
 
+/** Chuẩn hóa danh sách gói và dựng kết quả so sánh cho danh mục công khai. */
 @Injectable()
 export class ComparePlansQuery {
   constructor(private readonly repository: CatalogRepository) {}
 
+  /** Nạp các gói được yêu cầu và dựng các tiêu chí so sánh. */
   async execute(rawIds: string | string[]) {
     const ids = [...new Set((Array.isArray(rawIds) ? rawIds : rawIds.split(',')).map((id) => id.trim()).filter(Boolean))];
     if (ids.length < 2 || ids.length > 4 || ids.some((id) => !/^[0-9a-f-]{36}$/i.test(id))) {

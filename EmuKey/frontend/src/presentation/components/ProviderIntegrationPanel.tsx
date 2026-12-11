@@ -1,3 +1,7 @@
+/**
+ * Tầng presentation: màn hình cấu hình tích hợp nhận bản quyền của nhà cung cấp (URL endpoint, token xác thực,
+ * ủy quyền, kiểm tra kết nối, bật/tắt tiếp nhận) kèm lịch sử bàn giao bản quyền.
+ */
 import { Button, Checkbox, Form, Input, Popconfirm } from 'antd';
 import { useState } from 'react';
 import {
@@ -7,6 +11,10 @@ import {
 import { ProviderDeliveryPanel } from './ProviderDeliveryPanel';
 import { ErrorState, FormActions, FormSection, LoadingState, Section, StatusChip } from './WorkspacePrimitives';
 
+/**
+ * Quản lý biểu mẫu cấu hình tích hợp nhà cung cấp và gọi `useUpdateProviderIntegration` cho các hành động
+ * lưu cấu hình, kiểm tra kết nối và bật/tắt tiếp nhận bản quyền.
+ */
 export function ProviderIntegrationPanel() {
   const integration = useProviderIntegration();
   const update = useUpdateProviderIntegration();
@@ -37,6 +45,7 @@ export function ProviderIntegrationPanel() {
         : <p className="provider-connection-status">Lưu cấu hình, kiểm tra kết nối rồi bật tiếp nhận để bắt đầu bán.</p>}
       <Form
         layout="vertical"
+        // Chỉ gửi token khi người dùng nhập mới (để trống nghĩa là giữ token cũ); gửi kèm configVersion để tránh ghi đè xung đột.
         onFinish={() =>
           update.mutate(
             {
@@ -110,6 +119,7 @@ export function ProviderIntegrationPanel() {
             okText="Tắt tiếp nhận" cancelText="Hủy" okButtonProps={{ danger: true }} disabled={config?.status !== 'ENABLED'}
             onConfirm={() => config && update.mutate({ action: 'DISABLE', input: { configVersion: config.configVersion } })}>
             <Button danger={config?.status === 'ENABLED'}
+              // Chỉ cho phép bật tiếp nhận sau khi cấu hình đã được kiểm tra kết nối thành công (có verifiedAt).
               disabled={!config?.configVersion || busy || (config.status !== 'ENABLED' && !config.verifiedAt)}
               onClick={() => config && config.status !== 'ENABLED' && update.mutate({ action: 'ENABLE', input: { configVersion: config.configVersion } })}>
               {config?.status === 'ENABLED' ? 'Tắt tiếp nhận' : 'Bật tiếp nhận'}

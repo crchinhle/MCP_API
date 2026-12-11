@@ -1,3 +1,7 @@
+/**
+ * Tầng presentation: panel theo dõi lịch sử bàn giao bản quyền tới máy chủ nhà cung cấp
+ * và cho phép gửi lại bản quyền khi bàn giao lỗi hoặc đang chờ gửi lại.
+ */
 import { Button, Input, Modal, Select, Space, Table } from 'antd';
 import { CodeValue, DataTableFrame, EmptyState, ErrorState, FilterBar, LoadingState, Section, StatusChip } from './WorkspacePrimitives';
 import { useState } from 'react';
@@ -16,6 +20,10 @@ export const providerDeliveryLabels: Record<string, string> = {
   SUPERSEDED: 'Đã có phiên bản mới',
 };
 
+/**
+ * Hiển thị danh sách các lần bàn giao bản quyền theo phạm vi `provider` hoặc `operations`, hỗ trợ lọc trạng thái,
+ * phân trang và mở modal nhập lý do gửi lại (`useRetryProviderDelivery`) khi `canRetry` được bật.
+ */
 export function ProviderDeliveryPanel({
   scope,
   canRetry = false,
@@ -82,6 +90,7 @@ export function ProviderDeliveryPanel({
             render: (value: string) => <StatusChip tone={value === 'DELIVERED' ? 'success' : value === 'FAILED' ? 'error' : 'warning'}>{providerDeliveryLabels[value] ?? value}</StatusChip>,
           },
           { title: 'Lần gửi', dataIndex: 'attemptCount', align: 'right' },
+          // Ẩn mã nội bộ MANUAL_RETRY vì đây là đánh dấu thao tác gửi lại thủ công chứ không phải lỗi bàn giao.
           { title: 'Mã lỗi', dataIndex: 'lastErrorCode', render: (value: string | null) =>
             value && value !== 'MANUAL_RETRY' ? <CodeValue value={value} copyable={false} /> : '—' },
           {
@@ -113,6 +122,7 @@ export function ProviderDeliveryPanel({
         </Button>
         <span>Trang {page + 1}</span>
         <Button
+          // API trả tối đa 50 bản ghi mỗi trang; ít hơn 50 nghĩa là không còn trang tiếp theo.
           disabled={(deliveries.data?.length ?? 0) < 50}
           onClick={() => setPage(page + 1)}
         >

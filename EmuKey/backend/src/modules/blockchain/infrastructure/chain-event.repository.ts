@@ -1,3 +1,4 @@
+// Ghi nhận finality của event và cập nhật projection license theo lịch sử canonical.
 import { randomUUID } from 'node:crypto';
 
 import { Logger } from '@nestjs/common';
@@ -43,6 +44,7 @@ export interface CanonicalProjectionRepairReport {
 
 // Match the same confirmed command/event pointers and sequence used by the
 // latest-canonical-projection constraint. Only canonical evidence can repair a license.
+// Gom event đã xác nhận theo thứ tự lệnh để suy ra trạng thái, khóa và thời hạn canonical hiện tại.
 const CANONICAL_PROJECTION = `
   LEFT JOIN LATERAL (
     WITH events AS MATERIALIZED (
@@ -104,6 +106,7 @@ const commandMismatch = (commandParam: '$1' | '$3') => `EXISTS (
       OR (command.status<>'CONFIRMED' AND event.id IS NOT NULL))
 )`;
 
+/** Áp dụng hoặc thu hồi tác động của event trong transaction cùng dữ liệu liên quan. */
 export class ChainEventRepository {
   private readonly logger = new Logger(ChainEventRepository.name);
   private projectionCursor: string | null = null;
@@ -130,15 +133,18 @@ export class ChainEventRepository {
       data:{licenseId:event.license_id,chainEventId:event.id,canonicalBlockHash:event.block_hash,reorgCount:Number(event.reorg_count??0)}});
   }
 
+  /** Ghi event theo định danh log và xử lý lần xuất hiện lại sau reorg. */
   async ingest(
     event: ObservedChainEvent,
   ): Promise<{ created: boolean; id: string }> {
     return this.transaction(async (client) => {
+      // Khóa license để hai lần ghi event không cùng cập nhật projection của nó.
       await client.query('SELECT id FROM licenses WHERE id=$1 FOR UPDATE', [event.licenseId]);
       const id = randomUUID();
       // PostgreSQL checks the proposed row before ON CONFLICT. Some historical
       // rotations have previous-key evidence in the event columns only.
       const inserted = await client.query<{ created: boolean; id: string }>(
+        // Chỉ ghi log khớp lệnh và cho phép cập nhật lại định danh log đã bị reorg.
         `INSERT INTO chain_events
           (id, chain_command_id, event_type, provider_user_id, license_id,
            license_device_id, network, chain_id, contract_address,
@@ -236,6 +242,7 @@ export class ChainEventRepository {
     });
   }
 
+  /** Chốt event canonical và áp dụng tác động lên projection. */
   async confirm(
     eventId: string,
     confirmations: number,
@@ -271,16 +278,19 @@ export class ChainEventRepository {
       );
       await this.applyEvent(client, event);
       await this.handoff?.publish(client,String(event.license_id),String(event.event_type));
+      // Hủy nhắc hạn cũ trong transaction vì event vừa xác nhận có thể đổi trạng thái hoặc hạn license.
       await this.notifications?.invalidateLicenseRemindersInTransaction(client, String(event.license_id));
       await this.notifyTransition(client,event,false);
       return true;
     });
   }
 
+  /** Đánh dấu event mất hiệu lực và tính lại dữ liệu phụ thuộc. */
   async markReorged(eventId: string, observedBlockHash?: string): Promise<void> {
     await this.transaction(async (client) => {
       if (!await this.lockEventLicense(client, eventId)) return;
       const event = await client.query<Record<string, unknown>>(
+        // Đánh dấu event bị reorg một lần và tăng bộ đếm dùng để nhận diện lần thay đổi.
         `UPDATE chain_events SET finality_status='REORGED',
            reorg_count=reorg_count + 1,
            reorged_at=CASE
@@ -304,6 +314,7 @@ export class ChainEventRepository {
         [row.chain_command_id],
       );
       await client.query(
+        // Cập nhật các lệnh theo sau vì chúng có thể phụ thuộc vào event vừa mất hiệu lực.
         `UPDATE chain_commands descendant
          SET status=CASE
                WHEN descendant.status IN ('SUBMITTED','SUBMITTED_UNKNOWN') THEN 'SUBMITTED_UNKNOWN'
@@ -351,6 +362,7 @@ export class ChainEventRepository {
     return license.rows.length !== 0;
   }
 
+  /** Đối chiếu projection với event canonical và sửa sai khác đủ điều kiện. */
   async reconcileCanonicalProjections(
     limit = 100,
     licenseId?: string,
@@ -453,6 +465,7 @@ export class ChainEventRepository {
     return report;
   }
 
+  /** Suy ra license hết hạn từ thời gian canonical của mạng. */
   async deriveExpiredFromCanonicalChain(canonicalTime: Date, licenseId?: string, limit?: number): Promise<string[]> {
     if (Number.isNaN(canonicalTime.getTime())) throw new Error('INVALID_CANONICAL_CHAIN_TIME');
     let nextCursor = this.expiryCursor;
@@ -478,6 +491,7 @@ export class ChainEventRepository {
         deadline?.throwIfAborted();
       }
       const result = await client.query<{ id: string }>(
+        // Chọn license có projection khớp lịch sử canonical và đánh dấu hết hạn theo thời gian chain.
         `WITH due AS (
            SELECT license.id FROM licenses license ${CANONICAL_PROJECTION}
            WHERE ${selected ? 'license.id=ANY($1::uuid[])' : '($1::uuid IS NULL OR license.id=$1)'}
@@ -598,6 +612,7 @@ export class ChainEventRepository {
     canonicalTime?: Date,
   ): Promise<{ expired: boolean; expiryOnly: boolean }> {
     const result = await client.query<{ expired: boolean; expiryOnly: boolean }>(
+      // Chọn projection lệch lịch sử canonical để cập nhật trạng thái, thời hạn và độ tin cậy khóa.
       `WITH repair AS (
          SELECT license.id, canonical.id AS event_id, canonical.suspended_at, canonical.revoked_at,
                 expected.status, expected.expires_at, expected.trust, license.status AS previous_status,
@@ -652,6 +667,7 @@ export class ChainEventRepository {
       [licenseId],
     );
       await client.query(
+        // Đưa license về chờ xác nhận khi event cấp license chưa còn cơ sở canonical hợp lệ.
         `UPDATE licenses l SET status='PENDING_ONCHAIN', suspended_at=NULL,
           revoked_at=NULL, last_applied_chain_event_id=NULL,
           pending_activation_commitment=NULL, pending_activation_key_version=NULL,
@@ -689,6 +705,7 @@ export class ChainEventRepository {
     licenseId: string,
   ): Promise<void> {
     await client.query(
+      // Tra các mốc vòng đời và hạn từ lịch sử còn hiệu lực sau reorg.
       `WITH status_event AS (
          SELECT event_type, finalized_at, observed_at
          FROM chain_events

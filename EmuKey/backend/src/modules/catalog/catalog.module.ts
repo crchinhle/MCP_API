@@ -1,3 +1,4 @@
+// Đăng ký API danh mục, truy vấn công khai và quản lý sản phẩm, gói.
 import { Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Pool } from 'pg';
@@ -11,6 +12,7 @@ import { PlanController } from './presentation/plan.controller.js';
 import { IdentityModule } from '../identity-access/identity.module.js';
 import { ComparePlansQuery } from './application/compare-plans.query.js';
 
+/** Đăng ký API danh mục, truy vấn công khai và quản lý sản phẩm, gói. */
 @Module({
   imports: [IdentityModule],
   controllers: [CatalogController, PlanController],

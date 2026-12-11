@@ -1,3 +1,4 @@
+// Quản lý phiên đăng nhập khách hàng toàn ứng dụng, khôi phục phiên từ storage và chặn tài khoản sai vai trò ở tầng application.
 import {
   createContext,
   createElement,
@@ -33,6 +34,10 @@ export interface CustomerSessionContextValue {
 
 const CustomerSessionContext = createContext<CustomerSessionContextValue | null>(null);
 
+/**
+ * Provider duy trì phiên đăng nhập của khách hàng, đồng bộ sự kiện phiên từ API client,
+ * tự khôi phục phiên khi khởi động và đăng xuất nếu tài khoản không thuộc vai trò CUSTOMER.
+ */
 export function CustomerSessionProvider({ children }: { readonly children: ReactNode }) {
   const [session, setSessionState] = useState<MobileSession | null>(null);
   const [loading, setLoading] = useState(true);
@@ -41,6 +46,7 @@ export function CustomerSessionProvider({ children }: { readonly children: React
   useEffect(() => {
     let active = true;
     const rejectNonCustomer = () => {
+      // Xóa phiên cục bộ và gọi đăng xuất backend để tránh lưu token của vai trò không được phép dùng app mobile.
       setSessionState(null);
       setRoleError(NON_CUSTOMER_ERROR);
       void apiLogout().catch(() => undefined);
@@ -95,6 +101,7 @@ export function CustomerSessionProvider({ children }: { readonly children: React
     try {
       await apiLogout();
     } finally {
+      // Chỉ xóa state nếu phiên hiện tại vẫn khớp phiên lúc bắt đầu signOut, tránh ghi đè phiên mới đăng nhập lại.
       setSessionState((current) => current?.user.id === session?.user.id &&
         current?.accessToken === session?.accessToken && current?.refreshToken === session?.refreshToken
         ? null : current);
@@ -135,6 +142,9 @@ const DEFAULT_SESSION_CONTEXT: CustomerSessionContextValue = {
   signOut: () => Promise.resolve(),
 };
 
+/**
+ * Hook truy cập ngữ cảnh phiên khách hàng; trả về giá trị mặc định an toàn nếu gọi ngoài Provider.
+ */
 export function useCustomerSession(): CustomerSessionContextValue {
   return useContext(CustomerSessionContext) ?? DEFAULT_SESSION_CONTEXT;
 }

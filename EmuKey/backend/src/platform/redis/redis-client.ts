@@ -1,3 +1,4 @@
+// Cấu hình client Redis và gắn kết nối với vòng đời NestJS.
 import { Injectable, type OnApplicationShutdown, type OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Redis } from 'ioredis';
@@ -5,6 +6,7 @@ import { once } from 'node:events';
 
 import { withDeadline } from '../lifecycle/with-deadline.js';
 
+/** Quản lý kết nối Redis dùng chung và giới hạn thời gian chờ. */
 @Injectable()
 export class RedisClient extends Redis implements OnModuleInit, OnApplicationShutdown {
   constructor(private readonly configuration: ConfigService) {
@@ -17,10 +19,12 @@ export class RedisClient extends Redis implements OnModuleInit, OnApplicationShu
       lazyConnect: true,
       maxRetriesPerRequest: 1,
       // Recover the shared connection in the background.
+      // Giãn cách các lần nối lại và đặt mức trần để Redis có thời gian hồi phục.
       retryStrategy: (attempt) => Math.min(attempt * 200, 2_000),
     });
   }
 
+  /** Kiểm tra tài nguyên khi module khởi tạo. */
   async onModuleInit(): Promise<void> {
     if (this.configuration.get<string>('NODE_ENV') === 'test' || this.status === 'ready') return;
 
@@ -39,6 +43,7 @@ export class RedisClient extends Redis implements OnModuleInit, OnApplicationShu
     }
   }
 
+  /** Giải phóng kết nối khi NestJS đóng ứng dụng. */
   onApplicationShutdown(): void {
     this.disconnect(false);
   }

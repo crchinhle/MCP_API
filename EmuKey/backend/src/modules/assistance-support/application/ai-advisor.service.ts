@@ -1,3 +1,4 @@
+// Phân tích câu hỏi, chọn nguồn và kiểm tra bằng chứng cho câu trả lời AI.
 import { Logger } from '@nestjs/common';
 import { catalogReference } from './catalog-reference.js';
 import type {
@@ -57,6 +58,7 @@ export interface AdvisorInput {
   planIds?: string[];
 }
 
+/** Chuẩn hóa văn bản để so khớp trong luồng tư vấn. */
 export function normalize(value: string) {
   return value
     .normalize('NFD')
@@ -66,6 +68,7 @@ export function normalize(value: string) {
     .toLowerCase();
 }
 
+/** Suy ra nhóm ý định từ nội dung câu hỏi. */
 export function classifyIntent(question: string): AiIntent {
   const q = normalize(question);
   if (
@@ -103,6 +106,7 @@ export function classifyIntent(question: string): AiIntent {
   return 'OUT_OF_SCOPE';
 }
 
+/** Trích xuất các ràng buộc của người dùng từ câu hỏi. */
 export function extractRequirements(question: string): Requirements {
   const q = normalize(question);
   const result: Requirements = {};
@@ -129,6 +133,7 @@ export function extractRequirements(question: string): Requirements {
   return result;
 }
 
+/** Che dữ liệu nhạy cảm trước khi dùng nội dung trong luồng AI. */
 export function redactSecrets(value: string): string {
   return value
     .replace(/\bBearer\s+\S+/gi, 'Bearer [REDACTED]')
@@ -144,6 +149,7 @@ export function redactSecrets(value: string): string {
     .replace(/\b[A-Za-z0-9]{4,}(?:-[A-Za-z0-9]{4,}){3,}\b/g, '[REDACTED]');
 }
 
+/** Giới hạn lịch sử được đưa vào ngữ cảnh của trợ lý. */
 export function boundedHistory(turns: AiTurn[] = []): AiTurn[] {
   let remaining = 12000;
   const result: AiTurn[] = [];
@@ -185,6 +191,7 @@ function formatUsageGuidance(quotes: string[]): string {
     .join('\n');
 }
 
+/** Phân tích câu hỏi, chọn nguồn và kiểm tra bằng chứng cho câu trả lời AI. */
 export class AiAdvisorService {
   private readonly logger = new Logger(AiAdvisorService.name);
   constructor(
@@ -202,6 +209,7 @@ export class AiAdvisorService {
     private readonly requestTimeoutMs = 15_000,
   ) {}
 
+  /** Tra sản phẩm danh mục phù hợp với truy vấn của người dùng. */
   async searchCatalog(query: string): Promise<string[]> {
     const question = redactSecrets(query).replace(/\b[^\s@]+@[^\s@]+\.[^\s@]+\b/g, '[REDACTED]');
     const sources = await this.catalog.search({ question, semanticOnly: true, signal: AbortSignal.timeout(this.requestTimeoutMs) });
@@ -211,6 +219,7 @@ export class AiAdvisorService {
   }
 
   /** Retry identity stays stable, but cached evidence never bypasses current visibility or price. */
+  /** Kiểm tra nguồn đã dùng còn hợp lệ trước khi dùng lại câu trả lời. */
   async isCurrent(
     answer: Partial<AdvisorAnswer>,
     question: string,
@@ -262,6 +271,7 @@ export class AiAdvisorService {
     return !answer.grounded || catalog.length > 0 || citations.length > 0;
   }
 
+  /** Phân tích yêu cầu, truy xuất nguồn và dựng câu trả lời có dẫn chứng. */
   async answer(input: AdvisorInput): Promise<AdvisorAnswer> {
     const started = Date.now();
     const signal = AbortSignal.timeout(this.requestTimeoutMs);

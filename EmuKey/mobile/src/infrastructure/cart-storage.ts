@@ -1,3 +1,7 @@
+/**
+ * Tầng infrastructure: lưu trữ cục bộ giỏ hàng nháp (cart drafts) trên AsyncStorage.
+ * Tách dữ liệu theo từng userId để tránh lẫn giỏ hàng khi đổi tài khoản trên cùng thiết bị.
+ */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 export interface CartDraft {
@@ -26,6 +30,7 @@ function storageKey(userId: string): string {
   return `${CART_STORAGE_PREFIX}${userId}`;
 }
 
+/** Kiểm tra tính hợp lệ của từng mục nháp đọc từ storage và đảm bảo đúng chủ sở hữu. */
 function isValidDraft(value: unknown, expectedUserId: string): value is CartDraft {
   if (!value || typeof value !== 'object') return false;
   const item = value as Partial<CartDraft>;
@@ -47,6 +52,10 @@ function isValidDraft(value: unknown, expectedUserId: string): value is CartDraf
   );
 }
 
+/**
+ * Đọc danh sách giỏ hàng nháp của người dùng từ AsyncStorage.
+ * Tự động bỏ qua dữ liệu hỏng, sai phiên bản schema hoặc không thuộc `userId` hiện tại.
+ */
 export async function loadCartDrafts(userId: string): Promise<CartDraft[]> {
   const raw = await AsyncStorage.getItem(storageKey(userId));
   if (!raw) return [];
@@ -59,6 +68,10 @@ export async function loadCartDrafts(userId: string): Promise<CartDraft[]> {
   }
 }
 
+/**
+ * Ghi đè danh sách giỏ hàng nháp vào AsyncStorage theo `userId`.
+ * Chỉ lưu các mục thuộc đúng `userId` nhằm bảo vệ ranh giới dữ liệu giữa các tài khoản.
+ */
 export async function saveCartDrafts(
   userId: string,
   items: readonly CartDraft[],
@@ -70,6 +83,7 @@ export async function saveCartDrafts(
   await AsyncStorage.setItem(storageKey(userId), JSON.stringify(payload));
 }
 
+/** Xóa toàn bộ giỏ hàng nháp của một `userId` khỏi AsyncStorage. */
 export async function clearCartDrafts(userId: string): Promise<void> {
   await AsyncStorage.removeItem(storageKey(userId));
 }

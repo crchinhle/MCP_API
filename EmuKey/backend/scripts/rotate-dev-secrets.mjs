@@ -1,3 +1,4 @@
+// Tạo lại các secret phát triển được quản lý trong tệp môi trường.
 import { randomBytes } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath, URL } from 'node:url';

@@ -1,9 +1,16 @@
+/**
+ * Tầng presentation: hộp thoại xác nhận hủy đơn hàng đang chờ thanh toán của người mua.
+ */
 import { Alert, Button, Modal } from 'antd';
 
 import { describeApiError } from '../../application/auth/authContext';
 import type { OrderSummary, useOrderMutations } from '../../application/orders/orderQueries';
 import { LoadingOverlay } from './WorkspacePrimitives';
 
+/**
+ * Hiển thị modal xác nhận hủy đơn hàng và khóa toàn bộ thao tác đóng modal trong lúc mutation đang chạy.
+ * Gọi `cancelMutation` để hủy đơn và tự động gọi `onClose` khi thành công.
+ */
 export function OrderCancelModal({
   order,
   cancelMutation,
@@ -13,6 +20,7 @@ export function OrderCancelModal({
   readonly cancelMutation: ReturnType<typeof useOrderMutations>['cancel'];
   readonly onClose: () => void;
 }) {
+  // Chặn gửi yêu cầu trùng lặp khi mutation hủy đơn đang được thực thi.
   const cancelOrder = () => {
     if (order && !cancelMutation.isPending) {
       cancelMutation.mutate(order.id, { onSuccess: onClose });

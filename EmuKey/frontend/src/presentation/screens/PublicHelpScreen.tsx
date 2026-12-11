@@ -1,3 +1,7 @@
+/**
+ * Màn hình danh sách tài liệu hướng dẫn công khai (tầng presentation).
+ * Hỗ trợ tìm kiếm, lọc theo chuyên mục/sản phẩm và phân trang đồng bộ qua URL query params.
+ */
 import {
   CloseOutlined,
   FileTextOutlined,
@@ -19,6 +23,10 @@ import {
 } from '../components/WorkspacePrimitives';
 import { paginationTextControls } from '../theme';
 
+/**
+ * Trang trung tâm hướng dẫn công khai.
+ * Đọc và cập nhật bộ lọc tìm kiếm, chuyên mục, sản phẩm và số trang trực tiếp trên URL để hỗ trợ chia sẻ liên kết.
+ */
 export function PublicHelpScreen() {
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
@@ -49,6 +57,7 @@ export function PublicHelpScreen() {
 
   const { data, isLoading, isError, refetch } = usePublicKnowledgeDocuments(queryArgs);
 
+  // Cập nhật tham số lọc trên URL và tự động đưa về trang 1 khi thay đổi từ khóa, chuyên mục hoặc sản phẩm.
   const updateFilters = (newFilters: {
     q?: string;
     tag?: string;

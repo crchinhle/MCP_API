@@ -1,3 +1,7 @@
+/**
+ * Màn hình xem trước và khởi tạo đơn gia hạn bản quyền trong tầng presentation.
+ * Xử lý đối chiếu đơn gốc, áp mã khuyến mãi, nối lại đơn gia hạn dang dở, đồng ý điều khoản và chuyển sang thanh toán.
+ */
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
@@ -44,6 +48,10 @@ export interface RenewalScreenProps {
   };
 }
 
+/**
+ * Tải thông tin dự kiến gia hạn cho `licenseId`, cho phép áp mã giảm giá và tạo hoặc tiếp tục đơn gia hạn.
+ * Sau khi chấp nhận điều khoản gia hạn, thay thế màn hình hiện tại bằng màn hình thanh toán `Payment`.
+ */
 export function RenewalScreen({ navigation, route }: RenewalScreenProps) {
   const { licenseId, originOrderId, productName } = route.params;
   const [sourceOrder, setSourceOrder] = useState<MobileOrderDetail | null>(null);
@@ -51,6 +59,7 @@ export function RenewalScreen({ navigation, route }: RenewalScreenProps) {
   const [preview, setPreview] = useState<MobileRenewalPreview | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  // Khóa chống bấm đúp khi khởi tạo đơn và bộ đếm generation để bỏ qua kết quả tải preview cũ.
   const startLockRef = useRef(false);
   const previewGenRef = useRef(0);
 
@@ -74,6 +83,7 @@ export function RenewalScreen({ navigation, route }: RenewalScreenProps) {
       : null,
   );
 
+  // Tải song song preview gia hạn và đơn gốc bằng allSettled để vẫn hiển thị thông tin dù một nguồn bị lỗi.
   const loadPreview = useCallback(async () => {
     const gen = ++previewGenRef.current;
     setLoading(true);
@@ -132,6 +142,7 @@ export function RenewalScreen({ navigation, route }: RenewalScreenProps) {
     };
   }, [loadPreview]);
 
+  // Ưu tiên nối lại đơn gia hạn dang dở (pendingOrder) thay vì tạo đơn mới để tránh trùng lặp giao dịch.
   const startRenewal = async () => {
     if (!preview?.canRenew || loadError || busy || startLockRef.current) return;
     if (originOrderId && (!sourceOrder || sourceOrderError)) return;

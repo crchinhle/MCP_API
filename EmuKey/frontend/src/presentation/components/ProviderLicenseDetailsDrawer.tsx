@@ -1,3 +1,7 @@
+/**
+ * Tầng presentation: Drawer hiển thị toàn bộ chi tiết bản quyền cho nhà cung cấp (tình trạng hiện tại, thông tin gói,
+ * bàn giao/kích hoạt thiết bị, ghi nhận blockchain, lịch sử thao tác và nút điều khiển vòng đời).
+ */
 import { Alert, Button, Drawer, Tag, Timeline } from 'antd';
 import { Link } from 'react-router-dom';
 import type { LicenseProjectionDto } from '../../infrastructure/api/generated';
@@ -34,6 +38,7 @@ const historyStatusTag: Record<
   SUPERSEDED: { color: 'default', label: 'Đã thay thế' },
 };
 
+/** Định dạng mốc thời gian trong lịch sử thao tác theo chuẩn Việt Nam; trả về `null` nếu không hợp lệ. */
 function formatHistoryDate(value: string | null): string | null {
   if (!value || !Number.isFinite(Date.parse(value))) return null;
   return new Date(value).toLocaleString('vi-VN');
@@ -65,6 +70,10 @@ const currentSituation: Record<
   ],
 };
 
+/**
+ * Hiển thị Drawer chi tiết một bản quyền cụ thể, tải thêm dữ liệu kích hoạt và lịch sử vòng đời,
+ * đồng thời giữ vòng lặp phím Tab bên trong Drawer để đảm bảo khả năng truy cập bàn phím.
+ */
 export function ProviderLicenseDetailsDrawer({
   license,
   onClose,
@@ -91,6 +100,7 @@ export function ProviderLicenseDetailsDrawer({
   readonly fullScreen: boolean;
 }) {
   const situation = license ? currentSituation[license.status] : undefined;
+  // Các trạng thái tái tổ chức chuỗi (REORGED/UNTRUSTED_REORG) cần bộ phận hỗ trợ đối chiếu dữ liệu blockchain.
   const needsSupport =
     license && ['REORGED', 'UNTRUSTED_REORG'].includes(license.finality);
   const activation = useProviderActivationDetail(license);
@@ -170,6 +180,7 @@ export function ProviderLicenseDetailsDrawer({
               />
             ) : null}
             <Button loading={refreshing} onClick={() => {
+              // Đồng bộ lại đồng thời projection bản quyền, lịch sử vòng đời và thông tin kích hoạt nếu khóa đã bàn giao.
               onRefresh();
               void history.refetch();
               if (license.providerCurrentKeyDelivered) void activation.refetch();

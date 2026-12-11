@@ -1,8 +1,11 @@
+// Cung cấp tiện ích theo dõi trạng thái focus an toàn và cơ chế làm mới dữ liệu có điều tiết khi quay lại màn hình ở tầng application.
 import { NavigationContext } from '@react-navigation/native';
 import { useContext, useEffect, useRef, useState } from 'react';
 
+// Khoảng thời gian tối thiểu (20 giây) giữa hai lần tự làm mới khi focus lại màn hình nếu không có mutation.
 export const DEFAULT_FOCUS_REFRESH_MIN_INTERVAL_MS = 20_000;
 
+// Phiên bản toàn cục đánh dấu dữ liệu đã thay đổi sau mutation để bỏ qua cooldown làm mới một lần.
 let focusRefreshInvalidationVersion = 0;
 
 /**
@@ -13,6 +16,7 @@ export function markFocusRefreshStale(): void {
   focusRefreshInvalidationVersion += 1;
 }
 
+/** Đặt lại bộ đếm invalidation về 0 phục vụ unit test. */
 export function resetFocusRefreshStaleForTests(): void {
   focusRefreshInvalidationVersion = 0;
 }
@@ -77,6 +81,7 @@ export function useSafeFocusRefresh(
     const unsubscribe = navigation.addListener('focus', () => {
       const now = Date.now();
       if (!skippedInitialRef.current) {
+        // Bỏ qua sự kiện focus đầu tiên khi màn hình vừa mount vì hook dữ liệu đã tự tải ban đầu.
         skippedInitialRef.current = true;
         seenInvalidationRef.current = focusRefreshInvalidationVersion;
         return;

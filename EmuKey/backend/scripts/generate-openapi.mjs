@@ -1,3 +1,4 @@
+// Biên dịch backend và điều phối xuất hoặc kiểm tra đặc tả OpenAPI.
 import { spawnSync } from 'node:child_process';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -5,6 +6,7 @@ import { join, resolve } from 'node:path';
 
 const root = resolve(import.meta.dirname, '..');
 const check = process.argv.includes('--check');
+// Xuất vào thư mục tạm khi kiểm tra để so sánh với bản đặc tả đang lưu trong repo.
 const temporaryDirectory = check
   ? await mkdtemp(join(tmpdir(), 'emukey-backend-openapi-'))
   : undefined;
@@ -64,6 +66,7 @@ const tscExecutable = join(
   process.platform === 'win32' ? 'tsc.cmd' : 'tsc',
 );
 
+/** Chạy lệnh con và báo lỗi khi bước biên dịch hoặc xuất đặc tả thất bại. */
 function run(command, args) {
   const result = spawnSync(command, args, {
     cwd: root,

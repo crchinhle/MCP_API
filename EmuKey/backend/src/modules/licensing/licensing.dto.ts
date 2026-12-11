@@ -1,3 +1,4 @@
+// Khai báo hợp đồng HTTP cho kích hoạt, quản lý thiết bị, vòng đời và entitlement.
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
   Allow,
@@ -17,6 +18,7 @@ import {
   type LicenseLifecycleHistoryItem,
 } from './licensing.types.js';
 
+/** Nhận dữ liệu kích hoạt và bằng chứng từ thiết bị. */
 export class ActivateDeviceDto {
   /** Deprecated client hint retained for one compatibility window; authorization always resolves from activationKey. */
   @ApiPropertyOptional({ format: 'uuid', deprecated: true })
@@ -51,6 +53,7 @@ export class ActivateDeviceDto {
   proof!: `0x${string}`;
 }
 
+/** Nhận bằng chứng cần để gỡ thiết bị trong luồng cục bộ. */
 export class RevokeDeviceDto {
   @ApiProperty({ minLength: 32 })
   @IsString()
@@ -74,6 +77,7 @@ export class RevokeDeviceDto {
   proof!: `0x${string}`;
 }
 
+/** Nhận yêu cầu gỡ thiết bị từ xa có xác minh bổ sung. */
 export class RemoteRevokeDeviceDto {
   @ApiProperty({ minLength: 32 })
   @IsString()
@@ -86,6 +90,7 @@ export class RemoteRevokeDeviceDto {
   currentPassword!: string;
 }
 
+/** Ràng buộc dữ liệu xác minh để khôi phục khóa kích hoạt. */
 export class ActivationKeyRecoveryDto {
   @ApiProperty({ minLength: 32 })
   @IsString()
@@ -98,6 +103,7 @@ export class ActivationKeyRecoveryDto {
   currentPassword!: string;
 }
 
+/** Nhận xác minh cần thiết để yêu cầu xoay khóa. */
 export class RotateActivationKeyDto {
   @ApiProperty({ minLength: 32 })
   @IsString()
@@ -110,12 +116,14 @@ export class RotateActivationKeyDto {
   currentKey!: `0x${string}`;
 }
 
+/** Ràng buộc dữ liệu mô tả thiết bị có thể cập nhật. */
 export class UpdateDeviceMetadataDto {
   @ApiPropertyOptional({ maxLength: 80 }) @IsOptional() @IsString() @MaxLength(80) displayName?: string;
   @ApiPropertyOptional({ enum: ['ANDROID','IOS','WINDOWS','MACOS','LINUX','WEB','UNKNOWN'] })
   @IsOptional() @IsIn(['ANDROID','IOS','WINDOWS','MACOS','LINUX','WEB','UNKNOWN']) platform?: string;
 }
 
+/** Nhận dữ liệu xác minh cho thao tác nhạy cảm trên license. */
 export class ResolveLicensingActionDto {
   @ApiProperty({ minLength: 20 })
   @IsString()
@@ -123,6 +131,7 @@ export class ResolveLicensingActionDto {
   actionToken!: string;
 }
 
+/** Mô tả kết quả đổi bằng chứng xác minh lấy quyền thao tác. */
 export class LicensingActionResolutionDto {
   @ApiProperty({ enum: ['ROTATE_KEY', 'REVOKE_DEVICE', 'REMOTE_REVOKE_DEVICE', 'KEY_RECOVERY'] })
   action!: string;
@@ -136,6 +145,7 @@ export class LicensingActionResolutionDto {
   recoveryCommandId?: string;
 }
 
+/** Mô tả phản hồi của yêu cầu xác minh thao tác license. */
 export class LicensingActionVerificationDto {
   @ApiProperty({ enum: ['ROTATE_KEY', 'REVOKE_DEVICE', 'REMOTE_REVOKE_DEVICE', 'KEY_RECOVERY'] })
   @IsIn(['ROTATE_KEY', 'REVOKE_DEVICE', 'REMOTE_REVOKE_DEVICE', 'KEY_RECOVERY'])
@@ -151,6 +161,7 @@ export class LicensingActionVerificationDto {
   deviceId?: string;
 }
 
+/** Nhận thông tin dùng để khởi tạo challenge kích hoạt. */
 export class ActivationChallengeDto {
   @ApiPropertyOptional({ format: 'uuid', description: 'License id for device-bound entitlement or revoke challenges; not required for activation.' })
   @IsOptional()
@@ -179,6 +190,7 @@ export class ActivationChallengeDto {
   deviceId?: string;
 }
 
+/** Ràng buộc yêu cầu thay đổi vòng đời license. */
 export class LicenseLifecycleDto {
   @ApiProperty({ enum: LICENSE_LIFECYCLE_COMMANDS })
   @IsIn(LICENSE_LIFECYCLE_COMMANDS)
@@ -194,6 +206,7 @@ export class LicenseLifecycleDto {
   confirmed!: true;
 }
 
+/** Mô tả một mục lịch sử thay đổi vòng đời. */
 export class LicenseLifecycleHistoryItemDto implements LicenseLifecycleHistoryItem {
   @ApiProperty({ format: 'uuid' })
   commandId!: string;
@@ -223,6 +236,7 @@ export class LicenseLifecycleHistoryItemDto implements LicenseLifecycleHistoryIt
   transactionHash!: string | null;
 }
 
+/** Mô tả quyền sử dụng đã phát hành cho thiết bị. */
 export class EntitlementDto {
   @ApiProperty()
   token!: string;
@@ -240,6 +254,7 @@ export class EntitlementDto {
   entitlementVersion!: number;
 }
 
+/** Nhận dữ liệu để xác minh entitlement. */
 export class EntitlementVerifyDto {
   @ApiProperty({ description: 'Signed entitlement JWT returned by issue or refresh' })
   @IsString()
@@ -247,6 +262,7 @@ export class EntitlementVerifyDto {
   token!: string;
 }
 
+/** Trả kết quả kiểm tra hiệu lực entitlement. */
 export class EntitlementValidationDto {
   @ApiProperty()
   bindingGeneration!: number;
@@ -273,6 +289,7 @@ export class EntitlementValidationDto {
   rights!: Record<string, unknown>;
 }
 
+/** Nhận dữ liệu chứng minh quyền làm mới entitlement. */
 export class EntitlementRefreshDto {
   @ApiProperty({ format: 'uuid' })
   @IsUUID()
@@ -293,6 +310,7 @@ export class EntitlementRefreshDto {
   proof!: `0x${string}`;
 }
 
+/** Mô tả challenge dùng để xác minh quyền sở hữu thiết bị. */
 export class DeviceChallengeDto {
   @ApiProperty({ format: 'uuid', description: 'Resolved license id; returned only after the activation credential has been accepted.' })
   licenseId!: string;
@@ -313,6 +331,7 @@ export class DeviceChallengeDto {
   purpose!: string;
 }
 
+/** Mô tả lệnh được tạo từ một yêu cầu quản lý license. */
 export class Phase6CommandDto {
   @ApiProperty({ format: 'uuid' })
   commandId!: string;
@@ -327,6 +346,7 @@ export class Phase6CommandDto {
   deviceId!: string | null;
 }
 
+/** Biểu diễn tiến độ lệnh để client tra cứu sau khi gửi yêu cầu. */
 export class Phase6CommandStatusDto extends Phase6CommandDto {
   @ApiProperty({ enum: ['ISSUE_LICENSE', 'RENEW_LICENSE', 'SUSPEND_LICENSE', 'RESUME_LICENSE', 'REVOKE_LICENSE', 'ROTATE_KEY', 'SYNC_DEVICE_COUNT'] })
   commandType!: string;

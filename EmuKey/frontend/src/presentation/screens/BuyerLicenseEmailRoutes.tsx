@@ -1,3 +1,7 @@
+/**
+ * Route layout xử lý liên kết xác nhận thao tác bản quyền từ email (tầng presentation).
+ * Giải mã `actionToken`, lưu tạm trong `sessionStorage` và truyền kết quả xuống các màn hình con qua `Outlet` context.
+ */
 import { Button } from 'antd';
 import { useCallback, useEffect, useState } from 'react';
 import { Outlet, useMatch, useSearchParams } from 'react-router-dom';
@@ -6,6 +10,7 @@ import { ApiRequestError } from '../../application/auth/authContext';
 import { useResolveLicensingAction } from '../../application/licenses/licenseQueries';
 import { ErrorState, LoadingState, PageHeader } from '../components/WorkspacePrimitives';
 
+// Khóa lưu tạm `actionToken` trong `sessionStorage` để giữ trạng thái khi xóa token khỏi URL hoặc chuyển sang trang quản lý.
 const pendingLicenseActionKey = 'emukey-pending-license-action';
 
 export interface BuyerLicenseEmailContext {
@@ -14,6 +19,10 @@ export interface BuyerLicenseEmailContext {
   readonly clearPendingAction: () => void;
 }
 
+/**
+ * Bao bọc các route `/buyer/licenses*` để kiểm tra `actionToken` từ email (ví dụ: xác nhận khôi phục key).
+ * Tác dụng phụ: đọc/ghi/xóa `sessionStorage`, xóa `actionToken` khỏi URL bằng `replace: true` để tránh lộ token, và gọi `useResolveLicensingAction`.
+ */
 export function BuyerLicenseEmailRoutes() {
   const onList = Boolean(useMatch('/buyer/licenses'));
   const manageRoute = useMatch('/buyer/licenses/:licenseId/manage');
@@ -35,10 +44,12 @@ export function BuyerLicenseEmailRoutes() {
       return '';
     }
   });
+  // Chỉ kích hoạt xác minh email ở trang danh sách (không kèm `licenseId` cũ) hoặc trang quản lý đang mở luồng khôi phục (`recover`).
   const verifyingEmail = (onList && (!searchParams.has('licenseId') || Boolean(urlActionToken))) ||
     (manageRoute && searchParams.has('recover') && !trackingRecovery);
   const actionToken = verifyingEmail ? urlActionToken || pendingActionToken : '';
   const resolution = useResolveLicensingAction(actionToken);
+  // Phân biệt lỗi liên kết không hợp lệ/hết hạn (4xx) với lỗi mạng/server tạm thời để hiển thị nút hành động phù hợp.
   const invalidActionLink =
     resolution.error instanceof ApiRequestError && [400, 401, 403, 404].includes(resolution.error.status);
 
@@ -51,6 +62,7 @@ export function BuyerLicenseEmailRoutes() {
     }
   }, []);
 
+  // Lưu `actionToken` vào `sessionStorage` (hạn 15 phút) rồi xóa khỏi thanh địa chỉ để tránh rò rỉ token qua lịch sử trình duyệt/referrer.
   useEffect(() => {
     if (!onList || !urlActionToken) return;
     setPendingActionToken(urlActionToken);
@@ -73,6 +85,7 @@ export function BuyerLicenseEmailRoutes() {
     );
   }, [onList, urlActionToken, setSearchParams]);
 
+  // Khi đã chuyển sang theo dõi lệnh khôi phục cụ thể (`recoveryCommand`), xóa token tạm vì không còn cần xác minh lại.
   useEffect(() => {
     if (trackingRecovery) clearPendingAction();
   }, [trackingRecovery, clearPendingAction]);

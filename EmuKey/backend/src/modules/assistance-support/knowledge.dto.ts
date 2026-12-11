@@ -1,7 +1,9 @@
+// Khai báo dữ liệu tài liệu tri thức, đoạn trích và kết quả tìm kiếm.
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import { IsArray, IsIn, IsInt, IsOptional, IsString, IsUUID, Length, Matches, Max, Min } from 'class-validator';
 
+/** Khai báo dữ liệu tài liệu tri thức, đoạn trích và kết quả tìm kiếm. */
 export class KnowledgeCapabilitiesDto {
   @ApiProperty({ maximum: 10_485_760 }) maxFileBytes!: number;
   @ApiProperty({ type: String, isArray: true }) allowedMimeTypes!: string[];

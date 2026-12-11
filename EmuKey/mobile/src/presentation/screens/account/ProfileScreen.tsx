@@ -1,3 +1,7 @@
+/**
+ * Màn hình hồ sơ cá nhân trong tầng presentation: tải và cập nhật thông tin hiển thị,
+ * điện thoại, địa chỉ của khách hàng, đồng thời cảnh báo khi rời màn hình với thay đổi chưa lưu.
+ */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Platform, StyleSheet } from 'react-native';
 
@@ -24,6 +28,10 @@ export interface ProfileScreenProps {
   readonly onBack?: () => void;
 }
 
+/**
+ * Quản lý luồng tải và chỉnh sửa hồ sơ khách hàng; gọi `onProfileUpdated` để đồng bộ
+ * thông tin user mới vào session và chặn thao tác quay lại nếu còn dữ liệu chưa lưu.
+ */
 export function ProfileScreen({
   isFocused,
   onProfileUpdated,
@@ -45,6 +53,7 @@ export function ProfileScreen({
   const loadGenRef = useRef(0);
 
   const load = useCallback(async () => {
+    // Dùng bộ đếm thế hệ để bỏ qua kết quả từ request cũ nếu người dùng tải lại hoặc rời màn hình.
     const gen = ++loadGenRef.current;
     setLoading(true);
     setNotice(null);
@@ -112,6 +121,7 @@ export function ProfileScreen({
       const trimmedAddress = address.trim();
       const updated = await updateProfile({
         displayName: displayName.trim(),
+        // Chỉ gửi phone/address khi có giá trị mới hoặc cần xóa giá trị đã lưu trước đó.
         ...(trimmedPhone || profile?.phone ? { phone: trimmedPhone } : {}),
         ...(trimmedAddress || profile?.address ? { address: trimmedAddress } : {}),
       });

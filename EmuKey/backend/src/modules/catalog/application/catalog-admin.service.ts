@@ -1,3 +1,4 @@
+// Kiểm tra dữ liệu và điều phối các thao tác quản trị sản phẩm, gói.
 import { BadRequestException, ConflictException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 
 import type { AuthPrincipal } from '../../identity-access/identity.types.js';
@@ -67,17 +68,23 @@ function validatePlanValues(input: { billingCycle: string; durationMonths: numbe
   }
 }
 
+/** Kiểm tra dữ liệu và điều phối các thao tác quản trị sản phẩm, gói. */
 @Injectable()
 export class CatalogAdminService {
   constructor(
     private readonly repository: CatalogAdminRepository,
   ) {}
 
+  /** Liệt kê sản phẩm trong phạm vi quản trị của tác nhân. */
   async listProducts(actor: AuthPrincipal) { return (await this.repository.listProducts(actor)).map((product) => publicProduct(product)); }
+  /** Tìm sản phẩm trong phạm vi truy cập của tác nhân. */
   async findProduct(actor: AuthPrincipal, id: string) { return publicProduct(await this.repository.findProduct(actor, id)); }
+  /** Liệt kê gói trong phạm vi quản trị, có thể lọc theo sản phẩm. */
   async listPlans(actor: AuthPrincipal, productId?: string) { return (await this.repository.listPlans(actor, productId)).map((plan) => publicPlan(plan)); }
+  /** Tìm gói trong phạm vi truy cập của tác nhân. */
   async findPlan(actor: AuthPrincipal, id: string) { return publicPlan(await this.repository.findPlan(actor, id)); }
 
+  /** Lưu sản phẩm mới theo dữ liệu và quyền của tác nhân. */
   async createProduct(actor: AuthPrincipal, dto: CreateProductDto) {
     const input: Required<ProductInput> = {
       code: dto.code.trim(),
@@ -90,6 +97,7 @@ export class CatalogAdminService {
     try { return publicProduct(await this.repository.createProduct(actor, input)); } catch (error) { this.translateUnique(error, 'PRODUCT_CODE_CONFLICT'); throw error; }
   }
 
+  /** Lưu thay đổi sản phẩm sau khi áp dụng phạm vi truy cập của tác nhân. */
   async updateProduct(actor: AuthPrincipal, id: string, dto: UpdateProductDto) {
     const input: ProductInput = {};
     if (dto.name !== undefined) {
@@ -104,10 +112,14 @@ export class CatalogAdminService {
     try { return publicProduct(await this.repository.updateProduct(actor, id, input)); } catch (error) { this.translate(error, 'PRODUCT_NOT_FOUND'); throw error; }
   }
 
+  /** Chuyển sản phẩm sang trạng thái công bố. */
   async publishProduct(actor: AuthPrincipal, id: string) { try { return publicProduct(await this.repository.transitionProduct(actor, id, 'PUBLISHED')); } catch (error) { this.translate(error, 'PRODUCT_NOT_FOUND'); throw error; } }
+  /** Chuyển sản phẩm sang trạng thái lưu trữ. */
   async archiveProduct(actor: AuthPrincipal, id: string) { try { return publicProduct(await this.repository.transitionProduct(actor, id, 'ARCHIVED')); } catch (error) { this.translate(error, 'PRODUCT_NOT_FOUND'); throw error; } }
+  /** Xóa sản phẩm theo quyền và các ràng buộc dữ liệu liên quan. */
   async deleteProduct(actor: AuthPrincipal, id: string) { try { await this.repository.deleteProduct(actor, id); return { deleted: true }; } catch (error) { this.translate(error, 'PRODUCT_NOT_FOUND'); throw error; } }
 
+  /** Lưu gói mới cho sản phẩm thuộc phạm vi quản trị. */
   async createPlan(actor: AuthPrincipal, dto: CreatePlanDto) {
     validatePlanValues(dto);
     const input: Required<PlanInput> = { billingCycle: dto.billingCycle, code: dto.code.trim(), durationMonths: dto.durationMonths, entitlements: validateEntitlements(dto.entitlements), maxActiveDevices: dto.maxActiveDevices, name: dto.name.trim(), priceVnd: dto.priceVnd, productId: dto.productId };
@@ -115,6 +127,7 @@ export class CatalogAdminService {
     try { return publicPlan(await this.repository.createPlan(actor, input)); } catch (error) { this.translateUnique(error, 'PLAN_CODE_CONFLICT'); this.translate(error, 'PRODUCT_NOT_FOUND'); throw error; }
   }
 
+  /** Lưu thay đổi gói trong phạm vi được phép. */
   async updatePlan(actor: AuthPrincipal, id: string, dto: UpdatePlanDto) {
     const current = await this.repository.findPlan(actor, id);
     if (!current) throw new NotFoundException({ code: 'PLAN_NOT_FOUND', message: 'Plan not found.' });
@@ -132,8 +145,11 @@ export class CatalogAdminService {
     try { return publicPlan(await this.repository.updatePlan(actor, id, input)); } catch (error) { this.translate(error, 'PLAN_NOT_FOUND'); throw error; }
   }
 
+  /** Chuyển gói sang trạng thái công bố. */
   async publishPlan(actor: AuthPrincipal, id: string) { try { return publicPlan(await this.repository.transitionPlan(actor, id, 'PUBLISHED')); } catch (error) { this.translate(error, 'PLAN_NOT_FOUND'); throw error; } }
+  /** Chuyển gói sang trạng thái lưu trữ. */
   async archivePlan(actor: AuthPrincipal, id: string) { try { return publicPlan(await this.repository.transitionPlan(actor, id, 'ARCHIVED')); } catch (error) { this.translate(error, 'PLAN_NOT_FOUND'); throw error; } }
+  /** Xóa gói theo quyền và các ràng buộc dữ liệu liên quan. */
   async deletePlan(actor: AuthPrincipal, id: string) { try { await this.repository.deletePlan(actor, id); return { deleted: true }; } catch (error) { this.translate(error, 'PLAN_NOT_FOUND'); throw error; } }
 
   private translateUnique(error: unknown, code: string): void { if ((error as { code?: string }).code === '23505') throw new ConflictException({ code, message: 'A resource with the same code already exists.' }); }

@@ -1,3 +1,7 @@
+/**
+ * Màn hình danh sách bản quyền của khách hàng trong tầng presentation.
+ * Hỗ trợ tìm kiếm cục bộ, lọc theo trạng thái/sắp hết hạn, làm mới khi focus và tự mở bản quyền đích từ điều hướng ngoài.
+ */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   FlatList,
@@ -50,6 +54,10 @@ export interface LicensesScreenProps {
   readonly onBrowseCatalog?: () => void;
 }
 
+/**
+ * Hiển thị toàn bộ bản quyền đã sở hữu với thanh tìm kiếm, bộ lọc trạng thái và kéo để làm mới.
+ * Tự động làm mới danh sách khi màn hình focus và tự điều hướng tới chi tiết nếu có `targetLicenseId` hợp lệ.
+ */
 export function LicensesScreen({
   initialFilter = 'all',
   targetLicenseId,
@@ -67,6 +75,7 @@ export function LicensesScreen({
   const [query, setQuery] = useState('');
   const [filterSheetOpen, setFilterSheetOpen] = useState(false);
 
+  // Đồng bộ lại bộ lọc khi người dùng được điều hướng tới tab Bản quyền với initialFilter mới (ví dụ từ thẻ Trang chủ).
   useEffect(() => {
     if (prevInitialFilterRef.current !== initialFilter) {
       prevInitialFilterRef.current = initialFilter;
@@ -81,6 +90,7 @@ export function LicensesScreen({
 
   const hasActiveFilter = Boolean(query.trim() || filter !== 'all');
 
+  // Chỉ tự động mở chi tiết một lần cho mỗi targetLicenseId để tránh đẩy lặp màn hình khi người dùng quay lại.
   useEffect(() => {
     if (!targetLicenseId || loading || error) return;
     if (handledTargetRef.current === targetLicenseId) return;

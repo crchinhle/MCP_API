@@ -1,3 +1,7 @@
+/**
+ * Màn hình giỏ hàng trong tầng presentation: hiển thị các cấu hình gói đã lưu cục bộ
+ * theo tài khoản, đối chiếu giá/khả dụng với danh mục mới nhất và dẫn sang thanh toán từng gói.
+ */
 import { memo, useCallback, useMemo, useState } from 'react';
 import { FlatList, RefreshControl, StyleSheet, View } from 'react-native';
 
@@ -34,6 +38,10 @@ interface CartItemCardProps {
   readonly onRemoveDraft: (draftId: string) => Promise<void>;
 }
 
+/**
+ * Hiển thị thẻ một gói đã lưu trong giỏ, cảnh báo khi gói thay đổi giá hoặc ngừng khả dụng
+ * và cung cấp thao tác thanh toán, tiếp tục đơn đã tạo, chỉnh sửa hoặc xóa.
+ */
 const CartItemCard = memo(function CartItemCard({
   item,
   livePlan,
@@ -43,6 +51,7 @@ const CartItemCard = memo(function CartItemCard({
   onResumeOrder,
   onRemoveDraft,
 }: CartItemCardProps) {
+  // Chỉ đánh dấu không khả dụng khi danh mục đã tải xong thành công để tránh báo sai lúc đang tải/lỗi mạng.
   const unavailable = catalogReady && !livePlan;
   const isCustomized = Boolean(
     livePlan &&
@@ -133,6 +142,10 @@ export interface CartScreenProps {
   readonly onResumeOrder: (orderId: string) => void;
 }
 
+/**
+ * Quản lý danh sách lựa chọn lưu tạm trên thiết bị từ `useCart`, đồng bộ đối chiếu
+ * với danh mục sản phẩm hiện hành và hỗ trợ xác nhận xóa toàn bộ giỏ hàng.
+ */
 export function CartScreen({
   onOpenNotifications,
   onBrowseCatalog,
@@ -144,6 +157,7 @@ export function CartScreen({
   const catalog = useCatalogProducts();
   const [confirmClear, setConfirmClear] = useState(false);
 
+  // Lập chỉ mục gói hiện hành theo planId để đối chiếu giá và cấu hình gốc trong O(1).
   const planLookup = useMemo(() => {
     const map = new Map<
       string,

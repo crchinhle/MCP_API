@@ -1,3 +1,4 @@
+// Hook chặn rời màn hình khi người dùng còn thay đổi chưa lưu, phối hợp React Navigation và nút Back vật lý Android ở tầng application.
 import {
   useIsFocused,
   useNavigation,
@@ -41,9 +42,11 @@ export function useUnsavedChangesGuard({
   requestDiscardRef.current = onRequestDiscard;
   blurResetRef.current = onBlurReset;
 
+  // Chỉ chặn điều hướng khi có thay đổi chưa lưu, màn hình đang focus và người dùng chưa xác nhận hủy bỏ.
   const shouldPrevent = Boolean(enabled && effectiveFocused && !discarding);
 
   usePreventRemove(shouldPrevent, ({ data }) => {
+    // Lưu lại hành động điều hướng bị chặn để thực thi tiếp nếu người dùng chọn rời đi.
     pendingActionRef.current = data.action;
     requestDiscardRef.current();
   });
@@ -68,6 +71,7 @@ export function useUnsavedChangesGuard({
   }, [onBack, shouldPrevent]);
 
   useEffect(() => {
+    // Sau khi `discarding` bật (usePreventRemove đã gỡ chặn), phát lại action điều hướng đã lưu hoặc gọi onBack.
     if (!discarding) return;
     const pendingAction = pendingActionRef.current;
     pendingActionRef.current = null;

@@ -1,3 +1,4 @@
+// Lắp ghép processor và bộ lập lịch xử lý công việc blockchain.
 import { BullModule } from '@nestjs/bullmq';
 import { Module } from '@nestjs/common';
 
@@ -12,6 +13,7 @@ import {
 } from './worker/chain-command.processor.js';
 import { ChainCommandScheduler } from './worker/chain-command.scheduler.js';
 
+/** Đăng ký các queue và tiến trình gửi lệnh, đối soát trên worker. */
 @Module({
   imports: [
     BlockchainModule,

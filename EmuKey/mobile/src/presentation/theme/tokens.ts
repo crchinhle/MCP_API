@@ -1,3 +1,7 @@
+/**
+ * Tầng presentation/theme: tập hợp design tokens dùng chung cho toàn bộ giao diện mobile EmuKey.
+ * Định nghĩa bảng màu, semantic tones, font family, hệ thống typography, khoảng cách, bo góc và kích thước chuẩn.
+ */
 export const colors = {
   canvas: '#F9FAFB',
   surface: '#FFFFFF',
@@ -46,6 +50,7 @@ export const colors = {
 
 export type SemanticTone = 'neutral' | 'info' | 'success' | 'warning' | 'error';
 
+/** Bộ 3 màu nền/viền/chữ tương ứng với từng trạng thái ngữ nghĩa (badge, banner, thông báo). */
 export const toneColors: Record<
   SemanticTone,
   { background: string; border: string; text: string }
@@ -77,6 +82,7 @@ export const toneColors: Record<
   },
 };
 
+/** Tên font đã đăng ký qua `useFonts` ở `EmuKeyMobileApp` (Inter cho nội dung, Bricolage cho tiêu đề, IBM Plex Mono cho mã). */
 export const fontFamilies = {
   regular: 'Inter_400Regular',
   medium: 'Inter_500Medium',
@@ -88,6 +94,7 @@ export const fontFamilies = {
   mono: 'IBMPlexMono_400Regular',
 } as const;
 
+/** Các preset kiểu chữ chuẩn hóa kích thước, lineHeight và letterSpacing trên toàn app. */
 export const typography = {
   brandWordmark: {
     fontFamily: fontFamilies.brand,
@@ -164,6 +171,7 @@ export const typography = {
 
 export type TextVariant = keyof typeof typography;
 
+/** Thang khoảng cách chuẩn (bội số 4px) dùng cho padding, margin và gap. */
 export const spacing = {
   xxs: 4,
   xs: 8,
@@ -175,6 +183,7 @@ export const spacing = {
   xxxl: 40,
 } as const;
 
+/** Bán kính bo góc chuẩn theo từng loại thành phần UI. */
 export const radius = {
   sm: 6,
   control: 10,
@@ -183,6 +192,7 @@ export const radius = {
   pill: 9999,
 } as const;
 
+/** Kích thước tối thiểu cho vùng chạm (48dp accessibility), chiều cao nút, tab bar và icon. */
 export const sizes = {
   minHitTarget: 48,
   controlHeight: 48,

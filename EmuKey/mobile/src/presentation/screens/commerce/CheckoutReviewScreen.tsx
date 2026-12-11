@@ -1,3 +1,7 @@
+/**
+ * Màn hình xem lại cấu hình mua, áp dụng mã khuyến mãi và tạo đơn hàng trong tầng presentation.
+ * Bao gồm cả `CheckoutScreen` để giữ tương thích với route checkout cũ và bộ test hiện có.
+ */
 import { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
@@ -37,6 +41,10 @@ export interface CheckoutReviewScreenProps {
   readonly onOpenPayment: (orderId: string) => void;
 }
 
+/**
+ * Hiển thị thông tin tóm tắt gói đã chọn, cho phép áp mã giảm giá và xác nhận tạo đơn hàng.
+ * Tự động khôi phục phiên tạo đơn dang dở, đối chiếu giá snapshot từ server rồi điều hướng sang điều khoản hoặc thanh toán.
+ */
 export function CheckoutReviewScreen({
   draftId,
   orderId,
@@ -65,6 +73,7 @@ export function CheckoutReviewScreen({
   );
   const [priceAckRequired, setPriceAckRequired] = useState(false);
 
+  // Tự động kiểm tra intent tạo đơn còn dang dở khi chưa có orderId để tránh tạo trùng đơn hàng.
   useEffect(() => {
     if (!orderId && planId) {
       void recoverPendingIntent(planId, draftId, customized ? deviceQuantity : undefined, customized ? durationMonths : undefined);
@@ -80,6 +89,7 @@ export function CheckoutReviewScreen({
     if (priceChanged) setPriceAckRequired(true);
   }, [priceChanged]);
 
+  // Xác nhận tạo đơn mới (hoặc tiếp tục đơn đã có), gắn orderId vào draft giỏ hàng và rẽ nhánh theo trạng thái đơn.
   const confirmConfiguration = async () => {
     if (order) {
       if (order.orderStatus === 'WAITING_SERVICE_TERMS_ACCEPTANCE') {
@@ -132,6 +142,7 @@ export function CheckoutReviewScreen({
       typeof priceVnd === 'number' &&
       snapshot.basePriceVnd !== priceVnd,
   );
+  // Phân biệt giá thay đổi do cấu hình tùy chỉnh (số thiết bị/thời hạn) với trường hợp giá gói cơ bản đổi trên server.
   const isConfigCalculated = Boolean(
     order && priceChanged && customized && !basePriceChanged,
   );

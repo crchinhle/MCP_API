@@ -1,3 +1,4 @@
+// Kiểm tra cơ sở dữ liệu hiện tại theo schema nền kỳ vọng.
 import {
   databaseCliLogger,
   withDatabase,

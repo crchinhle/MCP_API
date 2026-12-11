@@ -1,3 +1,7 @@
+/**
+ * Form kích hoạt tài khoản nhà cung cấp từ liên kết lời mời trong tầng presentation.
+ * Xác thực token lời mời, thu thập thông tin hồ sơ/mật khẩu và hoàn tất tạo tài khoản.
+ */
 import { BankOutlined, LockOutlined, MailOutlined, UserOutlined } from '@ant-design/icons';
 import { Alert, Button, Form, Input } from 'antd';
 import { useRef, useState } from 'react';
@@ -10,12 +14,19 @@ import { passwordComplexityRule } from './AuthForms';
 
 type RecipientProfile = Pick<AcceptProviderInvitationDto, 'displayName' | 'organizationName' | 'password'>;
 
+/**
+ * Form chấp nhận lời mời trở thành nhà cung cấp.
+ * Gọi API kiểm tra token lời mời, gửi thông tin kích hoạt và gọi `onActivated`/`onLogin` khi hoàn tất.
+ */
 export function AcceptProviderInvitationForm({ token, onLogin, onActivated }: { readonly token: string; readonly onLogin: () => Promise<void>; readonly onActivated: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [completedToken, setCompletedToken] = useState<string>();
+  // Dùng ref khóa submit đồng bộ để chặn double-click trước khi state loading kịp re-render.
   const submitting = useRef(false);
+  // Kiểm tra nhanh định dạng token base64url 43 ký tự (256-bit) để tránh gọi API inspect với chuỗi sai.
   const validFormat = /^[A-Za-z0-9_-]{43}$/.test(token);
+  // Tắt query inspect sau khi token này đã kích hoạt xong để không báo lỗi token đã sử dụng.
   const invitation = useQuery({
     queryKey: ['identity', 'provider-invitation-preview', token],
     enabled: validFormat && completedToken !== token,

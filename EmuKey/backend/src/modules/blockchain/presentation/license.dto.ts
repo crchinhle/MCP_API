@@ -1,25 +1,31 @@
+// Khai báo hợp đồng HTTP của projection license, giao khóa và lịch sử xác minh.
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { IsInt, IsUUID, Min } from 'class-validator';
 
+/** Nhận định danh lần giao để có thể retry cùng một yêu cầu. */
 export class RetrieveActivationKeyDto {
   @ApiProperty({ format: 'uuid' }) @IsUUID() deliveryId!: string;
 }
+/** Nhận dữ liệu xác nhận cho lần nhận khóa đã được cấp. */
 export class AcknowledgeActivationKeyDto extends RetrieveActivationKeyDto {
   @ApiProperty({ minimum: 1 }) @IsInt() @Min(1) keyVersion!: number;
 }
 
+/** Biểu diễn thông tin gói gắn với projection license. */
 export class LicensePlanDto {
   @ApiProperty() commitment!: string;
   @ApiProperty() name!: string;
   @ApiProperty() version!: number;
 }
 
+/** Biểu diễn thông tin nhà cung cấp đi kèm license. */
 export class LicenseProviderDto {
   @ApiProperty() displayName!: string;
   @ApiPropertyOptional({ nullable: true, type: String }) organizationName!:
     string | null;
 }
 
+/** Mô tả trạng thái license và dữ liệu dùng để hiển thị chi tiết. */
 export class LicenseProjectionDto {
   @ApiPropertyOptional() customerName?: string;
   @ApiPropertyOptional() customerId?: string;
@@ -63,6 +69,7 @@ export class LicenseProjectionDto {
   @ApiProperty() updatedAt!: string;
 }
 
+/** Trả khóa cùng phiên bản và thời hạn được thử nhận lại. */
 export class ActivationKeyDto {
   @ApiProperty({ format: 'uuid' }) deliveryId!: string;
   @ApiProperty({ format: 'date-time' }) retryUntil!: string;
@@ -70,6 +77,7 @@ export class ActivationKeyDto {
   @ApiProperty() keyVersion!: number;
 }
 
+/** Biểu diễn thiết bị đã liên kết và trạng thái hiện tại. */
 export class LicenseDeviceDto {
   @ApiPropertyOptional({ nullable: true, type: String }) displayName?: string | null;
   @ApiPropertyOptional() platform?: string;
@@ -81,6 +89,7 @@ export class LicenseDeviceDto {
   @ApiPropertyOptional({ type: String, format: 'date-time', nullable: true }) revokedAt!: string | null;
 }
 
+/** Mô tả phần dữ liệu thay đổi được công khai trong lịch sử license. */
 export class PublicLicenseHistoryChangeDto {
   @ApiProperty() field!: string;
   @ApiProperty() label!: string;
@@ -90,6 +99,7 @@ export class PublicLicenseHistoryChangeDto {
     string | null;
 }
 
+/** Biểu diễn event công khai cùng bằng chứng và trạng thái finality. */
 export class PublicLicenseHistoryEventDto {
   @ApiProperty() id!: string;
   @ApiProperty({
@@ -144,6 +154,7 @@ export class PublicLicenseHistoryEventDto {
   changes?: PublicLicenseHistoryChangeDto[];
 }
 
+/** Gom trạng thái license và lịch sử để hiển thị kết quả xác minh. */
 export class PublicLicenseVerificationDto {
   @ApiPropertyOptional({ enum: ['LEGACY_DEVICE', 'PROVIDER_HANDOFF'] }) fulfillmentMode?: string;
   @ApiPropertyOptional() providerDeliveryStatus?: string;

@@ -1,3 +1,7 @@
+/**
+ * Tầng presentation: khu vực lịch sử giao dịch thanh toán (dùng chung cho người mua và quản trị hệ thống),
+ * hỗ trợ lọc theo từ khóa/phân loại/khoảng thời gian, phân trang phía client và xem chi tiết bằng Drawer.
+ */
 import { Button, DatePicker, Drawer, Input, Pagination, Select, Table } from 'antd';
 import { useLayoutEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
@@ -29,6 +33,7 @@ import {
 
 const mobileQuery = '(max-width: 767px)';
 
+/** Định dạng thời gian giao dịch sang định dạng Việt Nam; fallback về `'Chưa xác định'` nếu chuỗi ngày không hợp lệ. */
 function formatPaymentTime(value: string) {
   return Number.isFinite(Date.parse(value))
     ? new Date(value).toLocaleString('vi-VN')
@@ -54,6 +59,10 @@ export interface PaymentHistorySectionProps {
   readonly filterLabels?: PaymentHistoryFilterLabels | undefined;
 }
 
+/**
+ * Hiển thị danh sách lịch sử thanh toán dạng bảng (desktop) hoặc thẻ (mobile) và Drawer chi tiết giao dịch.
+ * Đồng bộ tham số `classification` và `transactionId` với URL `searchParams`.
+ */
 export function PaymentHistorySection({
   emptyDescription,
   introCopy,
@@ -66,6 +75,7 @@ export function PaymentHistorySection({
   const [query, setQuery] = useState('');
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedClassification = searchParams.get('classification') ?? '';
+  // Chỉ chấp nhận giá trị phân loại hợp lệ từ URL ('exceptions' hoặc key đã khai báo), tránh bộ lọc không tồn tại.
   const classification =
     requestedClassification === 'exceptions' ||
     Object.hasOwn(paymentClassificationLabels, requestedClassification)
@@ -112,6 +122,7 @@ export function PaymentHistorySection({
   const currentPage = Math.min(page, Math.max(1, Math.ceil(visiblePayments.length / 10)));
   const pagePayments = visiblePayments.slice((currentPage - 1) * 10, currentPage * 10);
 
+  // Trong chế độ hệ thống, nếu transactionId thuộc hàng đợi rà soát thì nhường cho PaymentReviewPanel mở Drawer để tránh mở trùng 2 Drawer.
   const ownedByReview = Boolean(
     isSystem &&
       requestedTransactionId &&

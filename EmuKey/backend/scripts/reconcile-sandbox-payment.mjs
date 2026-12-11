@@ -1,3 +1,4 @@
+// Đối soát thanh toán trong môi trường SePay sandbox.
 import 'reflect-metadata';
 import { parseArgs } from 'node:util';
 import { Pool } from 'pg';
@@ -16,6 +17,7 @@ const { values } = parseArgs({ options: {
   'confirm-sandbox': { type: 'boolean' }, apply: { type: 'boolean' },
 } });
 const config = validateEnvironment(process.env);
+// Chặn chế độ thời gian giả lập khi cấu hình không phải SePay sandbox ngoài production.
 if (config.NODE_ENV === 'production' || config.PAYMENT_ADAPTER !== 'sepay' ||
     config.SEPAY_ENV !== 'sandbox' || !config.SEPAY_SANDBOX_RECEIPT_TIMING) {
   throw new Error('This command requires explicitly enabled, non-production SePay sandbox receipt timing.');

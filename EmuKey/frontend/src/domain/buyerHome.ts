@@ -1,3 +1,7 @@
+/**
+ * Tầng domain (buyerHome): các hàm thuần tính toán chỉ số tổng quan trang chủ khách hàng
+ * (bản quyền đang hoạt động, thiết bị đang dùng, bản quyền sắp hết hạn trong 30 ngày).
+ */
 import type { LicenseProjectionDto, OrderDto } from '../infrastructure/api/generated';
 
 export interface BuyerHomeMetrics {
@@ -7,6 +11,10 @@ export interface BuyerHomeMetrics {
   readonly recentOrders: number;
 }
 
+/**
+ * Xác định bản quyền còn hiệu lực thực sự tại thời điểm `now`: trạng thái `ACTIVE`, chưa quá `expiresAt`,
+ * không bị reorg/stale trên blockchain và không ở trạng thái bàn giao nhà cung cấp thất bại (`FAILED`).
+ */
 export function isLicenseActive(
   license: Pick<LicenseProjectionDto, 'expiresAt'> &
     Partial<Pick<LicenseProjectionDto, 'status' | 'fulfillmentMode' | 'providerDeliveryStatus' | 'activationKeyTrustStatus' | 'finality'>>,
@@ -22,6 +30,10 @@ export function isLicenseActive(
   return true;
 }
 
+/**
+ * Tổng hợp bộ chỉ số cho màn hình tổng quan khách hàng; trả `activeDevices = null` khi có bản quyền
+ * `PROVIDER_HANDOFF` hoặc số đếm thiết bị chưa xác định để tránh hiển thị tổng sai lệch.
+ */
 export function selectBuyerHomeMetrics(
   orders: readonly Pick<OrderDto, 'id'>[],
   licenses: readonly (Pick<LicenseProjectionDto, 'expiresAt' | 'activeDeviceCount'> &
@@ -49,6 +61,7 @@ export function selectBuyerHomeMetrics(
   };
 }
 
+/** Lọc các bản quyền đang hoạt động sẽ hết hạn trong vòng 30 ngày tới và sắp xếp tăng dần theo `expiresAt`. */
 export function selectExpiringLicenses<
   T extends Pick<LicenseProjectionDto, 'expiresAt'> &
     Partial<Pick<LicenseProjectionDto, 'status' | 'fulfillmentMode' | 'providerDeliveryStatus' | 'activationKeyTrustStatus' | 'finality'>>,

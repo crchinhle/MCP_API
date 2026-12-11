@@ -1,3 +1,7 @@
+/**
+ * Màn hình thanh toán mua bản quyền của khách hàng (tầng presentation).
+ * Kết hợp tóm tắt gói giá và `PurchaseFlowModal` để tạo đơn và hoàn tất thanh toán qua SePay.
+ */
 import {
   CheckCircleOutlined,
   CreditCardOutlined,
@@ -23,6 +27,11 @@ import {
   Section,
 } from '../components/WorkspacePrimitives';
 
+/**
+ * Điều phối quy trình checkout: khôi phục ý định mua (`checkoutIntent`) hoặc đơn hàng đang dở dang,
+ * tải thông tin sản phẩm và mở `PurchaseFlowModal` thực hiện chọn gói, chấp thuận điều khoản và thanh toán SePay.
+ * Tác dụng phụ: cập nhật URL query params (`orderId`, `planId`) sau khi đơn hàng được tạo để hỗ trợ tải lại trang.
+ */
 export function BuyerCheckoutScreen() {
   const [searchParams, setSearchParams] = useSearchParams();
   const { user } = useAuth();
@@ -102,11 +111,14 @@ export function BuyerCheckoutScreen() {
     );
   }
 
+  // Chỉ tái sử dụng đơn hàng đang chờ từ `checkoutIntent` khi khớp đúng sản phẩm và gói (tránh nhầm sang đơn của gói khác).
   const matchingIntent =
     intent?.productSlug === productSlug && (!requestedPlanId || intent.planId === requestedPlanId)
       ? intent
       : undefined;
+  // Ưu tiên `orderId` trên URL, fallback về đơn chưa hoàn tất trong `checkoutIntent` để tiếp tục thanh toán SePay thay vì tạo đơn trùng.
   const resumableOrderId = requestedOrderId ?? matchingIntent?.orderId;
+  // Chỉ tự chọn gói mặc định khi có param, đang tiếp tục đơn cũ, hoặc sản phẩm chỉ có duy nhất 1 gói.
   const planId =
     requestedPlanId ??
     (resumableOrderId ? matchingIntent?.planId : undefined) ??
@@ -216,9 +228,11 @@ export function BuyerCheckoutScreen() {
         ) : null}
       </div>
 
+      {/* Modal đảm nhận các bước chọn gói, xác nhận điều khoản, khởi tạo thanh toán SePay và theo dõi trạng thái đơn. */}
       <PurchaseFlowModal
         {...(planId ? { initialPlanId: planId } : {})}
         onClose={() => setOpen(false)}
+        // Ghi `orderId` và `planId` lên URL bằng `replace: true` để người dùng refresh vẫn quay lại đúng phiên thanh toán SePay.
         onOrderPrepared={(order) =>
           setSearchParams(
             { product: productSlug, planId: order.planId, orderId: order.id },

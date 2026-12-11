@@ -1,3 +1,7 @@
+/**
+ * Tầng application (module statistics): các helper tính toán khoảng ngày theo múi giờ Việt Nam
+ * (`Asia/Ho_Chi_Minh`) và React Query hook lấy báo cáo thống kê cho nhà cung cấp và quản trị viên.
+ */
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 
 import { requestJson } from '../auth/authContext';
@@ -90,6 +94,7 @@ const vnDatePartsFormatter = new Intl.DateTimeFormat('en-US', {
   day: '2-digit',
 });
 
+/** Trả về ngày hôm nay dạng `YYYY-MM-DD` theo múi giờ Việt Nam (`Asia/Ho_Chi_Minh`) để khớp kỳ báo cáo backend. */
 export function getVietnamTodayIso(now: Date = new Date()): string {
   const parts = vnDatePartsFormatter.formatToParts(now);
   const year = parts.find((part) => part.type === 'year')?.value ?? '2026';
@@ -98,6 +103,7 @@ export function getVietnamTodayIso(now: Date = new Date()): string {
   return `${year}-${month}-${day}`;
 }
 
+/** Phân tích chuỗi `YYYY-MM-DD` sang timestamp UTC 00:00 nhằm tính số ngày chính xác không bị lệch múi giờ cục bộ. */
 function parseIsoDateUtc(isoDate: string): number {
   const [yearRaw, monthRaw, dayRaw] = isoDate.split('-');
   const year = Number(yearRaw);
@@ -109,6 +115,7 @@ function parseIsoDateUtc(isoDate: string): number {
   return Date.UTC(year, month - 1, day);
 }
 
+/** Cộng/trừ `deltaDays` ngày trên chuỗi ISO `YYYY-MM-DD` theo lịch UTC. */
 export function shiftIsoDate(isoDate: string, deltaDays: number): string {
   const baseMs = parseIsoDateUtc(isoDate);
   if (!Number.isFinite(baseMs)) return isoDate;
@@ -119,6 +126,7 @@ export function shiftIsoDate(isoDate: string, deltaDays: number): string {
   return `${year}-${month}-${day}`;
 }
 
+/** Tính số ngày (bao gồm cả hai đầu mút `from` và `to`) giữa hai chuỗi ngày ISO. */
 export function inclusiveDaysBetween(from: string, to: string): number {
   const startMs = parseIsoDateUtc(from);
   const endMs = parseIsoDateUtc(to);
@@ -126,6 +134,7 @@ export function inclusiveDaysBetween(from: string, to: string): number {
   return Math.round((endMs - startMs) / 86_400_000) + 1;
 }
 
+/** Sinh khoảng ngày `{ from, to }` tương ứng với preset (`7d`, `30d`, `90d`, `ytd`) tính đến hôm nay theo giờ Việt Nam. */
 export function rangeForPreset(
   preset: Exclude<StatisticsPreset, 'custom'>,
   now: Date = new Date(),
@@ -137,6 +146,7 @@ export function rangeForPreset(
   return { from: `${to.slice(0, 4)}-01-01`, to };
 }
 
+/** Kiểm tra tính hợp lệ của khoảng ngày báo cáo (tối thiểu 1 ngày, tối đa `MAX_STATISTICS_RANGE_DAYS`); trả `null` nếu hợp lệ. */
 export function validateDateRange(from: string, to: string): string | null {
   const days = inclusiveDaysBetween(from, to);
   if (!Number.isFinite(days) || days < 1) {
@@ -148,23 +158,30 @@ export function validateDateRange(from: string, to: string): string | null {
   return null;
 }
 
+/** Định dạng chuỗi `YYYY-MM-DD` sang dạng ngắn `DD/MM` cho trục biểu đồ. */
 export function formatIsoDateShort(isoDate: string): string {
   const parts = isoDate.split('-');
   if (parts.length !== 3) return isoDate;
   return `${parts[2]}/${parts[1]}`;
 }
 
+/** Định dạng chuỗi `YYYY-MM-DD` sang dạng đầy đủ `DD/MM/YYYY` cho tooltip và bảng chi tiết. */
 export function formatIsoDateFull(isoDate: string): string {
   const parts = isoDate.split('-');
   if (parts.length !== 3) return isoDate;
   return `${parts[2]}/${parts[1]}/${parts[0]}`;
 }
 
+/** Query key tách cache báo cáo thống kê theo vai trò (`provider`/`admin`) và cặp ngày `(from, to)`. */
 export const statisticsQueryKeys = {
   provider: (from: string, to: string) => ['statistics', 'provider', from, to] as const,
   admin: (from: string, to: string) => ['statistics', 'admin', from, to] as const,
 };
 
+/**
+ * Lấy dữ liệu thống kê doanh thu/đơn hàng của nhà cung cấp trong khoảng `[from, to]`;
+ * dùng `keepPreviousData` để giữ biểu đồ cũ mượt mà khi người dùng đổi bộ lọc ngày và cache 60 giây.
+ */
 export function useProviderStatistics(from: string, to: string, enabled = true) {
   return useQuery({
     enabled: enabled && Boolean(from) && Boolean(to),
@@ -178,6 +195,10 @@ export function useProviderStatistics(from: string, to: string, enabled = true) 
   });
 }
 
+/**
+ * Lấy dữ liệu thống kê toàn hệ thống cho quản trị viên trong khoảng `[from, to]`;
+ * dùng `keepPreviousData` tránh nhấp nháy UI khi đổi khoảng ngày và cache 60 giây.
+ */
 export function useAdminStatistics(from: string, to: string, enabled = true) {
   return useQuery({
     enabled: enabled && Boolean(from) && Boolean(to),

@@ -1,3 +1,7 @@
+/**
+ * Màn hình chi tiết sản phẩm trong tầng presentation: trình bày thông tin sản phẩm,
+ * mã khuyến mãi, danh sách gói bản quyền, quyền lợi đi kèm và tài liệu hướng dẫn liên quan.
+ */
 import * as Clipboard from 'expo-clipboard';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Image, StyleSheet, View } from 'react-native';
@@ -22,6 +26,7 @@ import { SurfaceCard } from '../../components/ui/SurfaceCard';
 import { formatDateVi, formatVnd, getInitials } from '../../formatters';
 import { colors, radius, sizes, spacing } from '../../theme/tokens';
 
+/** Định dạng mức giảm giá của khuyến mãi theo phần trăm (kèm trần tối đa) hoặc số tiền cố định. */
 function formatPromotionDiscount(promo: MobileProductPromotion): string {
   if (promo.discountType === 'PERCENT') {
     return promo.maxDiscountVnd
@@ -31,6 +36,7 @@ function formatPromotionDiscount(promo: MobileProductPromotion): string {
   return `Giảm ${formatVnd(promo.discountValue)}`;
 }
 
+/** Tổng hợp danh sách điều kiện áp dụng khuyến mãi (đơn tối thiểu, loại đơn, ngày hết hạn). */
 function formatPromotionConditions(promo: MobileProductPromotion): string[] {
   const conditions: string[] = [];
   if (promo.minOrderVnd > 0) {
@@ -57,6 +63,10 @@ export interface ProductDetailScreenProps {
   readonly onOpenHelpDocument: (documentId: string) => void;
 }
 
+/**
+ * Tải chi tiết sản phẩm, ưu đãi và tài liệu trợ giúp liên quan; quản lý việc chọn gói,
+ * sao chép mã khuyến mãi và điều hướng mua ngay, thêm vào giỏ hoặc so sánh gói.
+ */
 export function ProductDetailScreen({
   productId,
   bottomInset = true,
@@ -77,6 +87,7 @@ export function ProductDetailScreen({
   const promoGenRef = useRef(0);
 
   const loadPromotions = useCallback(async () => {
+    // Dùng bộ đếm thế hệ để bỏ qua phản hồi cũ nếu đổi sản phẩm hoặc màn hình đã unmount.
     const gen = ++promoGenRef.current;
     if (typeof getProductPromotions !== 'function') {
       setPromotions([]);
@@ -110,12 +121,14 @@ export function ProductDetailScreen({
 
   useEffect(() => {
     if (!product) return;
+    // Tự động chọn sẵn khi sản phẩm chỉ có duy nhất một gói để giảm thao tác cho người dùng.
     if (product.plans.length === 1 && !selectedPlanId && product.plans[0]) {
       setSelectedPlanId(product.plans[0].id);
     }
   }, [product, selectedPlanId]);
 
   const selectedPlan = product?.plans.find((p) => p.id === selectedPlanId) ?? null;
+  // Phát hiện trường hợp gói đang chọn bị gỡ bỏ sau khi người dùng kéo làm mới dữ liệu.
   const planMissingAfterRefresh = Boolean(
     selectedPlanId && product && !product.plans.some((p) => p.id === selectedPlanId),
   );

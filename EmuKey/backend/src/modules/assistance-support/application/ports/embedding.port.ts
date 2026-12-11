@@ -1,6 +1,8 @@
+// Định nghĩa hợp đồng embedding và kiểm tra vector từ adapter.
 export const EMBEDDING_PORT = Symbol('EMBEDDING_PORT');
 
 /** Metadata identifies an embedding space; query/document tasks must use the same space. */
+/** Định nghĩa hợp đồng embedding và kiểm tra vector từ adapter. */
 export interface EmbeddingPort {
   readonly model: string;
   readonly dimensions: number;
@@ -12,6 +14,7 @@ export interface EmbeddingPort {
 }
 
 /** pgvector cosine distance rejects zero vectors; never interpolate unchecked provider data. */
+/** Kiểm tra kích thước và tính hợp lệ của vector trả về. */
 export function validateEmbedding(
   values: number[],
   dimensions: number,

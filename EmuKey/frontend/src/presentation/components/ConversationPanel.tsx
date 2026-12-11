@@ -1,3 +1,8 @@
+/**
+ * Tầng presentation: Khung hội thoại dùng chung cho màn hình hỗ trợ khách hàng và console hỗ trợ.
+ * Quản lý lịch sử tin nhắn phân trang, lưu bản nháp vào `sessionStorage`, gửi tin nhắn idempotent
+ * theo `clientMessageId`, theo dõi trạng thái mạng online/offline và hỗ trợ trả lời nhanh.
+ */
 import { DownOutlined, MessageOutlined, SendOutlined } from '@ant-design/icons';
 import { Alert, Button, Dropdown, Input, type GetRef } from 'antd';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
@@ -30,6 +35,10 @@ interface ConversationPanelProps {
   readonly readOnlyReason?: string | undefined;
 }
 
+/**
+ * Hiển thị dòng thời gian hội thoại và khung soạn thảo tin nhắn (hỗ trợ cả gửi cho nhân viên và hỏi AI).
+ * Lưu nháp kèm `draftRequest` theo `draftKey` để tránh gửi trùng khi người dùng thử lại sau lỗi mạng.
+ */
 export function ConversationPanel({
   initialMessages,
   author,
@@ -70,8 +79,10 @@ export function ConversationPanel({
   const [online, setOnline] = useState(navigator.onLine);
   const firstMessageId = initialMessages[0]?.id;
   const lastMessageId = initialMessages.at(-1)?.id;
+  // Giới hạn độ dài tin nhắn chặt hơn (4000 ký tự) khi panel có chế độ hỏi AI.
   const maxLength = onAskAi ? 4000 : 8000;
 
+  // Theo dõi trạng thái kết nối mạng của trình duyệt để cảnh báo và khóa gửi tin khi ngoại tuyến.
   useEffect(() => {
     const update = () => setOnline(navigator.onLine);
     window.addEventListener('online', update);
@@ -82,6 +93,7 @@ export function ConversationPanel({
     };
   }, []);
 
+  // Bù `scrollTop` theo mức tăng `scrollHeight` khi prepend tin cũ để màn hình không bị nhảy lên đầu.
   useLayoutEffect(() => {
     const anchor = prependAnchor.current;
     if (!anchor || !area.current) return;
@@ -94,6 +106,7 @@ export function ConversationPanel({
     }
   }, [firstMessageId, initialMessages.length, loadingOlderMessages]);
 
+  // Nếu người dùng đang đứng gần đáy thì tự cuộn xuống tin mới; ngược lại hiện nút nhảy nhanh.
   useLayoutEffect(() => {
     if (!lastMessageId || lastMessageId === previousLast.current) return;
     if (area.current && atBottom.current) area.current.scrollTop = area.current.scrollHeight;
@@ -101,6 +114,7 @@ export function ConversationPanel({
     previousLast.current = lastMessageId;
   }, [lastMessageId]);
 
+  // Lưu mốc vị trí cuộn hiện tại trước khi tải thêm trang tin nhắn cũ hơn.
   const handleLoadOlder = () => {
     if (area.current) {
       prependAnchor.current = {
@@ -118,6 +132,7 @@ export function ConversationPanel({
     setNewMessages(false);
   };
 
+  // Cập nhật nội dung nháp và đồng bộ vào `sessionStorage` nếu có `draftKey`.
   const updateDraft = (value: string) => {
     setDraft(value);
     try {
@@ -130,6 +145,7 @@ export function ConversationPanel({
     }
   };
 
+  // Gửi tin nhắn hoặc câu hỏi AI; tái sử dụng cùng `clientMessageId` nếu nội dung và chế độ không đổi để đảm bảo idempotent khi retry.
   const sendMessage = async (askAi = false) => {
     const body = draft.trim();
     if (!body || lock.current || readOnly || !online || !(askAi ? onAskAi : onSubmit)) return;
@@ -203,6 +219,7 @@ export function ConversationPanel({
           ref={area}
           onScroll={() => {
             const element = area.current;
+            // Coi người dùng đang ở đáy danh sách nếu khoảng cách tới cuối nhỏ hơn 64px.
             if (element) {
               atBottom.current = element.scrollHeight - element.scrollTop - element.clientHeight < 64;
             }
