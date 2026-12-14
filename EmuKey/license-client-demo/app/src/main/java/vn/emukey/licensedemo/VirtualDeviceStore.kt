@@ -48,6 +48,9 @@ internal fun deriveInstallationSecret(baseSecret: String, deviceCode: String): S
     }.doFinal("device:$deviceCode".encodeToByteArray()).toHexString()
 }
 
+/** Bỏ các máy ảo có mã nằm trong tập đã chọn, giữ nguyên thứ tự các máy còn lại. */
+internal fun List<VirtualDevice>.withoutCodes(codes: Set<String>): List<VirtualDevice> = filterNot { it.code in codes }
+
 /** Mã hóa và giải mã danh sách thiết bị ảo cùng trạng thái đã lưu. */
 internal class VirtualDeviceStore(
     private val read: () -> String?,

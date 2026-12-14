@@ -35,6 +35,18 @@ class VirtualDeviceStoreTest {
         assertEquals(labels, ActivationStatus.entries.associate { it.name to it.message })
     }
 
+    @Test fun `removing selected devices keeps the rest in order and persists`() {
+        val wrappingKey = SecretKeySpec(ByteArray(32) { 7 }, "AES")
+        var stored: String? = null
+        fun store() = VirtualDeviceStore({ stored }, { stored = it }, { wrappingKey })
+        val devices = listOf("a", "b", "c", "d").map { VirtualDevice("Máy $it", it, "app", "Demo", "plan", "Thử") }
+        val remaining = devices.withoutCodes(setOf("b", "d", "missing"))
+        assertEquals(listOf("a", "c"), remaining.map { it.code })
+        assertEquals(devices, devices.withoutCodes(emptySet()))
+        store().save(remaining)
+        assertEquals(remaining, store().load())
+    }
+
     @Test fun `device list round trips in encrypted storage with no license key field`() {
         val wrappingKey = SecretKeySpec(ByteArray(32) { 42 }, "AES")
         var stored: String? = null

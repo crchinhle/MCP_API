@@ -8,6 +8,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -16,11 +17,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.pullToRefresh
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -56,6 +62,8 @@ class MainActivity : ComponentActivity() {
     private var foreground by mutableStateOf(false)
     private var creating by mutableStateOf(false)
     private var selectedCode by mutableStateOf<String?>(null)
+    private var selectedCodes by mutableStateOf<Set<String>>(emptySet())
+    private var confirmDelete by mutableStateOf(false)
     private var licenseKey by mutableStateOf("")
     private var storeReadable = true
     private var storageError by mutableStateOf(false)
@@ -79,7 +87,10 @@ class MainActivity : ComponentActivity() {
             ) {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     val selected = devices.firstOrNull { it.code == selectedCode }
-                    BackHandler(enabled = creating || selected != null, onBack = ::showList)
+                    val selecting = !creating && selected == null && selectedCodes.isNotEmpty()
+                    BackHandler(enabled = creating || selected != null || selecting) {
+                        if (creating || selected != null) showList() else clearSelection()
+                    }
                     LaunchedEffect(selected?.code, foreground) {
                         if (selected == null || !foreground) return@LaunchedEffect
                         while (true) {
@@ -108,27 +119,71 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun DeviceList() {
         val refreshing = busyDevices.isNotEmpty()
+        val selecting = selectedCodes.isNotEmpty()
+        val haptic = LocalHapticFeedback.current
+        val pullState = rememberPullToRefreshState()
+        val cardShape = RoundedCornerShape(12.dp)
         Text("Máy ảo", style = MaterialTheme.typography.headlineSmall)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = {
-                creating = true
-                loadCatalog()
-            }, enabled = storeReadable) { Text("Tạo máy mới") }
-            OutlinedButton(onClick = ::refreshDevices, enabled = !refreshing) { Text("Làm mới") }
+        if (selecting) {
+            SelectionBar(
+                count = selectedCodes.size,
+                allSelected = devices.isNotEmpty() && selectedCodes.size == devices.size,
+                onSelectAll = { selectedCodes = devices.mapTo(LinkedHashSet()) { it.code } },
+                onDelete = { confirmDelete = true },
+                onCancel = ::clearSelection,
+            )
+        } else {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = {
+                    creating = true
+                    loadCatalog()
+                }, enabled = storeReadable) { Text("Tạo máy mới") }
+                OutlinedButton(onClick = ::refreshDevices, enabled = !refreshing) { Text("Làm mới") }
+            }
         }
-        PullToRefreshBox(isRefreshing = refreshing, onRefresh = ::refreshDevices, modifier = Modifier.fillMaxSize()) {
+        if (confirmDelete && selecting) {
+            DeleteDevicesDialog(
+                count = selectedCodes.size,
+                onConfirm = ::deleteSelectedDevices,
+                onDismiss = { confirmDelete = false },
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .pullToRefresh(
+                    isRefreshing = refreshing && !selecting,
+                    state = pullState,
+                    enabled = !selecting,
+                    onRefresh = ::refreshDevices,
+                ),
+        ) {
             LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (devices.isEmpty()) item { Text("Chưa có máy ảo.") }
                 items(devices, key = { it.code }) { device ->
                     val status = device.currentStatus()
                     val palette = status.tone().colors()
                     val summaryLine = device.summaryLine(status)
+                    val isSelected = device.code in selectedCodes
                     Card(
-                        onClick = { showDevice(device.code) },
-                        modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = CardDefaults.cardColors(containerColor = Color.White),
-                        border = BorderStroke(1.dp, CardBorderColor),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .clip(cardShape)
+                            .combinedClickable(
+                                onClick = {
+                                    if (selecting) toggleSelection(device.code) else showDevice(device.code)
+                                },
+                                onLongClick = {
+                                    if (!selecting) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    toggleSelection(device.code)
+                                },
+                            ),
+                        shape = cardShape,
+                        colors = CardDefaults.cardColors(
+                            containerColor = if (isSelected) Color(0xFFF0FDFA) else Color.White,
+                        ),
+                        border = BorderStroke(if (isSelected) 2.dp else 1.dp, if (isSelected) AppTeal else CardBorderColor),
                     ) {
                         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
                             Box(
@@ -137,6 +192,15 @@ class MainActivity : ComponentActivity() {
                                     .fillMaxHeight()
                                     .background(palette.text),
                             )
+                            if (selecting) {
+                                Box(
+                                    modifier = Modifier
+                                        .padding(start = 12.dp)
+                                        .align(Alignment.CenterVertically),
+                                ) {
+                                    Checkbox(checked = isSelected, onCheckedChange = null)
+                                }
+                            }
                             Column(
                                 modifier = Modifier
                                     .weight(1f)
@@ -185,7 +249,70 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+            if (!selecting) {
+                PullToRefreshDefaults.Indicator(
+                    state = pullState,
+                    isRefreshing = refreshing,
+                    modifier = Modifier.align(Alignment.TopCenter),
+                )
+            }
         }
+    }
+
+    /** Hiển thị thanh thao tác khi người dùng chọn nhiều máy ảo. */
+    @Composable
+    private fun SelectionBar(
+        count: Int,
+        allSelected: Boolean,
+        onSelectAll: () -> Unit,
+        onDelete: () -> Unit,
+        onCancel: () -> Unit,
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Đã chọn $count máy", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(onClick = onSelectAll, enabled = !allSelected) { Text("Chọn tất cả") }
+                Button(
+                    onClick = onDelete,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+                ) { Text("Xóa") }
+                OutlinedButton(onClick = onCancel) { Text("Hủy") }
+            }
+        }
+    }
+
+    /** Hộp thoại xác nhận xóa cục bộ các máy ảo đã chọn. */
+    @Composable
+    private fun DeleteDevicesDialog(
+        count: Int,
+        onConfirm: () -> Unit,
+        onDismiss: () -> Unit,
+    ) {
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            title = { Text("Xóa $count máy ảo?") },
+            text = {
+                Text(
+                    "Máy sẽ bị xóa khỏi ứng dụng này. Chỗ máy trên bản quyền vẫn được giữ; " +
+                        "gỡ máy trên web hoặc ứng dụng quản lý nếu muốn giải phóng.",
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = onConfirm,
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                ) { Text("Xóa") }
+            },
+            dismissButton = {
+                TextButton(onClick = onDismiss) { Text("Hủy") }
+            },
+        )
     }
 
     /** Thu thập thông tin sản phẩm và gói khi thêm thiết bị ảo. */
@@ -393,10 +520,46 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Đảo trạng thái chọn của một máy ảo và tự thoát khi không còn mục nào. */
+    private fun toggleSelection(code: String) {
+        selectedCodes = if (code in selectedCodes) selectedCodes - code else selectedCodes + code
+        if (selectedCodes.isEmpty()) confirmDelete = false
+    }
+
+    /** Hủy chế độ chọn nhiều và đóng hộp thoại xóa nếu đang mở. */
+    private fun clearSelection() {
+        selectedCodes = emptySet()
+        confirmDelete = false
+    }
+
+    /** Loại bỏ các mã đã chọn không còn tồn tại trong danh sách máy hiện tại. */
+    private fun pruneSelection(current: List<VirtualDevice>) {
+        if (selectedCodes.isEmpty()) return
+        val valid = current.mapTo(HashSet()) { it.code }
+        val pruned = selectedCodes.filterTo(LinkedHashSet()) { it in valid }
+        if (pruned.size != selectedCodes.size) selectedCodes = pruned
+        if (selectedCodes.isEmpty()) confirmDelete = false
+    }
+
+    /** Xóa cục bộ các máy ảo đang chọn và dọn trạng thái bận tương ứng. */
+    private fun deleteSelectedDevices() {
+        val toDelete = selectedCodes
+        confirmDelete = false
+        if (toDelete.isEmpty()) return
+        if (saveDevices(devices.withoutCodes(toDelete))) {
+            toDelete.forEach { busyDevices.remove(it) }
+            clearSelection()
+        }
+    }
+
     /** Lưu danh sách thiết bị và phản ánh kết quả lưu cho caller. */
     private fun saveDevices(next: List<VirtualDevice>): Boolean =
         runCatching { store.save(next) }
-            .onSuccess { devices = next; storageError = false }
+            .onSuccess {
+                devices = next
+                storageError = false
+                pruneSelection(next)
+            }
             .onFailure { storageError = true }
             .isSuccess
 
