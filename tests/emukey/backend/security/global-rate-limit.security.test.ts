@@ -1,9 +1,16 @@
 import type { INestApplication } from '@nestjs/common';
 import { Redis } from 'ioredis';
+import { SignJWT } from 'jose';
 import type { Server } from 'node:http';
 import request from 'supertest';
 
 import { IdentityService } from '../../../../EmuKey/backend/src/modules/identity-access/identity.service.js';
+
+const signToken = (sub: string) => new SignJWT({ sessionVersion: 1 })
+  .setProtectedHeader({ alg: 'HS256' })
+  .setSubject(sub)
+  .setExpirationTime('5m')
+  .sign(new TextEncoder().encode('test-jwt-secret-32-characters-minimum'));
 
 describe('global API rate limits', () => {
   let app: INestApplication | undefined;
@@ -51,7 +58,7 @@ describe('global API rate limits', () => {
     vi.restoreAllMocks();
   });
 
-  it('limits authenticated requests by sub and blocks the fourth request by IP while exempting health', async () => {
+  it('limits signed tokens by sub without sharing the IP bucket, and everything else by IP while exempting health', async () => {
     const api = app!;
     const counts = new Map<string, number>();
     const evaluate = vi.spyOn(api.get(Redis), 'eval').mockImplementation(async (_script, _keys, keyArg) => {
@@ -61,9 +68,9 @@ describe('global API rate limits', () => {
       return [count, 23];
     });
     const identity = api.get(IdentityService);
-    const authenticate = vi.spyOn(identity, 'authenticate').mockImplementation(async (sub) => ({
-      sub, role: 'CUSTOMER', sessionVersion: 1,
-    }));
+    const authenticate = vi.spyOn(identity, 'authenticate').mockResolvedValue({
+      sub: 'customer', role: 'CUSTOMER', sessionVersion: 1,
+    });
     vi.spyOn(identity, 'profile').mockImplementation(async (id) => ({
       id,
       email: 'customer@example.test',
@@ -78,16 +85,21 @@ describe('global API rate limits', () => {
       address: null,
     }));
     const http = request(api.getHttpServer() as Server);
-    const profile = (sub: string, forwarded: string) => http.get('/api/v1/auth/profile')
-      .set('Authorization', `Bearer ${sub}`)
+    const profile = (token: string, forwarded: string) => http.get('/api/v1/auth/profile')
+      .set('Authorization', `Bearer ${token}`)
       .set('X-Forwarded-For', forwarded);
 
-    await profile('user-a', '198.51.100.1').expect(200);
-    await profile('user-b', '198.51.100.2').expect(200);
-    await profile('user-c', '198.51.100.3').expect(200);
-    const blocked = await profile('user-d', '198.51.100.4').expect(429).expect('Retry-After', '23');
+    // Signed-in users behind one proxy address must not exhaust each other's limit.
+    const tokens = await Promise.all([1, 2, 3, 4, 5].map((n) => signToken(`00000000-0000-4000-8000-00000000000${n}`)));
+    for (const token of tokens) await profile(token, '198.51.100.1').expect(200);
+    const blocked = await profile(tokens[0]!, '198.51.100.1').expect(429).expect('Retry-After', '23');
     expect(blocked.body.error).toMatchObject({ code: 'RATE_LIMITED', message: 'Too many requests.' });
-    expect(authenticate).toHaveBeenCalledTimes(3);
+    expect(authenticate).toHaveBeenCalledTimes(5);
+
+    // Forged tokens and spoofed forwarded addresses still share the IP bucket.
+    for (const n of [1, 2, 3]) await profile(`forged-${n}`, `198.51.100.${n}`).expect(200);
+    await profile('forged-4', '198.51.100.4').expect(429).expect('Retry-After', '23');
+    expect(authenticate).toHaveBeenCalledTimes(8);
 
     const evaluations = evaluate.mock.calls.length;
     await http.get('/api/v1/health/live').expect(200);
@@ -95,11 +107,5 @@ describe('global API rate limits', () => {
     await http.options('/api/v1/auth/profile')
       .set('Origin', 'http://localhost:5173').set('Access-Control-Request-Method', 'GET').expect(204);
     expect(evaluate).toHaveBeenCalledTimes(evaluations);
-
-    for (const key of counts.keys()) {
-      if (key.startsWith('rate:global:ip:')) counts.delete(key);
-    }
-    await profile('user-a', '198.51.100.1').expect(429).expect('Retry-After', '23');
-    expect(authenticate).toHaveBeenCalledTimes(4);
   });
 });

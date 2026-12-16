@@ -9,6 +9,7 @@ import type { NextFunction, Request, Response } from 'express';
 import { randomUUID } from 'node:crypto';
 
 import { AppModule } from '../../app.module.js';
+import { IdentityService } from '../../modules/identity-access/identity.service.js';
 import { ApiExceptionFilter } from '../../platform/http/api-exception.filter.js';
 import { GlobalRateLimit } from '../../platform/http/global-rate-limit.js';
 import { configureOpenApi } from '../../platform/http/openapi.js';
@@ -61,14 +62,15 @@ export async function createApiApplication(
     origin: config.getOrThrow<string[]>('CORS_ORIGINS'),
     exposedHeaders: ['X-Next-Cursor', 'Retry-After'],
   });
+  const identity = app.get(IdentityService);
   const rateLimit = new GlobalRateLimit(
     app.get(Redis),
     app.get(Reflector),
     config.getOrThrow<number>('GLOBAL_RATE_LIMIT_PER_IP_PER_MINUTE'),
     config.getOrThrow<number>('GLOBAL_RATE_LIMIT_PER_USER_PER_MINUTE'),
+    (token) => identity.verifyAccessToken(token),
   );
   app.useGlobalGuards(rateLimit);
-  app.useGlobalInterceptors(rateLimit);
   app.useGlobalPipes(
     new ValidationPipe({
       forbidNonWhitelisted: true,

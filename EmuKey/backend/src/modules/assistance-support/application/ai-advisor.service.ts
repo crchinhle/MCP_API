@@ -339,7 +339,7 @@ export class AiAdvisorService {
     if (intent === 'SUPPORT_REQUIRED')
       return respond(
         'SUPPORT_REQUIRED',
-        'Vấn đề này cần nhân viên kiểm tra. Bạn có thể chọn liên hệ nhân viên hỗ trợ bên dưới.',
+        'Vấn đề này cần nhân viên hỗ trợ kiểm tra trực tiếp.',
       );
     if (intent === 'OUT_OF_SCOPE')
       return respond(

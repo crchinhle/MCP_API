@@ -14,6 +14,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRe
 import { Link } from 'react-router-dom';
 import {
   mergeMessagePages,
+  useAppendConversationMessage,
   useAskAi,
   useAskPublicAi,
   useConversation,
@@ -215,6 +216,7 @@ function AssistantSession() {
   const create = useCreateConversation();
   const askCustomer = useAskAi();
   const askPublic = useAskPublicAi();
+  const append = useAppendConversationMessage();
   const support = useRequestSupport();
   const activeConversationId = open && customer ? conversationId : undefined;
   const conversation = useConversation(activeConversationId);
@@ -222,9 +224,13 @@ function AssistantSession() {
     activeConversationId,
     conversation.data?.status,
   );
+  const conversationStatus = conversation.data?.status;
+  const closed = conversationStatus === 'CLOSED';
   const handed =
     handedOff ||
-    Boolean(conversation.data && conversation.data.status !== 'AI_ACTIVE');
+    Boolean(conversationStatus && conversationStatus !== 'AI_ACTIVE');
+  // Chế độ nhắn trực tiếp với nhân viên hỗ trợ sau khi hội thoại đã chuyển và chưa đóng.
+  const staffChat = handed && !closed;
   const historyFailed = customer && (history.isError || conversation.isError);
   const restoring =
     customer &&
@@ -234,6 +240,15 @@ function AssistantSession() {
     () => mergeMessagePages(history.data?.pages),
     [history.data?.pages],
   );
+  // Bỏ hẳn tin cục bộ đã được server lưu; nếu không, khi tin đó trôi khỏi trang mới nhất nó sẽ hiện lại ở cuối.
+  useEffect(() => {
+    setLocalMessages((current) => {
+      const pending = current.filter(
+        (message) => !isPersisted(message, serverMessages),
+      );
+      return pending.length === current.length ? current : pending;
+    });
+  }, [serverMessages]);
   const messages = customer
     ? [
         ...serverMessages,
@@ -325,18 +340,20 @@ function AssistantSession() {
     setQuestion('');
     input.current?.focus();
   };
-  // Gửi câu hỏi tới AI (tạo hội thoại mới nếu là khách hàng chưa có conversationId); tái sử dụng `clientMessageId` khi retry để đảm bảo idempotent.
+  // Gửi câu hỏi tới AI hoặc tin nhắn trực tiếp cho nhân viên hỗ trợ; tái sử dụng `clientMessageId` khi retry để đảm bảo idempotent.
   const submit = async (retry?: FailedIntent) => {
     const text = (retry?.question ?? question).trim();
+    const sendingToStaff = customer && handed;
     if (
       !text ||
       text.length > 4000 ||
       lock.current ||
-      handed ||
+      closed ||
       blocked ||
       restoring ||
       historyFailed ||
-      auth?.loading
+      auth?.loading ||
+      (sendingToStaff && !conversationId)
     )
       return;
     lock.current = true;
@@ -364,7 +381,19 @@ function AssistantSession() {
         messages: appendUser(current.messages),
       }));
     try {
+      if (sendingToStaff) {
+        await append.mutateAsync({
+          conversationId: conversationId!,
+          clientMessageId: intent.id,
+          content: text,
+        });
+        if (!active.current) return;
+        setQuestion('');
+        setFailed(undefined);
+        return;
+      }
       let result;
+      let activeId = conversationId;
       if (customer) {
         const id =
           conversationId ??
@@ -375,6 +404,7 @@ function AssistantSession() {
             })
           ).id;
         if (!active.current) return;
+        activeId = id;
         setConversationId(id);
         store(conversationKey, id);
         result = await askCustomer.mutateAsync({
@@ -427,17 +457,45 @@ function AssistantSession() {
         setQuestion('');
         setFailed(undefined);
       }
+      // Tự chuyển sang nhân viên ngay khi AI xác định cần hỗ trợ trực tiếp cho khách đã đăng nhập.
+      if (customer && activeId && result.outcome === 'SUPPORT_REQUIRED') {
+        try {
+          await support.mutateAsync({
+            conversationId: activeId,
+            reason: 'Khách hàng cần nhân viên hỗ trợ trực tiếp.',
+          });
+          if (active.current) setHandedOff(true);
+        } catch {
+          if (active.current) {
+            setError('Chưa thể chuyển sang nhân viên hỗ trợ. Vui lòng thử lại.');
+          }
+        }
+      }
     } catch (cause) {
       if (!active.current) return;
       const status = Number((cause as ApiRequestError)?.status);
       const code = (cause as ApiRequestError)?.code;
       setFailed(intent);
       setBlocked(false);
-      if (code === 'AI_REQUEST_IN_PROGRESS') {
+      if (
+        !sendingToStaff &&
+        customer &&
+        status === 409 &&
+        code === 'CONVERSATION_STATE_INVALID'
+      ) {
+        // Hội thoại vừa được chuyển ở tab khác: đồng bộ lại trạng thái và giữ nội dung để gửi cho nhân viên.
+        setFailed(undefined);
+        setLocalMessages((current) =>
+          current.filter((message) => message.clientMessageId !== intent.id),
+        );
+        setQuestion(text);
+        setError('Hội thoại đã chuyển sang nhân viên. Vui lòng gửi lại.');
+        void conversation.refetch();
+      } else if (!sendingToStaff && code === 'AI_REQUEST_IN_PROGRESS') {
         setError(
           'Yêu cầu AI đang được xử lý. Vui lòng chờ một chút rồi thử gửi lại.',
         );
-      } else if (code === 'AI_SOURCES_CHANGED') {
+      } else if (!sendingToStaff && code === 'AI_SOURCES_CHANGED') {
         // This intent can no longer be replayed against its original sources.
         setFailed(undefined);
         setQuestion(text);
@@ -464,6 +522,9 @@ function AssistantSession() {
           'CONVERSATION_NOT_FOUND',
         ].includes(code ?? '')
       ) {
+        if (sendingToStaff && code === 'CONVERSATION_CLOSED') {
+          void conversation.refetch();
+        }
         setBlocked(true);
         setError(
           status === 401
@@ -472,7 +533,21 @@ function AssistantSession() {
               ? 'Bạn không có quyền truy cập hội thoại này.'
               : status === 404
                 ? 'Phiên hội thoại không còn khả dụng hoặc đã hết hạn. Hãy bắt đầu hội thoại mới.'
-                : 'Hội thoại đã kết thúc hoặc chuyển sang hỗ trợ.',
+                : sendingToStaff
+                  ? 'Hội thoại đã kết thúc. Hãy bắt đầu hội thoại mới.'
+                  : 'Hội thoại đã kết thúc hoặc chuyển sang hỗ trợ.',
+        );
+      } else if (sendingToStaff) {
+        setError(
+          status === 429
+            ? 'Bạn gửi quá nhiều yêu cầu. Vui lòng chờ một chút rồi thử lại.'
+            : status === 409
+              ? 'Chưa thể gửi tin nhắn. Vui lòng thử gửi lại.'
+              : status === 400
+                ? 'Tin nhắn chưa hợp lệ. Vui lòng chỉnh sửa và gửi lại.'
+                : status >= 500
+                  ? 'Không thể gửi tin nhắn lúc này. Bạn có thể thử gửi lại.'
+                  : 'Không thể kết nối. Kiểm tra mạng và thử gửi lại.',
         );
       } else
         setError(
@@ -546,7 +621,11 @@ function AssistantSession() {
           <header className="emu-ai-header">
             <div>
               <h2 id="emu-ai-title">Trợ lý AI EmuKey</h2>
-              <p>Tư vấn sản phẩm và hướng dẫn sử dụng</p>
+              <p>
+                {staffChat
+                  ? 'Đang trò chuyện với nhân viên hỗ trợ'
+                  : 'Tư vấn sản phẩm và hướng dẫn sử dụng'}
+              </p>
             </div>
             <Button
               aria-label="Hội thoại mới"
@@ -614,7 +693,9 @@ function AssistantSession() {
               <p className="emu-ai-working" role="status">
                 {support.isPending
                   ? 'Đang chuyển yêu cầu hỗ trợ…'
-                  : 'Trợ lý đang xử lý…'}
+                  : staffChat || append.isPending
+                    ? 'Đang gửi tin nhắn…'
+                    : 'Trợ lý đang xử lý…'}
               </p>
             ) : null}
           </div>
@@ -643,7 +724,7 @@ function AssistantSession() {
                     Thử gửi lại
                   </Button>
                 ) : null}
-                {blocked ? (
+                {blocked && !closed ? (
                   <Button disabled={busy} onClick={newChat}>
                     Bắt đầu hội thoại mới
                   </Button>
@@ -652,16 +733,33 @@ function AssistantSession() {
             ) : null}
             {handed ? (
               <div className="emu-ai-handoff" role="status">
-                <p>
-                  {conversation.data?.status === 'CLOSED'
-                    ? 'Hội thoại đã hoàn tất.'
-                    : 'Đã chuyển sang nhân viên hỗ trợ.'}
-                </p>
-                <Link
-                  to={`/buyer/support?conversationId=${encodeURIComponent(conversationId!)}`}
-                >
-                  Mở hội thoại hỗ trợ
-                </Link>
+                {closed ? (
+                  <p>Hội thoại đã hoàn tất.</p>
+                ) : conversationStatus === 'SUPPORT_ACTIVE' ? (
+                  <p>Nhân viên hỗ trợ đang trò chuyện với bạn.</p>
+                ) : (
+                  <>
+                    <p>Đã chuyển sang nhân viên hỗ trợ.</p>
+                    <p className="emu-ai-handoff-hint">
+                      Bạn có thể nhắn tiếp tại đây.
+                    </p>
+                  </>
+                )}
+                <div className="emu-ai-handoff-actions">
+                  {closed ? (
+                    <Button size="small" disabled={busy} onClick={newChat}>
+                      Bắt đầu hội thoại mới
+                    </Button>
+                  ) : null}
+                  {conversationId ? (
+                    <Link
+                      to={`/buyer/support?conversationId=${encodeURIComponent(conversationId)}`}
+                      onClick={() => setOpen(false)}
+                    >
+                      Mở hội thoại hỗ trợ
+                    </Link>
+                  ) : null}
+                </div>
               </div>
             ) : canSupport ? (
               <div className="emu-ai-support">
@@ -673,7 +771,9 @@ function AssistantSession() {
                     Liên hệ nhân viên hỗ trợ
                   </Button>
                 ) : (
-                  <Link to="/auth">Liên hệ nhân viên hỗ trợ</Link>
+                  <Link to="/auth" onClick={() => setOpen(false)}>
+                    Liên hệ nhân viên hỗ trợ
+                  </Link>
                 )}
               </div>
             ) : null}
@@ -684,18 +784,26 @@ function AssistantSession() {
                 void submit();
               }}
             >
-              <label htmlFor="emu-ai-question">Câu hỏi cho trợ lý AI</label>
+              <label htmlFor="emu-ai-question">
+                {staffChat
+                  ? 'Tin nhắn cho nhân viên hỗ trợ'
+                  : 'Câu hỏi cho trợ lý AI'}
+              </label>
               <div>
                 <textarea
                   id="emu-ai-question"
                   ref={input}
                   rows={2}
                   maxLength={4000}
-                  placeholder="Nhập câu hỏi của bạn…"
+                  placeholder={
+                    staffChat
+                      ? 'Nhập tin nhắn cho nhân viên…'
+                      : 'Nhập câu hỏi của bạn…'
+                  }
                   value={question}
                   disabled={
                     busy ||
-                    handed ||
+                    closed ||
                     blocked ||
                     restoring ||
                     historyFailed ||
@@ -730,12 +838,12 @@ function AssistantSession() {
                   type="primary"
                   htmlType="submit"
                   icon={<SendOutlined />}
-                  aria-label="Gửi câu hỏi"
+                  aria-label={staffChat ? 'Gửi tin nhắn' : 'Gửi câu hỏi'}
                   loading={busy}
                   disabled={
                     !question.trim() ||
                     busy ||
-                    handed ||
+                    closed ||
                     blocked ||
                     restoring ||
                     historyFailed ||

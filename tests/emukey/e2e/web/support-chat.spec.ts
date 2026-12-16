@@ -116,7 +116,7 @@ test('direct support, claim race, replies, recovery, navigation and AI handoff',
     await expect(customer!.getByText('Tin nhắn bị mất phản hồi', { exact: true })).toHaveCount(1);
     await customer!.unroute(`**/conversations/${id}/messages`);
     let failLoad = true;
-    await customer!.route(`**/conversations/${id}/messages`, async route => {
+    await customer!.route(`**/conversations/${id}/messages?limit=20`, async route => {
       if (failLoad && route.request().method() === 'GET') { failLoad = false; await route.fulfill({ status: 500, json: { error: { code: 'INJECTED_TEST_FAILURE' } } }); }
       else await route.continue();
     });
@@ -124,7 +124,7 @@ test('direct support, claim race, replies, recovery, navigation and AI handoff',
     await expect(customer!.getByText('Không thể tải tin nhắn', { exact: true })).toBeVisible();
     await customer!.getByRole('button', { name: 'Thử lại', exact: true }).click();
     await expect(customer!.getByText('Tin nhắn bị mất phản hồi', { exact: true })).toBeVisible();
-    await customer!.unroute(`**/conversations/${id}/messages`);
+    await customer!.unroute(`**/conversations/${id}/messages?limit=20`);
 
     for (const width of [1440, 1024, 768, 375]) {
       await customer!.setViewportSize({ width, height: 900 });
@@ -141,13 +141,13 @@ test('direct support, claim race, replies, recovery, navigation and AI handoff',
     const idleLayout = await staffLayout();
     let releasePoll!: () => void;
     const pollGate = new Promise<void>(resolve => { releasePoll = resolve; });
-    const messagePath = `**/api/v1/conversations/${id}/messages`;
+    const messagePath = `**/api/v1/conversations/${id}/messages?limit=20`;
     await staff.route(messagePath, async route => {
       if (route.request().method() === 'GET') await pollGate;
       await route.continue();
     });
     try {
-      await staff.waitForRequest(request => request.url().endsWith(`/conversations/${id}/messages`) && request.method() === 'GET');
+      await staff.waitForRequest(request => request.url().endsWith(`/conversations/${id}/messages?limit=20`) && request.method() === 'GET');
       // Measure after React has had time to paint the pending request state.
       await staff.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       expect(await staffLayout()).toEqual(idleLayout);
@@ -181,14 +181,18 @@ test('direct support, claim race, replies, recovery, navigation and AI handoff',
     const aiPanel = customer!.locator('#emukey-ai-assistant-panel');
     await aiPanel.getByRole('textbox').fill('Tôi cần gặp nhân viên hỗ trợ đơn hàng');
     await aiPanel.getByRole('button', { name: 'Gửi câu hỏi' }).click();
-    await aiPanel.getByRole('button', { name: 'Liên hệ nhân viên hỗ trợ' }).click();
+    // Asking for staff hands off by itself; the customer keeps typing in the widget.
     await expect(aiPanel.getByText('Đã chuyển sang nhân viên hỗ trợ.', { exact: true })).toBeVisible();
+    await aiPanel.getByRole('textbox').fill('Tôi nhắn thẳng từ khung chat ngoài.');
+    await aiPanel.getByRole('button', { name: 'Gửi tin nhắn' }).click();
+    await expect(aiPanel.getByRole('textbox')).toHaveValue('');
     await aiPanel.getByRole('link', { name: 'Mở hội thoại hỗ trợ' }).click();
+    await expect(aiPanel).toHaveCount(0);
     const aiId = new URL(customer!.url()).searchParams.get('conversationId')!;
     expect(aiId).not.toBe(id);
-    await customer!.getByRole('button', { name: 'Mở trợ lý AI' }).click();
     await staff.goto(`${baseURL}/support?conversationId=${aiId}`);
     await expect(staff.getByText('Tôi cần gặp nhân viên hỗ trợ đơn hàng', { exact: true })).toBeVisible();
+    await expect(staff.getByText('Tôi nhắn thẳng từ khung chat ngoài.', { exact: true })).toBeVisible();
     await staff.getByRole('button', { name: 'Nhận xử lý', exact: true }).click();
     await staff.getByLabel('Phản hồi hỗ trợ').fill('Tôi đã đọc ngữ cảnh tư vấn của bạn.');
     await staff.getByRole('button', { name: 'Gửi phản hồi', exact: true }).click();

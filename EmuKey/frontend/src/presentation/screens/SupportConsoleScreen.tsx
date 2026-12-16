@@ -79,28 +79,58 @@ export function SupportConsoleScreen() {
     () => mergeMessagePages(messages.data?.pages),
     [messages.data?.pages],
   );
-  // Duy trì lease phiên xử lý bằng heartbeat mỗi 30 giây và đối chiếu lại quyền sở hữu khi tab hiện lại hoặc có mạng trở lại.
+  // Duy trì lease phiên xử lý (hạn 120s trên server) bằng heartbeat mỗi 30 giây;
+  // nếu lỗi tạm thời trong cửa sổ 90s kể từ lần gia hạn gần nhất thì giữ ACTIVE và thử lại sau 5 giây.
   useEffect(() => {
     if (!selected || !assignedToMe || selected.status!=='SUPPORT_ACTIVE' || !selected.claimVersion) return;
     let active = true;
     let generation = 0;
     let resuming = false;
+    let lastHeartbeatAt: number | null = null;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    const clearRetry = () => {
+      if (retryTimer !== undefined) {
+        clearTimeout(retryTimer);
+        retryTimer = undefined;
+      }
+    };
     const isVisible = () => document.visibilityState !== 'hidden';
     const heartbeat=async () => {
       if (!isVisible()) return;
+      clearRetry();
       const request = ++generation;
       try {
         await requestJson(`/conversations/${selected.id}/heartbeat`,{method:'POST',body:JSON.stringify({claimVersion:selected.claimVersion})});
-        if (active && request === generation && isVisible()) setLease({ key: leaseKey, state: 'ACTIVE' });
+        if (active && request === generation && isVisible()) {
+          lastHeartbeatAt = Date.now();
+          setLease({ key: leaseKey, state: 'ACTIVE' });
+        }
       } catch (error) {
         if (active && request === generation) {
           const status = error && typeof error === 'object' && 'status' in error ? Number(error.status) : 0;
-          setLease({ key: leaseKey, state: [401, 403, 404, 409].includes(status) ? 'LOST' : 'UNAVAILABLE' });
-          void refetchQueue();
+          if ([401, 403, 404, 409].includes(status)) {
+            lastHeartbeatAt = null;
+            setLease({ key: leaseKey, state: 'LOST' });
+            void refetchQueue();
+            return;
+          }
+          const withinGrace = lastHeartbeatAt !== null && Date.now() - lastHeartbeatAt <= 90_000;
+          setLease({ key: leaseKey, state: withinGrace ? 'ACTIVE' : 'UNAVAILABLE' });
+          if (isVisible()) {
+            retryTimer = setTimeout(() => {
+              retryTimer = undefined;
+              if (active && !resuming) void heartbeat();
+            }, 5_000);
+          }
+          if (!withinGrace) {
+            void refetchQueue();
+          }
         }
       }
     };
     const visibility = () => {
+      clearRetry();
+      lastHeartbeatAt = null;
       const request = ++generation;
       setLease({ key: leaseKey, state: 'CHECKING' });
       if (document.visibilityState === 'hidden') return;
@@ -119,7 +149,7 @@ export function SupportConsoleScreen() {
     const timer=setInterval(() => { if (!resuming) void heartbeat(); },30_000);
     document.addEventListener('visibilitychange', visibility);
     window.addEventListener('online', visibility);
-    return () => { active = false; clearInterval(timer); document.removeEventListener('visibilitychange', visibility); window.removeEventListener('online', visibility); };
+    return () => { active = false; clearRetry(); clearInterval(timer); document.removeEventListener('visibilitychange', visibility); window.removeEventListener('online', visibility); };
   },[selected?.id,selected?.claimVersion,selected?.status,selected?.assignedSupportUserId,assignedToMe,leaseKey,leaseRevision,refetchQueue]);
 
   if (queue.isLoading && !queue.data) return <LoadingState variant="detail" label="Đang tải hàng đợi hỗ trợ" />;

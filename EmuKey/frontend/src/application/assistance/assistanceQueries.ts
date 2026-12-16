@@ -224,7 +224,7 @@ export function useLatestMessagePolling(options: {
 
 /**
  * Lấy danh sách hội thoại của tài khoản hiện tại theo phân trang cursor (infinite query),
- * tự polling mỗi 2 giây để cập nhật trạng thái hội thoại theo thời gian thực.
+ * tự polling mỗi 5 giây để cập nhật trạng thái hội thoại theo thời gian thực.
  */
 export function useConversations() {
   // Gắn `account` vào query key để tách biệt cache giữa các tài khoản khi đổi phiên đăng nhập.
@@ -235,7 +235,7 @@ export function useConversations() {
       getPage<ConversationDto>('/conversations', { limit: 20, cursor: pageParam }),
     initialPageParam: null as string | null,
     getNextPageParam: (lastPage) => lastPage.nextCursor,
-    refetchInterval: 2_000,
+    refetchInterval: 5_000,
     refetchOnWindowFocus: 'always',
     refetchOnReconnect: 'always',
     refetchIntervalInBackground: false,
@@ -293,7 +293,7 @@ export function useCreateConversation() {
 }
 
 /**
- * Lấy chi tiết một hội thoại theo `conversationId`; tự polling mỗi 2 giây
+ * Lấy chi tiết một hội thoại theo `conversationId`; tự polling mỗi 5 giây
  * và dừng polling khi hội thoại chuyển sang trạng thái `CLOSED`.
  */
 export function useConversation(conversationId: string | undefined) {
@@ -306,7 +306,7 @@ export function useConversation(conversationId: string | undefined) {
         `/conversations/${encodeURIComponent(conversationId!)}`,
       ),
     refetchInterval: (query) =>
-      query.state.data?.status === 'CLOSED' ? false : 2_000,
+      query.state.data?.status === 'CLOSED' ? false : 5_000,
     refetchOnWindowFocus: 'always',
     refetchOnReconnect: 'always',
     refetchIntervalInBackground: false,

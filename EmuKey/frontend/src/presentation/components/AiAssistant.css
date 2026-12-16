@@ -171,19 +171,34 @@
   font-size: 13px;
 }
 .emu-ai-error,
-.emu-ai-handoff,
 .emu-ai-support {
   margin-bottom: 12px;
+}
+.emu-ai-handoff {
+  margin-bottom: 8px;
 }
 .emu-ai-error {
   color: var(--error-text);
 }
-.emu-ai-error p,
-.emu-ai-handoff p {
+.emu-ai-error p {
   margin: 0 0 8px;
 }
+.emu-ai-handoff p {
+  margin: 0 0 4px;
+}
+.emu-ai-handoff-hint {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.emu-ai-handoff-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
 .emu-ai-support > a,
-.emu-ai-handoff > a {
+.emu-ai-handoff > a,
+.emu-ai-handoff-actions > a {
   display: inline-flex;
   min-height: 44px;
   align-items: center;

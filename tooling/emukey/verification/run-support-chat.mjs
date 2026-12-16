@@ -42,6 +42,8 @@ try {
   const { createApiApplication } = await import(pathToFileURL(join(backend, 'dist/entrypoints/api/create-api-application.js')).href);
   app = await createApiApplication({ logger: false });
   await app.listen(3317, '127.0.0.1');
+  // NODE_ENV=test skips the startup Redis connection; the readiness probe opens it before concurrent logins.
+  await fetch('http://127.0.0.1:3317/api/v1/health/ready');
   const { createServer } = await import(pathToFileURL(requireFrontend.resolve('vite')).href);
   vite = await createServer({ root: frontend, configFile: join(frontend, 'vite.config.ts'), server: { host: '127.0.0.1', port: 5317, strictPort: true, proxy: { '/api': { target: 'http://127.0.0.1:3317', changeOrigin: true } } } });
   await vite.listen();

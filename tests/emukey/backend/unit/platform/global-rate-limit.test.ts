@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
 import { type ArgumentsHost, type ExecutionContext, Logger } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { firstValueFrom, of } from 'rxjs';
+import { SignJWT } from 'jose';
 
+import { IdentityService } from '../../../../../EmuKey/backend/src/modules/identity-access/identity.service.js';
 import { ApiExceptionFilter } from '../../../../../EmuKey/backend/src/platform/http/api-exception.filter.js';
 import {
   GlobalRateLimit,
@@ -10,6 +11,18 @@ import {
 } from '../../../../../EmuKey/backend/src/platform/http/global-rate-limit.js';
 
 const ip = '198.51.100.7';
+const ipKey = `rate:global:ip:${createHash('sha256').update(ip).digest('hex')}`;
+const userA = '00000000-0000-0000-0000-000000000001';
+const userB = '00000000-0000-0000-0000-000000000002';
+const secret = new Uint8Array(32);
+
+function signToken(sub: string, expires = '5m', key = secret) {
+  return new SignJWT({ sessionVersion: 1 })
+    .setProtectedHeader({ alg: 'HS256' })
+    .setSubject(sub)
+    .setExpirationTime(expires)
+    .sign(key);
+}
 
 class TestController {
   route() {}
@@ -19,7 +32,7 @@ class TestController {
 const exemptDescriptor = Object.getOwnPropertyDescriptor(TestController.prototype, 'exempt')!;
 SkipGlobalRateLimit()(TestController.prototype, 'exempt', exemptDescriptor);
 
-function contextFor(incoming: { method: string; ip: string; user?: { sub: string } }, handler = TestController.prototype.route) {
+function contextFor(incoming: { method: string; ip: string; authorization?: string }, handler = TestController.prototype.route) {
   const headers = new Map<string, string>();
   const response = {
     setHeader: (name: string, value: string) => headers.set(name, value),
@@ -32,7 +45,7 @@ function contextFor(incoming: { method: string; ip: string; user?: { sub: string
     getHandler: () => handler,
     getClass: () => TestController,
     switchToHttp: () => ({
-      getRequest: () => ({ header: () => 'trace-test', ...incoming }),
+      getRequest: () => ({ header: () => 'trace-test', headers: { authorization: incoming.authorization }, ...incoming }),
       getResponse: () => response,
     }),
   } as unknown as ExecutionContext;
@@ -48,10 +61,12 @@ function setup(ipLimit = 1, userLimit = 1) {
       return [count, 17];
     }),
   };
-  return { redis, limiter: new GlobalRateLimit(redis, new Reflector(), ipLimit, userLimit) };
+  const findPrincipal = vi.fn(async (id: string) => ({ id, status: 'ACTIVE', sessionVersion: 2 }));
+  const identity = new IdentityService({ findPrincipal } as never, {} as never, secret, {} as never);
+  const verifyAccessToken = vi.fn((token: string) => identity.verifyAccessToken(token));
+  const limiter = new GlobalRateLimit(redis, new Reflector(), ipLimit, userLimit, verifyAccessToken);
+  return { redis, limiter, identity, findPrincipal, verifyAccessToken };
 }
-
-const next = { handle: () => of('ok') };
 
 afterEach(() => {
   vi.useRealTimers();
@@ -67,7 +82,7 @@ it('uses a hashed IP and sends the Redis TTL through the 429 exception filter', 
   await denial.catch((error: unknown) => new ApiExceptionFilter().catch(error, context as ArgumentsHost));
 
   expect(redis.eval).toHaveBeenLastCalledWith(expect.any(String), 1,
-    `rate:global:ip:${createHash('sha256').update(ip).digest('hex')}`, 60);
+    ipKey, 60);
   expect(headers.get('Retry-After')).toBe('17');
   expect(response.status).toHaveBeenCalledWith(429);
   expect(response.json).toHaveBeenCalledWith({
@@ -75,22 +90,55 @@ it('uses a hashed IP and sends the Redis TTL through the 429 exception filter', 
   });
 });
 
-it('shares the IP bucket and checks independent buckets for authenticated users', async () => {
-  const { limiter, redis } = setup(10);
-  const a = contextFor({ ip, method: 'GET', user: { sub: 'user-a' } }).context;
-  const b = contextFor({ ip, method: 'GET', user: { sub: 'user-b' } }).context;
-  for (const context of [a, a, b]) await limiter.canActivate(context);
-  expect(redis.eval.mock.calls.map((call) => call[2])).toEqual(
-    Array.from({ length: 3 }, () => expect.stringMatching(/^rate:global:ip:/)),
-  );
+it('uses separate user buckets for valid tokens from the same IP and counts each request once', async () => {
+  const { limiter, redis, findPrincipal } = setup();
+  const a = contextFor({ ip, method: 'GET', authorization: `Bearer ${await signToken(userA)}` }).context;
+  const b = contextFor({ ip, method: 'GET', authorization: `Bearer ${await signToken(userB)}` }).context;
 
-  await expect(firstValueFrom(await limiter.intercept(a, next))).resolves.toBe('ok');
-  await expect(limiter.intercept(a, next)).rejects.toMatchObject({ status: 429 });
-  await expect(firstValueFrom(await limiter.intercept(b, next))).resolves.toBe('ok');
+  await expect(limiter.canActivate(a)).resolves.toBe(true);
+  await expect(limiter.canActivate(a)).rejects.toMatchObject({ status: 429 });
+  await expect(limiter.canActivate(b)).resolves.toBe(true);
+  expect(redis.eval.mock.calls.map((call) => call[2])).toEqual([
+    `rate:global:user:${userA}`,
+    `rate:global:user:${userA}`,
+    `rate:global:user:${userB}`,
+  ]);
+  expect(findPrincipal).not.toHaveBeenCalled();
+});
+
+it('uses the shared IP bucket for missing, forged, expired and malformed tokens', async () => {
+  const { limiter, redis } = setup();
+  await expect(limiter.canActivate(contextFor({ ip, method: 'GET' }).context)).resolves.toBe(true);
+  const forged = await signToken(userA, '5m', new Uint8Array(32).fill(1));
+  const expired = await signToken(userB, '1 second ago');
+  for (const token of [forged, expired, 'malformed']) {
+    const { context } = contextFor({ ip, method: 'GET', authorization: `Bearer ${token}` });
+    await expect(limiter.canActivate(context)).rejects.toMatchObject({ status: 429 });
+  }
+  expect(redis.eval.mock.calls.map((call) => call[2])).toEqual(Array(4).fill(ipKey));
+});
+
+it('uses the IP bucket for a valid token when the user limit is disabled', async () => {
+  const { limiter, redis, verifyAccessToken } = setup(1, 0);
+  const { context } = contextFor({ ip, method: 'GET', authorization: `Bearer ${await signToken(userA)}` });
+  await expect(limiter.canActivate(context)).resolves.toBe(true);
+  await expect(limiter.canActivate(context)).rejects.toMatchObject({ status: 429 });
+  expect(redis.eval.mock.calls.map((call) => call[2])).toEqual([ipKey, ipKey]);
+  expect(verifyAccessToken).not.toHaveBeenCalled();
+});
+
+it('counts a signed token before authentication rejects its revoked session', async () => {
+  const { limiter, redis, identity, findPrincipal } = setup();
+  const token = await signToken(userA);
+  const { context } = contextFor({ ip, method: 'GET', authorization: `Bearer ${token}` });
+  await expect(limiter.canActivate(context)).resolves.toBe(true);
+  expect(findPrincipal).not.toHaveBeenCalled();
+  await expect(identity.authenticate(token)).rejects.toMatchObject({ status: 401 });
+  expect(redis.eval.mock.calls.map((call) => call[2])).toEqual([`rate:global:user:${userA}`]);
 });
 
 it('does not count disabled tiers, exempt handlers or OPTIONS', async () => {
-  const incoming = { ip, method: 'GET', user: { sub: 'user-a' } };
+  const incoming = { ip, method: 'GET', authorization: `Bearer ${await signToken(userA)}` };
   const disabled = setup(0, 0);
   const enabled = setup();
   for (const [instance, context] of [
@@ -99,20 +147,22 @@ it('does not count disabled tiers, exempt handlers or OPTIONS', async () => {
     [enabled, contextFor({ ...incoming, method: 'OPTIONS' }).context],
   ] as const) {
     await expect(instance.limiter.canActivate(context)).resolves.toBe(true);
-    await expect(firstValueFrom(await instance.limiter.intercept(context, next))).resolves.toBe('ok');
     expect(instance.redis.eval).not.toHaveBeenCalled();
+    expect(instance.verifyAccessToken).not.toHaveBeenCalled();
   }
 });
 
-it('fails open on Redis errors and timeouts and throttles warnings across both tiers', async () => {
+it('fails open on Redis errors and timeouts and throttles warnings across both buckets', async () => {
+  const token = await signToken(userA);
   vi.useFakeTimers();
   const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
   const { limiter, redis } = setup();
   redis.eval.mockRejectedValueOnce(new Error('Redis unavailable'))
     .mockRejectedValue(new Error('Command timed out'));
-  const { context } = contextFor({ ip, method: 'GET', user: { sub: 'user-a' } });
+  const { context } = contextFor({ ip, method: 'GET' });
+  const authenticated = contextFor({ ip, method: 'GET', authorization: `Bearer ${token}` }).context;
   await expect(limiter.canActivate(context)).resolves.toBe(true);
-  await expect(firstValueFrom(await limiter.intercept(context, next))).resolves.toBe('ok');
+  await expect(limiter.canActivate(authenticated)).resolves.toBe(true);
   expect(warn).toHaveBeenCalledTimes(1);
   vi.advanceTimersByTime(60_000);
   await expect(limiter.canActivate(context)).resolves.toBe(true);

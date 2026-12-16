@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { App } from '../../../EmuKey/frontend/src/presentation/app/App';
@@ -154,6 +154,39 @@ describe('W17-W18 Internal consoles', () => {
       expect(claimRequests).toBe(0);
     } finally { cleanup(); queryClient.clear(); vi.mocked(fetch).mockImplementation(original); }
   });
+  it('keeps the conversation and composer through transient queue, message and heartbeat failures', async () => {
+    const original = vi.mocked(fetch).getMockImplementation()!;
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let failing = false;
+    let heartbeats = 0;
+    const messages: unknown[] = [];
+    const row = { id: '00000000-0000-4000-8000-000000000706', status: 'SUPPORT_ACTIVE', claimVersion: 1,
+      assignedSupportUserId: 'staff', claimExpiresAt: '2030-01-01T00:00:00.000Z', customerUserId: 'customer', contextType: 'GENERAL', contextId: null, title: 'Transient outage' };
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const url = new URL(String(input), 'http://localhost').pathname;
+      const limited = () => Response.json({ error: { code: 'RATE_LIMITED' } }, { status: 429, headers: { 'Retry-After': '4' } });
+      if (url.endsWith('/heartbeat')) { heartbeats += 1; return failing ? limited() : Response.json(row); }
+      if (url.endsWith('/conversations/queue')) return failing ? limited() : Response.json([row]);
+      if (url.endsWith('/messages')) return failing ? limited() : Response.json(messages);
+      return original(input, init);
+    });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    try {
+      render(<QueryClientProvider client={queryClient}><MemoryRouter><AuthProvider skipBootstrap initialUser={{ id: 'staff', role: 'SUPPORT_STAFF', email: 'staff@example.test', displayName: 'Staff', status: 'ACTIVE' }}><SupportConsoleScreen /></AuthProvider></MemoryRouter></QueryClientProvider>);
+      await screen.findByLabelText('Phản hồi hỗ trợ');
+      failing = true;
+      const before = heartbeats;
+      await act(async () => { await vi.advanceTimersByTimeAsync(31_000); });
+      expect(heartbeats).toBeGreaterThan(before);
+      expect(screen.getByLabelText('Phản hồi hỗ trợ')).toBeTruthy();
+      messages.push({ id: 'm1', clientMessageId: 'c1', serverSequence: 1, senderType: 'CUSTOMER', content: 'Tin gửi lúc gián đoạn' });
+      failing = false;
+      await act(async () => { await vi.advanceTimersByTimeAsync(6_000); });
+      expect(screen.getByText('Tin gửi lúc gián đoạn')).toBeTruthy();
+      expect(screen.getByLabelText('Phản hồi hỗ trợ')).toBeTruthy();
+    } finally { cleanup(); queryClient.clear(); vi.useRealTimers(); vi.mocked(fetch).mockImplementation(original); }
+  });
+
   it.each(['users', 'payments', 'blockchain'])('keeps %s usable when health endpoints are unavailable, without duplicate navigation', async (view) => {
     const original = vi.mocked(fetch).getMockImplementation()!;
     const healthRequests: string[] = [];

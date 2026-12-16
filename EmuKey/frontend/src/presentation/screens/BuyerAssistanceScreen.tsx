@@ -569,12 +569,25 @@ export function BuyerAssistanceScreen() {
                 : {})}
               {...(conversation.status === 'AI_ACTIVE'
                 ? {
-                    onAskAi: (question: string, clientMessageId: string) =>
-                      askAi.mutateAsync({
+                    onAskAi: async (question: string, clientMessageId: string) => {
+                      const result = await askAi.mutateAsync({
                         conversationId: conversation.id,
                         question,
                         clientMessageId,
-                      }),
+                      });
+                      // Tự động chuyển sang nhân viên khi AI xác định cần hỗ trợ trực tiếp; lỗi chuyển không làm hỏng lượt hỏi AI.
+                      if (result.outcome === 'SUPPORT_REQUIRED') {
+                        try {
+                          await requestSupport.mutateAsync({
+                            conversationId: conversation.id,
+                            reason: 'Khách hàng cần nhân viên hỗ trợ trực tiếp.',
+                          });
+                        } catch {
+                          /* Alert lỗi chuyển hỗ trợ sẽ tự hiển thị theo trạng thái của `requestSupport`. */
+                        }
+                      }
+                      return result;
+                    },
                   }
                 : {})}
               readOnly={conversation.status === 'CLOSED'}

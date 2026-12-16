@@ -414,30 +414,138 @@ describe("AI assistant chat", () => {
     },
   );
 
-  it("restores customer history and hands off only on an explicit click, disabling AI afterwards", async () => {
-    sessionStorage.setItem("emukey-ai-conversation:buyer", sessionId);
-    let handed = false;
-    respond = (path) => {
-      if (path.endsWith("/messages"))
-        return Response.json([
-          {
-            id: "old",
-            clientMessageId: "old-client",
-            serverSequence: 1,
-            senderType: "AI",
-            content: "Lịch sử đã lưu",
-          },
-        ]);
-      if (path.endsWith("/ai-ask"))
-        return Response.json(answer("SUPPORT_REQUIRED"));
-      if (path.endsWith("/request-support")) handed = true;
-      return Response.json({
-        id: sessionId,
-        status: handed ? "WAITING_SUPPORT" : "AI_ACTIVE",
-      });
+  function supportConversation(outcome: string) {
+    let status = "AI_ACTIVE";
+    const stored: Record<string, unknown>[] = [];
+    const fail = { handoff: false, append: false };
+    respond = (path, body) => {
+      if (path.endsWith("/messages")) {
+        if (!body.content) return Response.json(stored.slice(-20));
+        if (fail.append) return Response.json({}, { status: 503 });
+        const message = {
+          id: `server-${body.clientMessageId}`,
+          clientMessageId: body.clientMessageId,
+          serverSequence: stored.length + 1,
+          senderType: "CUSTOMER",
+          content: body.content,
+        };
+        stored.push(message);
+        return Response.json(message, { status: 201 });
+      }
+      if (path.endsWith("/ai-ask")) return Response.json(answer(outcome));
+      if (path.endsWith("/request-support")) {
+        if (fail.handoff) return Response.json({}, { status: 503 });
+        status = "WAITING_SUPPORT";
+      }
+      return Response.json({ id: sessionId, status });
     };
+    return {
+      fail,
+      stored,
+      setStatus: (next: string) => {
+        status = next;
+      },
+    };
+  }
+  const textbox = () => screen.getByRole("textbox") as HTMLTextAreaElement;
+  const sendToStaff = (text: string) => {
+    fireEvent.change(
+      screen.getByRole("textbox", { name: "Tin nhắn cho nhân viên hỗ trợ" }),
+      { target: { value: text } },
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Gửi tin nhắn" }));
+  };
+  const appended = () =>
+    calls.filter((c) => c.path.endsWith("/messages") && c.body.content);
+
+  it("hands off without another click when staff is required, then chats with staff in the widget", async () => {
+    const server = supportConversation("SUPPORT_REQUIRED");
     mount(customer);
-    await screen.findByText("Lịch sử đã lưu");
+    send("Cho tôi gặp nhân viên");
+    await screen.findByText("Đã chuyển sang nhân viên hỗ trợ.");
+    expect(
+      calls.filter((c) => c.path.endsWith("/request-support")),
+    ).toHaveLength(1);
+    await waitFor(() => expect(textbox().disabled).toBe(false));
+    sendToStaff("Đơn hàng của tôi chưa có key");
+    await waitFor(() => expect(appended()).toHaveLength(1));
+    expect(calls.filter((c) => c.path.endsWith("/ai-ask"))).toHaveLength(1);
+    await waitFor(() => expect(textbox().value).toBe(""));
+    server.stored.push({
+      id: "staff-reply",
+      clientMessageId: "staff-reply",
+      serverSequence: server.stored.length + 1,
+      senderType: "SUPPORT",
+      content: "Em đang kiểm tra ạ",
+    });
+    await screen.findByText("Em đang kiểm tra ạ", {}, { timeout: 5000 });
+    expect(screen.getAllByText("Đơn hàng của tôi chưa có key")).toHaveLength(1);
+  });
+
+  it("keeps sent messages in order after they leave the latest server page", async () => {
+    const server = supportConversation("SUPPORT_REQUIRED");
+    mount(customer);
+    send("Cho tôi gặp nhân viên");
+    await screen.findByText("Đã chuyển sang nhân viên hỗ trợ.");
+    await waitFor(() => expect(textbox().disabled).toBe(false));
+    sendToStaff("Tin đầu tiên của khách");
+    await waitFor(() => expect(textbox().value).toBe(""));
+    await waitFor(() => expect(server.stored).toHaveLength(1));
+    // Let the widget observe the stored message before newer ones push it out.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 2500)));
+    for (let n = 1; n <= 20; n++)
+      server.stored.push({
+        id: `staff-${n}`,
+        clientMessageId: `staff-${n}`,
+        serverSequence: n + 1,
+        senderType: "SUPPORT",
+        content: `Phản hồi ${n}`,
+      });
+    await screen.findByText("Phản hồi 20", {}, { timeout: 5000 });
+    expect(screen.queryByText("Tin đầu tiên của khách")).toBeNull();
+  });
+
+  it("keeps the AI answer and a manual handoff button when the automatic handoff fails", async () => {
+    const server = supportConversation("SUPPORT_REQUIRED");
+    server.fail.handoff = true;
+    mount(customer);
+    send("Cho tôi gặp nhân viên");
+    await screen.findByRole("alert");
+    expect(screen.getByText("Câu trả lời có căn cứ")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Thử gửi lại" })).toBeNull();
+    server.fail.handoff = false;
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Liên hệ nhân viên hỗ trợ" }),
+    );
+    await screen.findByText("Đã chuyển sang nhân viên hỗ trợ.");
+    expect(calls.filter((c) => c.path.endsWith("/ai-ask"))).toHaveLength(1);
+  });
+
+  it("retries a failed staff message with the same client message id", async () => {
+    const server = supportConversation("SUPPORT_REQUIRED");
+    mount(customer);
+    send("Cho tôi gặp nhân viên");
+    await screen.findByText("Đã chuyển sang nhân viên hỗ trợ.");
+    await waitFor(() => expect(textbox().disabled).toBe(false));
+    server.fail.append = true;
+    sendToStaff("Tin bị lỗi mạng");
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).not.toContain("AI");
+    server.fail.append = false;
+    fireEvent.click(screen.getByRole("button", { name: "Thử gửi lại" }));
+    await waitFor(() => expect(textbox().value).toBe(""));
+    expect(appended()).toHaveLength(2);
+    expect(appended()[1].body.clientMessageId).toBe(
+      appended()[0].body.clientMessageId,
+    );
+    expect(
+      screen.getAllByText("Tin bị lỗi mạng", { selector: "p" }),
+    ).toHaveLength(1);
+  });
+
+  it("keeps handoff optional when the AI only lacks sources", async () => {
+    supportConversation("NO_SOURCES");
+    mount(customer);
     send();
     await screen.findByText("Câu trả lời có căn cứ");
     expect(calls.some((c) => c.path.endsWith("/request-support"))).toBe(false);
@@ -445,17 +553,38 @@ describe("AI assistant chat", () => {
       screen.getByRole("button", { name: "Liên hệ nhân viên hỗ trợ" }),
     );
     await screen.findByText("Đã chuyển sang nhân viên hỗ trợ.");
-    expect((screen.getByRole("textbox") as HTMLTextAreaElement).disabled).toBe(
-      true,
-    );
     expect(
       calls.find((c) => c.path.endsWith("/request-support"))?.body.reason,
     ).toBeTruthy();
+  });
+
+  it("closes the widget when opening the support page", async () => {
+    supportConversation("SUPPORT_REQUIRED");
+    mount(customer);
+    send("Cho tôi gặp nhân viên");
+    const link = await screen.findByRole("link", { name: "Mở hội thoại hỗ trợ" });
+    expect(link.getAttribute("href")).toContain(sessionId);
+    fireEvent.click(link);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("locks a completed support chat and offers a new conversation", async () => {
+    sessionStorage.setItem("emukey-ai-conversation:buyer", sessionId);
+    const server = supportConversation("ANSWERED");
+    server.setStatus("CLOSED");
+    mount(customer);
+    await screen.findByText("Hội thoại đã hoàn tất.");
+    expect(textbox().disabled).toBe(true);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Bắt đầu hội thoại mới" }),
+    );
     expect(
-      screen
-        .getByRole("link", { name: "Mở hội thoại hỗ trợ" })
-        .getAttribute("href"),
-    ).toContain(sessionId);
+      (
+        screen.getByRole("textbox", {
+          name: "Câu hỏi cho trợ lý AI",
+        }) as HTMLTextAreaElement
+      ).disabled,
+    ).toBe(false);
   });
 
   it("isolates public chat for noncustomer accounts", async () => {

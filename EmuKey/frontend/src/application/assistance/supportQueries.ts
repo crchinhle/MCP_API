@@ -3,7 +3,7 @@
  * và xử lý hội thoại của nhân viên hỗ trợ (claim, release, trả lời, đóng phiên).
  */
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { getPage, requestJson, useOptionalAuth } from '../auth/authContext';
+import { ApiRequestError, getPage, requestJson, useOptionalAuth } from '../auth/authContext';
 import {
   useLatestMessagePolling,
   type ConversationDto,
@@ -12,7 +12,7 @@ import {
 
 /**
  * Lấy hàng đợi hội thoại cần hỗ trợ (`resolved = false`) hoặc danh sách hội thoại đã xử lý (`resolved = true`),
- * tự polling mỗi 3 giây khi tab đang hiển thị để nhân viên nắm bắt yêu cầu mới.
+ * tự polling mỗi 3 giây khi tab đang hiển thị và tự retry lỗi tạm thời để tránh báo mất kết nối thoáng qua.
  */
 export function useSupportQueue(resolved = false) {
   // Đưa `resolved` và `account` vào query key để tách cache giữa 2 tab hàng đợi và giữa các tài khoản.
@@ -26,6 +26,26 @@ export function useSupportQueue(resolved = false) {
       }),
     initialPageParam: null as string | null,
     getNextPageParam: (lastPage) => lastPage.nextCursor,
+    // Retry tối đa 2 lần cho lỗi tạm thời (mạng, 429, >=500); không retry các lỗi 4xx khác.
+    retry: (failureCount, error) => {
+      if (failureCount >= 2) return false;
+      if (error instanceof ApiRequestError) {
+        return error.status === 429 || error.status >= 500;
+      }
+      return true;
+    },
+    // Tôn trọng `Retry-After` khi gặp 429 (tối đa 30s); còn lại lùi 1s rồi 2s.
+    retryDelay: (attemptIndex, error) => {
+      const baseDelay = attemptIndex === 0 ? 1_000 : 2_000;
+      if (
+        error instanceof ApiRequestError &&
+        error.status === 429 &&
+        error.retryAfterSeconds
+      ) {
+        return Math.min(Math.max(baseDelay, error.retryAfterSeconds * 1_000), 30_000);
+      }
+      return baseDelay;
+    },
     refetchInterval: 3_000,
     refetchOnWindowFocus: 'always',
     refetchOnReconnect: 'always',

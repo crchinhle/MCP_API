@@ -553,6 +553,22 @@ export class IdentityService {
     await this.repo.bumpSessionVersion(userId);
   }
 
+  /** Kiểm tra chữ ký, thời hạn và claims của access token. */
+  async verifyAccessToken(token: string) {
+    let claims;
+    try {
+      claims = (await jwtVerify(token, this.secret)).payload;
+    } catch (error) {
+      if (error instanceof joseErrors.JOSEError) return null;
+      throw error;
+    }
+    const { sub, sessionVersion } = claims;
+    if (!sub || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(sub) || !Number.isInteger(sessionVersion)) {
+      return null;
+    }
+    return { sub, sessionVersion };
+  }
+
   /** Xác thực JWT và đối chiếu phiên bản hiện tại của tài khoản. */
   async authenticate(token: string): Promise<AuthPrincipal> {
     const unauthorized = () => new UnauthorizedException({
@@ -561,17 +577,9 @@ export class IdentityService {
     const unavailable = () => new ServiceUnavailableException({
       code: 'AUTHENTICATION_UNAVAILABLE', message: 'Authentication is temporarily unavailable.',
     });
-    let claims;
-    try {
-      claims = (await jwtVerify(token, this.secret)).payload;
-    } catch (error) {
-      if (error instanceof joseErrors.JOSEError) throw unauthorized();
-      throw unavailable();
-    }
+    const claims = await this.verifyAccessToken(token).catch(() => { throw unavailable(); });
+    if (!claims) throw unauthorized();
     const { sub, sessionVersion } = claims;
-    if (!sub || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(sub) || !Number.isInteger(sessionVersion)) {
-      throw unauthorized();
-    }
     const user = await this.repo.findPrincipal(sub).catch(() => { throw unavailable(); });
     if (!user || user.status !== 'ACTIVE' || user.sessionVersion !== sessionVersion) throw unauthorized();
     return { role: user.role, sessionVersion: user.sessionVersion, sub: user.id };
