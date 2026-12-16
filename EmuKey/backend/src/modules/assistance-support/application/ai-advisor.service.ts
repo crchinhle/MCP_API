@@ -1,6 +1,7 @@
 // Phân tích câu hỏi, chọn nguồn và kiểm tra bằng chứng cho câu trả lời AI.
 import { Logger } from '@nestjs/common';
 import { catalogReference } from './catalog-reference.js';
+import { findFixedReply } from './fixed-reply.js';
 import type {
   AiGatewayPort,
   CitationDetail,
@@ -301,6 +302,8 @@ export class AiAdvisorService {
         ...extra,
       };
     };
+    const fixedReply = await findFixedReply(input.question);
+    if (fixedReply) return respond('ANSWERED', fixedReply);
     const history = boundedHistory(input.history);
     const question = redactSecrets(input.question).slice(0, 4000);
     let understanding: QuestionUnderstanding | undefined;
